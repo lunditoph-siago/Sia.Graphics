@@ -38,7 +38,7 @@
     <ProjectReference Include="..\Sia.Spirv.Core\Sia.Spirv.Core.csproj" />
     <ProjectReference Include="..\Sia.WebGPU\Sia.WebGPU.csproj" />
     <PackageReference Include="Sia.Window" Version="0.0.8" />
-    <PackageReference Include="Sia.UI" Version="0.0.5" />
+    <PackageReference Include="Sia.UI" Version="0.0.6" />
   </ItemGroup>
 
   <Import Project="..\Sia.WebGPU\Sia.WebGPU.targets" />

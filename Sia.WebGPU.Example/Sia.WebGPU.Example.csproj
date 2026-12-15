@@ -32,7 +32,7 @@
     <PackageReference Include="Sia.GLFW" Version="0.0.8" />
     <PackageReference Include="Sia.GLFW.Native" Version="0.0.8" />
     <PackageReference Include="Sia.Math" Version="0.0.4" />
-    <PackageReference Include="Sia.UI" Version="0.0.5" />
+    <PackageReference Include="Sia.UI" Version="0.0.6" />
   </ItemGroup>
 
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />

@@ -32,14 +32,19 @@ public enum ComputeCommandKind { Clear, Copy, Dispatch, DispatchIndirect }
 public readonly record struct ComputeCommand(
     ComputeCommandKind Kind, ComputeKernel? Kernel, CompiledRenderGraphPass Pass, int Level);
 
+public readonly record struct ComputePlanId(long Value);
+
 public sealed class ComputePlan
 {
+    private static long s_NextId;
+
     internal ComputePlan(CompiledRenderGraph graph, ComputeCommand[] commands)
     {
         Graph = graph;
         Commands = Array.AsReadOnly(commands);
     }
 
+    public ComputePlanId Id { get; } = new(Interlocked.Increment(ref s_NextId));
     public CompiledRenderGraph Graph { get; }
     public IReadOnlyList<ComputeCommand> Commands { get; }
 }

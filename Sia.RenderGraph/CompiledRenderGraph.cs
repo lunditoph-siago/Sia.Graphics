@@ -3,10 +3,12 @@ namespace Sia.RenderGraph;
 public sealed class CompiledRenderGraph
 {
     private readonly int _graphId;
+    private readonly int _passGraphId;
     private readonly CompiledRenderGraphPass?[] _passesByDeclaration;
 
     internal CompiledRenderGraph(
         int graphId,
+        int passGraphId,
         CompiledRenderGraphBuffer[] buffers,
         CompiledRenderGraphTexture[] textures,
         CompiledRenderGraphPass[] passes,
@@ -16,6 +18,7 @@ public sealed class CompiledRenderGraph
         int declaredPassCount)
     {
         _graphId = graphId;
+        _passGraphId = passGraphId;
         Buffers = Array.AsReadOnly(buffers);
         Textures = Array.AsReadOnly(textures);
         Passes = Array.AsReadOnly(passes);
@@ -42,26 +45,17 @@ public sealed class CompiledRenderGraph
 
     public RenderGraphStructureHash StructureHash { get; }
 
-    public CompiledRenderGraphPass GetPass(RenderGraphPassHandle pass)
-    {
-        ValidatePass(pass);
-        return _passesByDeclaration[pass.Index] ??
-            throw new InvalidOperationException(
-                "The render graph pass was culled during compilation.");
-    }
+    public CompiledRenderGraphPass GetPass(RenderGraphPassHandle pass) =>
+        LookupPass(pass) ?? throw new InvalidOperationException(
+            "The render graph pass was culled during compilation.");
 
-    public bool IsPassLive(RenderGraphPassHandle pass)
-    {
-        ValidatePass(pass);
-        return _passesByDeclaration[pass.Index] is not null;
-    }
+    public bool IsPassLive(RenderGraphPassHandle pass) => LookupPass(pass) is not null;
 
     public bool TryGetPass(
         RenderGraphPassHandle pass,
         out CompiledRenderGraphPass? compiledPass)
     {
-        ValidatePass(pass);
-        compiledPass = _passesByDeclaration[pass.Index];
+        compiledPass = LookupPass(pass);
         return compiledPass is not null;
     }
 
@@ -127,13 +121,17 @@ public sealed class CompiledRenderGraph
         }
     }
 
-    private void ValidatePass(RenderGraphPassHandle pass)
+    private CompiledRenderGraphPass? LookupPass(RenderGraphPassHandle pass)
     {
-        if ((uint)pass.Index >= (uint)_passesByDeclaration.Length ||
-            pass != PassStatuses[pass.Index].Handle) {
+        var passes = _passesByDeclaration;
+        if (pass.GraphId != _passGraphId || (uint)pass.Index >= (uint)passes.Length) {
+            ThrowInvalidPass();
+        }
+        return passes[pass.Index];
+
+        static void ThrowInvalidPass() =>
             throw new ArgumentException(
                 "The pass does not belong to this compiled render graph.",
                 nameof(pass));
-        }
     }
 }

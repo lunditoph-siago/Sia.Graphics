@@ -45,33 +45,38 @@ public static partial class RenderGraphCompiler
 
         return new CompiledRenderGraph(
             definition.GraphId,
+            definition.PassGraphId,
             buffers,
             textures,
             passes,
             passGroups,
             passStatuses,
-            RenderGraphStructureHasher.Compute(definition),
+            RenderGraphStructureHasher.Compute(definition, topologicalOrder is null ? null : executionOrder),
             definition.PassCount);
     }
 
     private static RenderGraphPassStatus[] BuildPassStatuses(
         RenderGraphDefinition definition,
-        bool[] livePasses) =>
-        definition.Passes.Select((pass, index) => new RenderGraphPassStatus(
-            new RenderGraphPassHandle(definition.PassGraphId, index),
-            pass.Name,
-            pass.Kind,
-            livePasses[index],
-            pass.HasSideEffects)).ToArray();
+        bool[] livePasses)
+    {
+        var result = definition.PassCount == 0 ? [] : new RenderGraphPassStatus[definition.PassCount];
+        for (var index = 0; index < result.Length; ++index) {
+            var pass = definition.Passes[index];
+            result[index] = new(new(definition.PassGraphId, index), pass.Name, pass.Kind,
+                livePasses[index], pass.HasSideEffects);
+        }
+        return result;
+    }
 
     private static RenderGraphBufferUsage[] BuildBufferUsage(
         RenderGraphDefinition definition,
         bool[] livePasses)
     {
-        var usage = definition.Buffers
-            .Select(static resource =>
-                resource.Descriptor.Usage | resource.ExportUsage)
-            .ToArray();
+        var usage = definition.BufferCount == 0 ? [] : new RenderGraphBufferUsage[definition.BufferCount];
+        for (var index = 0; index < usage.Length; ++index) {
+            ref readonly var resource = ref definition.Buffers[index];
+            usage[index] = resource.Descriptor.Usage | resource.ExportUsage;
+        }
         for (var passIndex = 0; passIndex < definition.PassCount; passIndex++) {
             if (!livePasses[passIndex]) {
                 continue;
@@ -89,10 +94,11 @@ public static partial class RenderGraphCompiler
         RenderGraphDefinition definition,
         bool[] livePasses)
     {
-        var usage = definition.Textures
-            .Select(static resource =>
-                resource.Descriptor.Usage | resource.ExportUsage)
-            .ToArray();
+        var usage = definition.TextureCount == 0 ? [] : new RenderGraphTextureUsage[definition.TextureCount];
+        for (var index = 0; index < usage.Length; ++index) {
+            ref readonly var resource = ref definition.Textures[index];
+            usage[index] = resource.Descriptor.Usage | resource.ExportUsage;
+        }
         for (var passIndex = 0; passIndex < definition.PassCount; passIndex++) {
             if (!livePasses[passIndex]) {
                 continue;
@@ -112,7 +118,7 @@ public static partial class RenderGraphCompiler
         RenderGraphTextureUsage[] textureUsage)
     {
         for (var index = 0; index < definition.BufferCount; index++) {
-            var resource = definition.Buffers[index];
+            ref readonly var resource = ref definition.Buffers[index];
             if (resource.IsImported &&
                 (resource.Descriptor.Usage & bufferUsage[index]) != bufferUsage[index]) {
                 throw new RenderGraphCompilationException(
@@ -121,7 +127,7 @@ public static partial class RenderGraphCompiler
         }
 
         for (var index = 0; index < definition.TextureCount; index++) {
-            var resource = definition.Textures[index];
+            ref readonly var resource = ref definition.Textures[index];
             if (resource.IsImported &&
                 (resource.Descriptor.Usage & textureUsage[index]) != textureUsage[index]) {
                 throw new RenderGraphCompilationException(
@@ -133,28 +139,30 @@ public static partial class RenderGraphCompiler
     private static CompiledRenderGraphBuffer[] BuildCompiledBuffers(
         RenderGraphDefinition definition,
         RenderGraphBufferUsage[] usage,
-        RenderGraphResourceLifetime[] lifetimes) =>
-        definition.Buffers.Select((resource, index) =>
-            new CompiledRenderGraphBuffer(
-                new RenderGraphBufferHandle(definition.GraphId, index),
-                resource.Descriptor,
-                usage[index],
-                lifetimes[index],
-                resource.IsImported,
-                resource.IsExported)).ToArray();
+        RenderGraphResourceLifetime[] lifetimes)
+    {
+        var result = definition.BufferCount == 0 ? [] : new CompiledRenderGraphBuffer[definition.BufferCount];
+        for (var index = 0; index < result.Length; ++index) {
+            ref readonly var resource = ref definition.Buffers[index];
+            result[index] = new(new(definition.GraphId, index), resource.Descriptor,
+                usage[index], lifetimes[index], resource.IsImported, resource.IsExported);
+        }
+        return result;
+    }
 
     private static CompiledRenderGraphTexture[] BuildCompiledTextures(
         RenderGraphDefinition definition,
         RenderGraphTextureUsage[] usage,
-        RenderGraphResourceLifetime[] lifetimes) =>
-        definition.Textures.Select((resource, index) =>
-            new CompiledRenderGraphTexture(
-                new RenderGraphTextureHandle(definition.GraphId, index),
-                resource.Descriptor,
-                usage[index],
-                lifetimes[index],
-                resource.IsImported,
-                resource.IsExported)).ToArray();
+        RenderGraphResourceLifetime[] lifetimes)
+    {
+        var result = definition.TextureCount == 0 ? [] : new CompiledRenderGraphTexture[definition.TextureCount];
+        for (var index = 0; index < result.Length; ++index) {
+            ref readonly var resource = ref definition.Textures[index];
+            result[index] = new(new(definition.GraphId, index), resource.Descriptor,
+                usage[index], lifetimes[index], resource.IsImported, resource.IsExported);
+        }
+        return result;
+    }
 
     private static CompiledRenderGraphPass[] BuildCompiledPasses(
         RenderGraphDefinition definition,
@@ -162,29 +170,38 @@ public static partial class RenderGraphCompiler
         int[] executionOrder,
         int[] executionIndices)
     {
+        if (executionOrder.Length == 0) {
+            return [];
+        }
+
         var result = new CompiledRenderGraphPass[executionOrder.Length];
+        Comparison<RenderGraphPassHandle>? compare = null;
         for (var executionIndex = 0;
             executionIndex < executionOrder.Length;
             executionIndex++) {
             var passIndex = executionOrder[executionIndex];
             var pass = definition.Passes[passIndex];
-            var passDependencies = dependencies[passIndex]
-                .Where(index => executionIndices[index] >= 0)
-                .OrderBy(index => executionIndices[index])
-                .Select(index => new RenderGraphPassHandle(definition.PassGraphId, index))
-                .ToArray();
-            var buffers = pass.Buffers.Select(use =>
-                new RenderGraphBufferAccess(
-                    new RenderGraphBufferHandle(definition.GraphId, use.BufferIndex),
-                    use.Access,
-                    use.Usage,
-                    use.Range)).ToArray();
-            var textures = pass.Textures.Select(use =>
-                new RenderGraphTextureAccess(
-                    new RenderGraphTextureHandle(definition.GraphId, use.TextureIndex),
-                    use.Access,
-                    use.Usage,
-                    use.Subresources)).ToArray();
+            var sources = dependencies[passIndex];
+            var passDependencies = sources.Count == 0 ? [] : new RenderGraphPassHandle[sources.Count];
+            var next = 0;
+            foreach (var source in sources) {
+                passDependencies[next++] = new RenderGraphPassHandle(definition.PassGraphId, source);
+            }
+            if (passDependencies.Length > 1) {
+                compare ??= (a, b) => executionIndices[a.Index].CompareTo(executionIndices[b.Index]);
+                Array.Sort(passDependencies, compare);
+            }
+
+            var buffers = pass.Buffers.Length == 0 ? [] : new RenderGraphBufferAccess[pass.Buffers.Length];
+            for (var i = 0; i < buffers.Length; ++i) {
+                ref readonly var use = ref pass.Buffers[i];
+                buffers[i] = new(new(definition.GraphId, use.BufferIndex), use.Access, use.Usage, use.Range);
+            }
+            var textures = pass.Textures.Length == 0 ? [] : new RenderGraphTextureAccess[pass.Textures.Length];
+            for (var i = 0; i < textures.Length; ++i) {
+                ref readonly var use = ref pass.Textures[i];
+                textures[i] = new(new(definition.GraphId, use.TextureIndex), use.Access, use.Usage, use.Subresources);
+            }
 
             result[executionIndex] = new CompiledRenderGraphPass(
                 new RenderGraphPassHandle(definition.PassGraphId, passIndex),

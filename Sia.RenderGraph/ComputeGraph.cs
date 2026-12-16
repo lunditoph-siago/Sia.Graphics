@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Usage = Sia.RenderGraph.RenderGraphBufferUsage;
 
 namespace Sia.RenderGraph;
@@ -59,7 +60,8 @@ public sealed class ComputeGraph
     public void Reset()
     {
         _nodes.Clear();
-        for (var i = 0; i < _history.Count; ++i) _history[i] = new();
+        foreach (ref readonly var history in CollectionsMarshal.AsSpan(_history))
+            history.Reset();
         _current = null;
     }
 
@@ -129,12 +131,14 @@ public sealed class ComputeGraph
     {
         var index = _nodes.Count;
         var name = kernel?.Name ?? kind.ToString();
-        foreach (var use in uses)
-            _history[use.BufferIndex].ValidateRead(_buffers[use.BufferIndex], use, name);
+        var history = CollectionsMarshal.AsSpan(_history);
+        var buffers = CollectionsMarshal.AsSpan(_buffers);
+        foreach (ref readonly var use in uses.AsSpan())
+            history[use.BufferIndex].ValidateRead(buffers[use.BufferIndex], use, name);
 
         var dependencies = new HashSet<int>();
-        foreach (var use in uses)
-            _history[use.BufferIndex].Record(use, index, dependencies);
+        foreach (ref readonly var use in uses.AsSpan())
+            history[use.BufferIndex].Record(buffers[use.BufferIndex], use, index, dependencies);
 
         var level = 0;
         foreach (var dependency in dependencies)

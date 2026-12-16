@@ -3,10 +3,10 @@ namespace Sia.RenderGraph;
 internal static class RenderGraphStructureHasher
 {
     public static RenderGraphStructureHash Compute(
-        RenderGraphDefinition definition)
+        RenderGraphDefinition definition, int[]? scheduledPasses)
     {
         var hash = new StableHash64();
-        hash.Add(1u);
+        hash.Add(scheduledPasses is null ? 1u : 2u);
         hash.Add((uint)definition.BufferCount);
         foreach (var buffer in definition.Buffers) {
             hash.Add(buffer.Descriptor.Size);
@@ -61,6 +61,12 @@ internal static class RenderGraphStructureHasher
             }
         }
 
+        if (scheduledPasses is not null) {
+            hash.Add((uint)scheduledPasses.Length);
+            foreach (var index in scheduledPasses) {
+                hash.Add((uint)index);
+            }
+        }
         return new RenderGraphStructureHash(hash.Value);
     }
 
@@ -68,6 +74,8 @@ internal static class RenderGraphStructureHasher
     {
         private const ulong k_OffsetBasis = 14695981039346656037;
         private const ulong k_Prime = 1099511628211;
+        private const ulong k_PrimeToFourth = unchecked(k_Prime * k_Prime * k_Prime * k_Prime);
+        private const ulong k_PrimeToEighth = unchecked(k_PrimeToFourth * k_PrimeToFourth);
 
         private ulong _value;
 
@@ -81,6 +89,11 @@ internal static class RenderGraphStructureHasher
         {
             if (_value == 0) {
                 _value = k_OffsetBasis;
+            }
+
+            if (value <= byte.MaxValue) {
+                _value = unchecked((_value ^ value) * k_PrimeToEighth);
+                return;
             }
 
             for (var index = 0; index < sizeof(ulong); index++) {

@@ -7,12 +7,16 @@ public static partial class RenderGraphCompiler
     private static HashSet<int>[] BuildDependencies(
         RenderGraphDefinition definition)
     {
+        if (definition.PassCount == 0) {
+            return [];
+        }
+
         var dependencies = new HashSet<int>[definition.PassCount];
         for (var passIndex = 0; passIndex < definition.PassCount; passIndex++) {
             dependencies[passIndex] = [.. definition.Passes[passIndex].Dependencies];
         }
 
-        var bufferHistory = definition.Buffers.Select(static _ => new BufferHistory()).ToArray();
+        var bufferHistory = new BufferHistory[definition.BufferCount];
         var textureReaders = new List<TextureHistory>?[definition.TextureCount];
         var textureWriters = new List<TextureHistory>?[definition.TextureCount];
         var initializedTextures = CreateLists<RenderGraphTextureSubresourceRange>(
@@ -29,8 +33,9 @@ public static partial class RenderGraphCompiler
                 bufferHistory,
                 initializedTextures);
 
-            foreach (var use in pass.Buffers) {
-                bufferHistory[use.BufferIndex].Record(use, passIndex, passDependencies);
+            foreach (ref readonly var use in pass.Buffers.AsSpan()) {
+                bufferHistory[use.BufferIndex].Record(
+                    definition.Buffers[use.BufferIndex], use, passIndex, passDependencies);
             }
 
             foreach (var use in pass.Textures) {
@@ -64,7 +69,7 @@ public static partial class RenderGraphCompiler
             BufferHistory[] bufferHistory,
             List<RenderGraphTextureSubresourceRange>[] initializedTextures)
         {
-            foreach (var use in pass.Buffers) {
+            foreach (ref readonly var use in pass.Buffers.AsSpan()) {
                 bufferHistory[use.BufferIndex].ValidateRead(definition.Buffers[use.BufferIndex], use, pass.Name);
             }
 
@@ -195,15 +200,24 @@ public static partial class RenderGraphCompiler
     private static bool Writes(RenderGraphAccess access) =>
         access is RenderGraphAccess.Write or RenderGraphAccess.ReadWrite;
 
-    internal sealed class BufferHistory
+    internal struct BufferHistory
     {
-        private readonly List<Access> _readers = [];
-        private readonly List<Access> _writers = [];
-        private readonly List<RenderGraphBufferRange> _initialized = [];
+        private List<Access>? _readers;
+        private List<Access>? _writers;
+        private List<RenderGraphBufferRange>? _initialized;
 
-        public void ValidateRead(RenderGraphBufferDefinition buffer, RenderGraphBufferUse use, string name)
+        public readonly void Reset()
         {
-            if (Reads(use.Access) && !buffer.IsImported && !IsBufferCovered(_initialized, use.Range)) {
+            _readers?.Clear();
+            _writers?.Clear();
+            _initialized?.Clear();
+        }
+
+        public readonly void ValidateRead(
+            in RenderGraphBufferDefinition buffer, in RenderGraphBufferUse use, string name)
+        {
+            if (Reads(use.Access) && !buffer.IsImported &&
+                (_initialized is null || !IsBufferCovered(_initialized, use.Range))) {
                 throw new RenderGraphCompilationException(
                     $"Pass '{name}' reads uninitialized range " +
                     $"[{use.Range.Offset}, {use.Range.Offset + use.Range.Size}) " +
@@ -211,17 +225,28 @@ public static partial class RenderGraphCompiler
             }
         }
 
-        public void Record(RenderGraphBufferUse use, int passIndex, HashSet<int> dependencies)
+        public void Record(
+            in RenderGraphBufferDefinition buffer, in RenderGraphBufferUse use,
+            int passIndex, HashSet<int> dependencies)
         {
-            AddBufferDependencies(dependencies, passIndex, CollectionsMarshal.AsSpan(_writers), use.Range);
-            if (Writes(use.Access)) {
+            if (_writers is not null) {
+                AddBufferDependencies(dependencies, passIndex, CollectionsMarshal.AsSpan(_writers), use.Range);
+            }
+            if (!Writes(use.Access)) {
+                (_readers ??= []).Add(new(passIndex, use.Range));
+                return;
+            }
+            if (_readers is not null) {
                 AddBufferDependencies(dependencies, passIndex, CollectionsMarshal.AsSpan(_readers), use.Range);
                 RemoveMatchingBufferHistory(_readers, use.Range);
-                RemoveMatchingBufferHistory(_writers, use.Range);
-                AddInitializedBufferRange(_initialized, use.Range);
             }
-            var history = Writes(use.Access) ? _writers : _readers;
-            history.Add(new Access(passIndex, use.Range));
+            if (_writers is not null) {
+                RemoveMatchingBufferHistory(_writers, use.Range);
+            }
+            if (!buffer.IsImported) {
+                AddInitializedBufferRange(_initialized ??= [], use.Range);
+            }
+            (_writers ??= []).Add(new(passIndex, use.Range));
         }
 
         private static bool IsBufferCovered(

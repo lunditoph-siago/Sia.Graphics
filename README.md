@@ -96,3 +96,39 @@ var mount = world.Mount(
 
 world.ExecuteWgpuRenderGraph();
 ```
+
+## Native buffer uploads
+
+Use matching builds of `Sia.WebGPU` and `Sia.WebGPU.Native`. Query the
+adapter before creating the device. The native runtime supplies the Dawn
+feature values for implicit synchronization and, when available, D3D12
+buffer and fence sharing.
+
+```csharp
+var features = Wgpu.GetBufferFeatures(adapter);
+var device = Wgpu.RequestDevice(adapter, features);
+```
+
+For an empty feature list, stage bytes and upload on the device thread.
+With implicit synchronization, an asynchronous producer can fill a mapped
+buffer directly. The length must be a positive multiple of four. Finish
+all writes and release any pins before the callback returns.
+
+```csharp
+using var upload = await Wgpu.CreateMappedBufferAsync(device, byteLength, stream,
+    static (input, bytes, token) => input.ReadExactlyAsync(bytes, token), cancellationToken);
+bindings.Bind(importedBuffer, upload.Handle);
+// Execute the graph and submit its last use before leaving this scope.
+```
+
+On Windows, `Wgpu.TryGetD3D12Device(device, out var native)` borrows the
+underlying device when sharing is enabled. Finish writing a UAV-capable
+buffer on that device and leave it in COMMON state. Call
+`Wgpu.ImportD3D12Buffer(device, resource, byteLength)` with its exact size.
+The caller still owns its COM reference and may release it after import.
+This is a one-way handoff. Do not write to the resource externally again.
+
+Both operations return a `WgpuBufferLease`. Its handle is borrowed.
+Dispose the lease after final submission to end shared access and release
+the buffer. Keep the device alive throughout. Browser callers use standard
+WebGPU creation, mapped writes and unmapping.

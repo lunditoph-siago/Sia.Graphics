@@ -9,6 +9,7 @@ public sealed class RenderGraphDefinition
         RenderGraphPassDefinition[] passes)
     {
         GraphId = graphId;
+        PassGraphId = graphId;
         Buffers = buffers;
         Textures = textures;
         Passes = passes;
@@ -23,6 +24,7 @@ public sealed class RenderGraphDefinition
     public int PassCount => Passes.Length;
 
     internal int GraphId { get; }
+    internal int PassGraphId { get; init; }
 
     internal RenderGraphBufferDefinition[] Buffers { get; }
 

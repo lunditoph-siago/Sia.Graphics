@@ -129,8 +129,8 @@ public sealed class CompiledRenderGraph
 
     private void ValidatePass(RenderGraphPassHandle pass)
     {
-        if (pass.GraphId != _graphId ||
-            (uint)pass.Index >= (uint)_passesByDeclaration.Length) {
+        if ((uint)pass.Index >= (uint)_passesByDeclaration.Length ||
+            pass != PassStatuses[pass.Index].Handle) {
             throw new ArgumentException(
                 "The pass does not belong to this compiled render graph.",
                 nameof(pass));

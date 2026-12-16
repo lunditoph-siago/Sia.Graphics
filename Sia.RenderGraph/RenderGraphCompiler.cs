@@ -6,9 +6,16 @@ public static partial class RenderGraphCompiler
     {
         ArgumentNullException.ThrowIfNull(definition);
 
-        var dependencies = BuildDependencies(definition);
+        return Compile(definition, BuildDependencies(definition), null);
+    }
+
+    internal static CompiledRenderGraph Compile(
+        RenderGraphDefinition definition, HashSet<int>[] dependencies, int[]? topologicalOrder)
+    {
         var livePasses = FindLivePasses(definition, dependencies);
-        var executionOrder = SortPasses(definition, dependencies, livePasses);
+        var executionOrder = topologicalOrder is null
+            ? SortPasses(definition, dependencies, livePasses)
+            : topologicalOrder.Where(index => livePasses[index]).ToArray();
         var executionIndices = new int[definition.PassCount];
         Array.Fill(executionIndices, -1);
         for (var index = 0; index < executionOrder.Length; index++) {
@@ -51,7 +58,7 @@ public static partial class RenderGraphCompiler
         RenderGraphDefinition definition,
         bool[] livePasses) =>
         definition.Passes.Select((pass, index) => new RenderGraphPassStatus(
-            new RenderGraphPassHandle(definition.GraphId, index),
+            new RenderGraphPassHandle(definition.PassGraphId, index),
             pass.Name,
             pass.Kind,
             livePasses[index],
@@ -164,7 +171,7 @@ public static partial class RenderGraphCompiler
             var passDependencies = dependencies[passIndex]
                 .Where(index => executionIndices[index] >= 0)
                 .OrderBy(index => executionIndices[index])
-                .Select(index => new RenderGraphPassHandle(definition.GraphId, index))
+                .Select(index => new RenderGraphPassHandle(definition.PassGraphId, index))
                 .ToArray();
             var buffers = pass.Buffers.Select(use =>
                 new RenderGraphBufferAccess(
@@ -180,7 +187,7 @@ public static partial class RenderGraphCompiler
                     use.Subresources)).ToArray();
 
             result[executionIndex] = new CompiledRenderGraphPass(
-                new RenderGraphPassHandle(definition.GraphId, passIndex),
+                new RenderGraphPassHandle(definition.PassGraphId, passIndex),
                 pass.Name,
                 pass.Kind,
                 passIndex,

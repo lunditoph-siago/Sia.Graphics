@@ -12,12 +12,9 @@ public static partial class RenderGraphCompiler
             dependencies[passIndex] = [.. definition.Passes[passIndex].Dependencies];
         }
 
-        var bufferReaders = new List<BufferHistory>?[definition.BufferCount];
-        var bufferWriters = new List<BufferHistory>?[definition.BufferCount];
+        var bufferHistory = definition.Buffers.Select(static _ => new BufferHistory()).ToArray();
         var textureReaders = new List<TextureHistory>?[definition.TextureCount];
         var textureWriters = new List<TextureHistory>?[definition.TextureCount];
-        var initializedBuffers = CreateLists<RenderGraphBufferRange>(
-            definition.BufferCount);
         var initializedTextures = CreateLists<RenderGraphTextureSubresourceRange>(
             definition.TextureCount);
 
@@ -29,28 +26,11 @@ public static partial class RenderGraphCompiler
             ValidateReads(
                 definition,
                 pass,
-                initializedBuffers,
+                bufferHistory,
                 initializedTextures);
 
             foreach (var use in pass.Buffers) {
-                var readers = bufferReaders[use.BufferIndex];
-                var writers = bufferWriters[use.BufferIndex];
-                if (writers is not null) {
-                    AddBufferDependencies(passDependencies, passIndex,
-                        CollectionsMarshal.AsSpan(writers), use.Range);
-                }
-                if (Writes(use.Access)) {
-                    if (readers is not null) {
-                        AddBufferDependencies(passDependencies, passIndex,
-                            CollectionsMarshal.AsSpan(readers), use.Range);
-                    }
-                    RemoveMatchingBufferHistory(readers, use.Range);
-                    RemoveMatchingBufferHistory(writers, use.Range);
-                    AddInitializedBufferRange(initializedBuffers[use.BufferIndex], use.Range);
-                }
-
-                var history = Writes(use.Access) ? bufferWriters : bufferReaders;
-                (history[use.BufferIndex] ??= []).Add(new BufferHistory(passIndex, use.Range));
+                bufferHistory[use.BufferIndex].Record(use, passIndex, passDependencies);
             }
 
             foreach (var use in pass.Textures) {
@@ -81,21 +61,11 @@ public static partial class RenderGraphCompiler
         static void ValidateReads(
             RenderGraphDefinition definition,
             RenderGraphPassDefinition pass,
-            List<RenderGraphBufferRange>[] initializedBuffers,
+            BufferHistory[] bufferHistory,
             List<RenderGraphTextureSubresourceRange>[] initializedTextures)
         {
             foreach (var use in pass.Buffers) {
-                if (!Reads(use.Access)) {
-                    continue;
-                }
-                var resource = definition.Buffers[use.BufferIndex];
-                if (!resource.IsImported &&
-                    !IsBufferCovered(initializedBuffers[use.BufferIndex], use.Range)) {
-                    throw new RenderGraphCompilationException(
-                        $"Pass '{pass.Name}' reads uninitialized range " +
-                        $"[{use.Range.Offset}, {use.Range.Offset + use.Range.Size}) " +
-                        $"of transient buffer '{resource.Descriptor.Name}'.");
-                }
+                bufferHistory[use.BufferIndex].ValidateRead(definition.Buffers[use.BufferIndex], use, pass.Name);
             }
 
             foreach (var use in pass.Textures) {
@@ -113,30 +83,6 @@ public static partial class RenderGraphCompiler
                         $"transient texture '{resource.Descriptor.Name}'.");
                 }
             }
-        }
-
-        static bool IsBufferCovered(
-            List<RenderGraphBufferRange> initialized,
-            RenderGraphBufferRange requested)
-        {
-            var end = requested.Offset + requested.Size;
-            var cursor = requested.Offset;
-            foreach (var range in initialized) {
-                var rangeEnd = range.Offset + range.Size;
-                if (rangeEnd <= cursor) {
-                    continue;
-                }
-                if (range.Offset > cursor) {
-                    return false;
-                }
-
-                cursor = Math.Max(cursor, rangeEnd);
-                if (cursor >= end) {
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         static bool IsTextureCovered(
@@ -186,7 +132,123 @@ public static partial class RenderGraphCompiler
             return true;
         }
 
-        static void AddInitializedBufferRange(
+        static void AddInitializedTextureRange(
+            List<RenderGraphTextureSubresourceRange> initialized,
+            RenderGraphTextureSubresourceRange range)
+        {
+            for (var index = initialized.Count - 1; index >= 0; index--) {
+                var previous = initialized[index];
+                if (previous.Aspect != range.Aspect ||
+                    previous.BaseMipLevel != range.BaseMipLevel ||
+                    previous.MipLevelCount != range.MipLevelCount ||
+                    previous.BaseArrayLayer > range.BaseArrayLayer + range.ArrayLayerCount ||
+                    range.BaseArrayLayer > previous.BaseArrayLayer + previous.ArrayLayerCount) {
+                    continue;
+                }
+
+                var firstLayer = Math.Min(previous.BaseArrayLayer, range.BaseArrayLayer);
+                var layerEnd = Math.Max(
+                    previous.BaseArrayLayer + previous.ArrayLayerCount,
+                    range.BaseArrayLayer + range.ArrayLayerCount);
+                range = range with {
+                    BaseArrayLayer = firstLayer,
+                    ArrayLayerCount = layerEnd - firstLayer
+                };
+                initialized.RemoveAt(index);
+            }
+            initialized.Add(range);
+        }
+
+        static void AddTextureDependencies(
+            HashSet<int> dependencies,
+            int passIndex,
+            ReadOnlySpan<TextureHistory> history,
+            RenderGraphTextureFormat format,
+            RenderGraphTextureSubresourceRange subresources)
+        {
+            foreach (var previous in history) {
+                if (RenderGraphValidation.Overlaps(format, subresources, previous.Subresources) &&
+                    previous.PassIndex != passIndex) {
+                    dependencies.Add(previous.PassIndex);
+                }
+            }
+        }
+
+        static void RemoveMatchingTextureHistory(
+            List<TextureHistory>? history,
+            RenderGraphTextureSubresourceRange subresources)
+        {
+            if (history is null) {
+                return;
+            }
+            for (var index = history.Count - 1; index >= 0; index--) {
+                if (history[index].Subresources == subresources) {
+                    history.RemoveAt(index);
+                }
+            }
+        }
+    }
+
+    private static bool Reads(RenderGraphAccess access) =>
+        access is RenderGraphAccess.Read or RenderGraphAccess.ReadWrite;
+
+    private static bool Writes(RenderGraphAccess access) =>
+        access is RenderGraphAccess.Write or RenderGraphAccess.ReadWrite;
+
+    internal sealed class BufferHistory
+    {
+        private readonly List<Access> _readers = [];
+        private readonly List<Access> _writers = [];
+        private readonly List<RenderGraphBufferRange> _initialized = [];
+
+        public void ValidateRead(RenderGraphBufferDefinition buffer, RenderGraphBufferUse use, string name)
+        {
+            if (Reads(use.Access) && !buffer.IsImported && !IsBufferCovered(_initialized, use.Range)) {
+                throw new RenderGraphCompilationException(
+                    $"Pass '{name}' reads uninitialized range " +
+                    $"[{use.Range.Offset}, {use.Range.Offset + use.Range.Size}) " +
+                    $"of transient buffer '{buffer.Descriptor.Name}'.");
+            }
+        }
+
+        public void Record(RenderGraphBufferUse use, int passIndex, HashSet<int> dependencies)
+        {
+            AddBufferDependencies(dependencies, passIndex, CollectionsMarshal.AsSpan(_writers), use.Range);
+            if (Writes(use.Access)) {
+                AddBufferDependencies(dependencies, passIndex, CollectionsMarshal.AsSpan(_readers), use.Range);
+                RemoveMatchingBufferHistory(_readers, use.Range);
+                RemoveMatchingBufferHistory(_writers, use.Range);
+                AddInitializedBufferRange(_initialized, use.Range);
+            }
+            var history = Writes(use.Access) ? _writers : _readers;
+            history.Add(new Access(passIndex, use.Range));
+        }
+
+        private static bool IsBufferCovered(
+            List<RenderGraphBufferRange> initialized,
+            RenderGraphBufferRange requested)
+        {
+            var end = requested.Offset + requested.Size;
+            var cursor = requested.Offset;
+            foreach (var range in initialized) {
+                var rangeEnd = range.Offset + range.Size;
+                if (rangeEnd <= cursor) {
+                    continue;
+                }
+                if (range.Offset > cursor) {
+                    return false;
+                }
+
+                cursor = Math.Max(cursor, rangeEnd);
+                if (cursor >= end) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static void AddInitializedBufferRange(
             List<RenderGraphBufferRange> initialized,
             RenderGraphBufferRange range)
         {
@@ -215,37 +277,10 @@ public static partial class RenderGraphCompiler
             initialized.Insert(first, new RenderGraphBufferRange(start, end - start));
         }
 
-        static void AddInitializedTextureRange(
-            List<RenderGraphTextureSubresourceRange> initialized,
-            RenderGraphTextureSubresourceRange range)
-        {
-            for (var index = initialized.Count - 1; index >= 0; index--) {
-                var previous = initialized[index];
-                if (previous.Aspect != range.Aspect ||
-                    previous.BaseMipLevel != range.BaseMipLevel ||
-                    previous.MipLevelCount != range.MipLevelCount ||
-                    previous.BaseArrayLayer > range.BaseArrayLayer + range.ArrayLayerCount ||
-                    range.BaseArrayLayer > previous.BaseArrayLayer + previous.ArrayLayerCount) {
-                    continue;
-                }
-
-                var firstLayer = Math.Min(previous.BaseArrayLayer, range.BaseArrayLayer);
-                var layerEnd = Math.Max(
-                    previous.BaseArrayLayer + previous.ArrayLayerCount,
-                    range.BaseArrayLayer + range.ArrayLayerCount);
-                range = range with {
-                    BaseArrayLayer = firstLayer,
-                    ArrayLayerCount = layerEnd - firstLayer
-                };
-                initialized.RemoveAt(index);
-            }
-            initialized.Add(range);
-        }
-
-        static void AddBufferDependencies(
+        private static void AddBufferDependencies(
             HashSet<int> dependencies,
             int passIndex,
-            ReadOnlySpan<BufferHistory> history,
+            ReadOnlySpan<Access> history,
             RenderGraphBufferRange range)
         {
             foreach (var previous in history) {
@@ -256,28 +291,10 @@ public static partial class RenderGraphCompiler
             }
         }
 
-        static void AddTextureDependencies(
-            HashSet<int> dependencies,
-            int passIndex,
-            ReadOnlySpan<TextureHistory> history,
-            RenderGraphTextureFormat format,
-            RenderGraphTextureSubresourceRange subresources)
-        {
-            foreach (var previous in history) {
-                if (RenderGraphValidation.Overlaps(format, subresources, previous.Subresources) &&
-                    previous.PassIndex != passIndex) {
-                    dependencies.Add(previous.PassIndex);
-                }
-            }
-        }
-
-        static void RemoveMatchingBufferHistory(
-            List<BufferHistory>? history,
+        private static void RemoveMatchingBufferHistory(
+            List<Access> history,
             RenderGraphBufferRange range)
         {
-            if (history is null) {
-                return;
-            }
             for (var index = history.Count - 1; index >= 0; index--) {
                 if (history[index].Range == range) {
                     history.RemoveAt(index);
@@ -285,30 +302,8 @@ public static partial class RenderGraphCompiler
             }
         }
 
-        static void RemoveMatchingTextureHistory(
-            List<TextureHistory>? history,
-            RenderGraphTextureSubresourceRange subresources)
-        {
-            if (history is null) {
-                return;
-            }
-            for (var index = history.Count - 1; index >= 0; index--) {
-                if (history[index].Subresources == subresources) {
-                    history.RemoveAt(index);
-                }
-            }
-        }
+        private readonly record struct Access(int PassIndex, RenderGraphBufferRange Range);
     }
-
-    private static bool Reads(RenderGraphAccess access) =>
-        access is RenderGraphAccess.Read or RenderGraphAccess.ReadWrite;
-
-    private static bool Writes(RenderGraphAccess access) =>
-        access is RenderGraphAccess.Write or RenderGraphAccess.ReadWrite;
-
-    private readonly record struct BufferHistory(
-        int PassIndex,
-        RenderGraphBufferRange Range);
 
     private readonly record struct TextureHistory(
         int PassIndex,

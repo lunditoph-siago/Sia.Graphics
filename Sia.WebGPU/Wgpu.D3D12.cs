@@ -1,6 +1,4 @@
 #if !BROWSER
-using System.Runtime.InteropServices;
-
 namespace Sia.WebGPU;
 
 public static unsafe partial class Wgpu
@@ -51,18 +49,5 @@ public static unsafe partial class Wgpu
             WgpuUnsafe.siaWgpuImportD3D12Resource(device.Pointer, resource));
         return new WgpuBufferLease(memory, (ulong)byteLength, k_UploadBufferUsage);
     }
-}
-
-public static unsafe partial class WgpuUnsafe
-{
-    private const string k_NativeLibraryName = "wgpu_native";
-
-    [DllImport(k_NativeLibraryName, ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern nint siaWgpuGetD3D12Device(WGPUDevice* device);
-
-    [DllImport(k_NativeLibraryName, ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern WGPUSharedBufferMemory* siaWgpuImportD3D12Resource(
-        WGPUDevice* device,
-        nint resource);
 }
 #endif

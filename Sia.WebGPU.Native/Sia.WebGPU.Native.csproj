@@ -235,15 +235,17 @@
   </Target>
 
   <Target Name="PrepareNative" DependsOnTargets="ValidateNativeRuntime;PrepareNativeSdk;StageNativeRuntime">
+    <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+      <_D3D12Header>$(MSBuildProjectDirectory)\Build\SiaWgpuD3D12.h</_D3D12Header>
+    </PropertyGroup>
     <GenerateNativeExportsTask
         Header="$([MSBuild]::NormalizePath('$(NativeSdkRoot)', 'include', 'dawn', 'webgpu.h'))"
+        D3D12Header="$(_D3D12Header)"
         OutputDirectory="$(NativeIntermediateDirectory)" />
     <ItemGroup>
       <NativeSource Include="$(NativeSourceRoot)\src\dawn\common\DynamicLib.cpp"
                     Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
       <NativeSource Include="$(NativeIntermediateDirectory)\NativeExports.cpp" />
-      <NativeSource Include="$(MSBuildProjectDirectory)\D3D12Interop.cpp"
-                    Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
       <NativeIncludeDirectory Include="$(NativeSdkRoot)\include" />
       <NativeIncludeDirectory Include="$(NativeSourceRoot);$(NativeSourceRoot)\src;$(NativeSourceRoot)\src\dawn\partition_alloc"
                               Condition="$([MSBuild]::IsOSPlatform('Windows'))" />

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -14,6 +15,7 @@ public sealed class WgpuSourceGenerator : IIncrementalGenerator
 {
     private const string k_WebgpuHeaderResourceName = "Sia.WebGPU.Generators.webgpu.h";
     private const string k_DawnHeaderResourceName = "Sia.WebGPU.Generators.dawn.h";
+    private const string k_D3D12HeaderFileName = "SiaWgpuD3D12.h";
     private const int k_FileLockRetryCount = 600;
     private const int k_FileLockRetryDelayMilliseconds = 50;
     private const int k_RtldNow = 2;
@@ -51,27 +53,42 @@ public sealed class WgpuSourceGenerator : IIncrementalGenerator
         var isBrowser = context.ParseOptionsProvider
             .Select(static (options, _) => options.PreprocessorSymbolNames.Contains("BROWSER"));
 
-        context.RegisterSourceOutput(options.Combine(isBrowser), Generate);
+        var d3d12Headers = context.AdditionalTextsProvider
+            .Where(static file => Path.GetFileName(file.Path) == k_D3D12HeaderFileName)
+            .Collect();
+
+        var inputs = options.Combine(isBrowser).Combine(d3d12Headers);
+        context.RegisterSourceOutput(inputs, static (context, input) => {
+            var ((options, isBrowser), headers) = input;
+            Generate(context, options, isBrowser, headers);
+        });
     }
 
     private static void Generate(
         SourceProductionContext context,
-        (WgpuGenerationOptions Options, bool IsBrowser) input)
+        WgpuGenerationOptions options,
+        bool isBrowser,
+        ImmutableArray<AdditionalText> d3d12Headers)
     {
         try {
             var source = ReadHeader(context, k_WebgpuHeaderResourceName);
             if (source is null) return;
 
-            if (!input.IsBrowser) {
+            if (!isBrowser) {
                 var dawnHeader = ReadHeader(context, k_DawnHeaderResourceName);
                 if (dawnHeader is null) return;
 
                 source += "\n" + dawnHeader;
+                if (d3d12Headers.SingleOrDefault() is { } file) {
+                    var header = file.GetText(context.CancellationToken)
+                        ?? throw new IOException($"Could not read {file.Path}.");
+                    source += "\n" + header;
+                }
             }
 
-            AddGeneratedSources(context, ParseHeader(source), input.Options);
+            AddGeneratedSources(context, ParseHeader(source), options);
         }
-        catch (Exception ex) {
+        catch (Exception ex) when (ex is not OperationCanceledException) {
             context.ReportDiagnostic(Diagnostic.Create(s_GenerationFailed, Location.None, ex.ToString()));
         }
     }

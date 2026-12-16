@@ -153,9 +153,13 @@ internal static class ClangWgpuHeaderParser
     private static bool IsSupportedCallbackName(string name) =>
         !name.StartsWith("WGPUProc", StringComparison.Ordinal) || name == "WGPUProc";
 
-    private static bool IsFunctionDeclaration(CXCursor cursor) =>
-        cursor.Kind == CXCursorKind.CXCursor_FunctionDecl &&
-        GetSpelling(cursor).StartsWith("wgpu", StringComparison.Ordinal);
+    private static bool IsFunctionDeclaration(CXCursor cursor)
+    {
+        if (cursor.Kind != CXCursorKind.CXCursor_FunctionDecl) return false;
+
+        var name = GetSpelling(cursor);
+        return name.StartsWith("wgpu", StringComparison.Ordinal) || WgpuNames.IsInteropFunction(name);
+    }
 
     private static WgpuFunction CreateFunction(CXCursor cursor) =>
         new(

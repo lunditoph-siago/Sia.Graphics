@@ -7,15 +7,41 @@ namespace Sia.WebGPU;
 /// </summary>
 public sealed unsafe class WgpuBufferLease : IDisposable
 {
-    private readonly nint _memory;
+    private WgpuHandle<WGPUSharedBufferMemory> _memory;
     private nint _buffer;
 
     internal WgpuBufferLease(WgpuHandle<WGPUBuffer> buffer) => _buffer = buffer.Handle;
 
-    internal WgpuBufferLease(WGPUDevice* device, nint resource, ulong size, WGPUBufferUsage usage)
+    // Takes ownership of the imported memory even when buffer creation fails.
+    internal WgpuBufferLease(WgpuHandle<WGPUSharedBufferMemory> memory, ulong size, WGPUBufferUsage usage)
     {
-        _memory = WgpuUnsafe.siaWgpuImportD3D12Buffer(device, resource, size, usage, out _buffer);
-        if (_memory == 0) throw new WgpuException("Dawn rejected the shared D3D12 buffer.");
+        _memory = memory;
+        WgpuHandle<WGPUBuffer> buffer = default;
+        try {
+            var properties = WGPUSharedBufferMemoryProperties.Default;
+            if (WgpuUnsafe.wgpuSharedBufferMemoryIsDeviceLost(memory.Pointer) != 0 ||
+                WgpuUnsafe.wgpuSharedBufferMemoryGetProperties(memory.Pointer, &properties) != WGPUStatus.Success ||
+                properties.Size != size || (properties.Usage & usage) != usage) {
+                throw new WgpuException("Incompatible shared buffer memory.");
+            }
+
+            var descriptor = WGPUBufferDescriptor.Default;
+            descriptor.Size = size;
+            descriptor.Usage = usage;
+            buffer = WgpuHandle<WGPUBuffer>.FromPointer(
+                WgpuUnsafe.wgpuSharedBufferMemoryCreateBuffer(memory.Pointer, &descriptor));
+            var begin = WGPUSharedBufferMemoryBeginAccessDescriptor.Default;
+            begin.Initialized = WgpuConstants.True;
+            if (WgpuUnsafe.wgpuSharedBufferMemoryBeginAccess(memory.Pointer, buffer.Pointer, &begin) != WGPUStatus.Success) {
+                throw new WgpuException("Dawn failed to begin shared buffer access.");
+            }
+            _buffer = buffer.Handle;
+        }
+        catch {
+            Wgpu.Release(ref buffer);
+            Wgpu.Release(ref _memory);
+            throw;
+        }
     }
 
     /// <summary>Borrowed until disposal. Never release or destroy this handle separately.</summary>
@@ -33,12 +59,18 @@ public sealed unsafe class WgpuBufferLease : IDisposable
         var buffer = new WgpuHandle<WGPUBuffer>(Interlocked.Exchange(ref _buffer, 0));
         if (buffer.IsNull) return;
         try {
-            if (_memory != 0 && WgpuUnsafe.siaWgpuEndBufferAccess(_memory, buffer.Pointer) == 0) {
+            if (_memory.IsNull) return;
+            // One-way handoff. No external writer will wait on the outgoing fences.
+            var end = WGPUSharedBufferMemoryEndAccessState.Default;
+            var status = WgpuUnsafe.wgpuSharedBufferMemoryEndAccess(_memory.Pointer, buffer.Pointer, &end);
+            WgpuUnsafe.wgpuSharedBufferMemoryEndAccessStateFreeMembers(end);
+            if (status != WGPUStatus.Success) {
                 throw new WgpuException("Dawn failed to end shared buffer access.");
             }
         }
         finally {
             Wgpu.Release(ref buffer);
+            Wgpu.Release(ref _memory);
         }
     }
 }

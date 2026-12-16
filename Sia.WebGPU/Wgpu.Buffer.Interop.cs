@@ -1,6 +1,5 @@
 #if !BROWSER
 using System.Buffers;
-using System.Runtime.InteropServices;
 
 namespace Sia.WebGPU;
 
@@ -14,56 +13,40 @@ public static partial class Wgpu
     /// An empty array requires single-threaded device access. D3D12 sharing
     /// requires the two additional shared memory and fence features.
     /// </summary>
-    public static unsafe WGPUFeatureName[] GetBufferFeatures(WgpuHandle<WGPUAdapter> adapter)
+    public static WGPUFeatureName[] GetBufferFeatures(WgpuHandle<WGPUAdapter> adapter)
     {
-        var pointer = GetPointer(adapter);
-        var features = stackalloc WGPUFeatureName[3];
-        try {
-            var count = WgpuUnsafe.siaWgpuGetBufferFeatures(pointer, features);
-            return new ReadOnlySpan<WGPUFeatureName>(features, count).ToArray();
+        if (!HasFeature(adapter, WGPUFeatureName.ImplicitDeviceSynchronization)) return [];
+        if (OperatingSystem.IsWindows() &&
+            HasFeature(adapter, WGPUFeatureName.SharedBufferMemoryD3D12Resource) &&
+            HasFeature(adapter, WGPUFeatureName.SharedFenceDXGISharedHandle)) {
+            return [WGPUFeatureName.ImplicitDeviceSynchronization,
+                WGPUFeatureName.SharedBufferMemoryD3D12Resource, WGPUFeatureName.SharedFenceDXGISharedHandle];
         }
-        catch (EntryPointNotFoundException) {
-            return [];
-        }
+        return [WGPUFeatureName.ImplicitDeviceSynchronization];
     }
 
-    /// <summary>
-    /// Borrow the ID3D12Device while the WebGPU device is alive.
-    /// Returns false if the device cannot import shared buffers.
-    /// </summary>
-    public static unsafe bool TryGetD3D12Device(WgpuHandle<WGPUDevice> device, out nint d3d12Device)
+    // A lost device can return NoError from PopErrorScope. Poll its future without blocking.
+    private static unsafe bool IsDeviceLost(WgpuHandle<WGPUDevice> device)
     {
         var pointer = GetPointer(device);
-        d3d12Device = 0;
-        if (!OperatingSystem.IsWindows()) return false;
+        var adapter = WgpuHandle<WGPUAdapter>.FromPointer(WgpuUnsafe.wgpuDeviceGetAdapter(pointer));
+        WgpuHandle<WGPUInstance> instance = default;
         try {
-            d3d12Device = WgpuUnsafe.siaWgpuGetD3D12Device(pointer);
-            return d3d12Device != 0;
+            instance = WgpuHandle<WGPUInstance>.FromPointer(WgpuUnsafe.wgpuAdapterGetInstance(adapter.Pointer));
+            var wait = new WGPUFutureWaitInfo { Future = WgpuUnsafe.wgpuDeviceGetLostFuture(pointer) };
+            return WgpuUnsafe.wgpuInstanceWaitAny(instance.Pointer, 1, &wait, 0) != WGPUWaitStatus.TimedOut;
         }
-        catch (EntryPointNotFoundException) {
-            return false;
+        finally {
+            Release(ref instance);
+            Release(ref adapter);
         }
-    }
-
-    /// <summary>
-    /// Begin exclusive WebGPU access to an initialized, UAV-capable ID3D12Resource
-    /// in COMMON state on the same device. Finish all external writes before calling.
-    /// The caller retains its COM reference and must never reuse the resource externally.
-    /// </summary>
-    public static unsafe WgpuBufferLease ImportD3D12Buffer(
-        WgpuHandle<WGPUDevice> device, nint resource, int byteLength)
-    {
-        var pointer = GetPointer(device);
-        if (resource == 0) throw new ArgumentNullException(nameof(resource));
-        ValidateBufferLength(byteLength);
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-        return new WgpuBufferLease(pointer, resource, (ulong)byteLength, UploadUsage);
     }
 
     /// <summary>
     /// Fill a mapped storage, vertex and index buffer on a device with implicit synchronization.
     /// Finish all writes and release every pin before the callback completes, including on cancellation.
     /// The memory expires when the callback completes. A failed upload discards the buffer.
+    /// Keep the instance and device alive until the upload and all buffer uses finish.
     /// </summary>
     public static async ValueTask<WgpuBufferLease> CreateMappedBufferAsync<TState>(
         WgpuHandle<WGPUDevice> device, int byteLength, TState state,
@@ -73,13 +56,10 @@ public static partial class Wgpu
         ArgumentNullException.ThrowIfNull(fill);
         ValidateBufferLength(byteLength);
         cancellationToken.ThrowIfCancellationRequested();
-        unsafe {
-            var pointer = GetPointer(device);
-            if (WgpuUnsafe.siaWgpuCanUpload(pointer, null) == 0) {
-                throw new NotSupportedException("A live device with implicit synchronization is required.");
-            }
-            WgpuUnsafe.wgpuDeviceAddRef(pointer);
+        if (!HasFeature(device, WGPUFeatureName.ImplicitDeviceSynchronization)) {
+            throw new NotSupportedException("A device with implicit synchronization is required.");
         }
+        unsafe { WgpuUnsafe.wgpuDeviceAddRef(device.Pointer); }
 
         WgpuHandle<WGPUBuffer> buffer = default;
         try {
@@ -87,17 +67,15 @@ public static partial class Wgpu
             descriptor.Usage = UploadUsage;
             descriptor.Size = (ulong)byteLength;
             descriptor.MappedAtCreation = 1;
-            buffer = CreateBuffer(device, descriptor);
-            using (var mapping = new BufferMapping(device, buffer, byteLength)) {
+            buffer = await CreateCheckedBufferAsync(device, descriptor).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (IsDeviceLost(device)) throw new WgpuException("The device was lost before upload.");
+            using (var mapping = new BufferMapping(buffer, byteLength)) {
                 await fill(state, mapping.Memory, cancellationToken).ConfigureAwait(false);
             }
             cancellationToken.ThrowIfCancellationRequested();
             UnmapBuffer(buffer);
-            unsafe {
-                if (WgpuUnsafe.siaWgpuCanUpload(device.Pointer, buffer.Pointer) == 0) {
-                    throw new WgpuException("The device was lost during upload.");
-                }
-            }
+            if (IsDeviceLost(device)) throw new WgpuException("The device was lost during upload.");
 
             var lease = new WgpuBufferLease(buffer);
             buffer = default;
@@ -124,12 +102,10 @@ public static partial class Wgpu
         private readonly int _size;
         private byte* _address;
 
-        public BufferMapping(WgpuHandle<WGPUDevice> device, WgpuHandle<WGPUBuffer> buffer, int size)
+        public BufferMapping(WgpuHandle<WGPUBuffer> buffer, int size)
         {
             _size = size;
-            if (WgpuUnsafe.siaWgpuCanUpload(device.Pointer, buffer.Pointer) != 0) {
-                _address = (byte*)WgpuUnsafe.wgpuBufferGetMappedRange(buffer.Pointer, 0, (nuint)size);
-            }
+            _address = (byte*)WgpuUnsafe.wgpuBufferGetMappedRange(buffer.Pointer, 0, (nuint)size);
             if (_address == null) throw new WgpuException("WebGPU could not map the upload buffer.");
         }
 
@@ -150,26 +126,5 @@ public static partial class Wgpu
 
         protected override void Dispose(bool disposing) => _address = null;
     }
-}
-
-public static unsafe partial class WgpuUnsafe
-{
-    private const string NativeLibraryName = "wgpu_native";
-
-    [DllImport(NativeLibraryName, ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int siaWgpuGetBufferFeatures(WGPUAdapter* adapter, WGPUFeatureName* features);
-
-    [DllImport(NativeLibraryName, ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int siaWgpuCanUpload(WGPUDevice* device, WGPUBuffer* buffer);
-
-    [DllImport(NativeLibraryName, ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern nint siaWgpuGetD3D12Device(WGPUDevice* device);
-
-    [DllImport(NativeLibraryName, ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern nint siaWgpuImportD3D12Buffer(
-        WGPUDevice* device, nint resource, ulong size, WGPUBufferUsage usage, out nint buffer);
-
-    [DllImport(NativeLibraryName, ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int siaWgpuEndBufferAccess(nint memory, WGPUBuffer* buffer);
 }
 #endif

@@ -80,6 +80,14 @@ public static unsafe partial class Wgpu
         else if (typeof(T) == typeof(WGPUShaderModule)) {
             WgpuUnsafe.wgpuShaderModuleRelease((WGPUShaderModule*)pointer);
         }
+#if !BROWSER
+        else if (typeof(T) == typeof(WGPUSharedBufferMemory)) {
+            WgpuUnsafe.wgpuSharedBufferMemoryRelease((WGPUSharedBufferMemory*)pointer);
+        }
+        else if (typeof(T) == typeof(WGPUSharedFence)) {
+            WgpuUnsafe.wgpuSharedFenceRelease((WGPUSharedFence*)pointer);
+        }
+#endif
         else if (typeof(T) == typeof(WGPUSurface)) {
             WgpuUnsafe.wgpuSurfaceRelease((WGPUSurface*)pointer);
         }

@@ -242,7 +242,8 @@
       <NativeSource Include="$(NativeSourceRoot)\src\dawn\common\DynamicLib.cpp"
                     Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
       <NativeSource Include="$(NativeIntermediateDirectory)\NativeExports.cpp" />
-      <NativeSource Include="$(MSBuildProjectDirectory)\BufferInterop.cpp" />
+      <NativeSource Include="$(MSBuildProjectDirectory)\D3D12Interop.cpp"
+                    Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
       <NativeIncludeDirectory Include="$(NativeSdkRoot)\include" />
       <NativeIncludeDirectory Include="$(NativeSourceRoot);$(NativeSourceRoot)\src;$(NativeSourceRoot)\src\dawn\partition_alloc"
                               Condition="$([MSBuild]::IsOSPlatform('Windows'))" />

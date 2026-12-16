@@ -13,6 +13,7 @@ namespace Sia.WebGPU.Generators;
 public sealed class WgpuSourceGenerator : IIncrementalGenerator
 {
     private const string k_EmbeddedHeaderResourceName = "Sia.WebGPU.Generators.webgpu.h";
+    private const string k_DawnHeaderResourceName = "Sia.WebGPU.Generators.dawn.h";
     private const int k_FileLockRetryCount = 600;
     private const int k_FileLockRetryDelayMilliseconds = 50;
     private const int k_RtldNow = 2;
@@ -26,7 +27,7 @@ public sealed class WgpuSourceGenerator : IIncrementalGenerator
     private static readonly DiagnosticDescriptor s_MissingHeader = new(
         id: "SIAWGPU001",
         title: "Embedded WebGPU header missing",
-        messageFormat: "The embedded webgpu.h resource was not found in the generator assembly",
+        messageFormat: "The embedded {0} resource was not found in the generator assembly",
         category: "Sia.WebGPU.Generators",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -47,11 +48,22 @@ public sealed class WgpuSourceGenerator : IIncrementalGenerator
 
         var optionsProvider = context.AnalyzerConfigOptionsProvider
             .Select(static (provider, _) => WgpuGenerationOptions.From(provider.GlobalOptions));
-        context.RegisterSourceOutput(optionsProvider, static (context, options) => {
+        var browserProvider = context.ParseOptionsProvider
+            .Select(static (options, _) => options.PreprocessorSymbolNames.Contains("BROWSER"));
+        context.RegisterSourceOutput(optionsProvider.Combine(browserProvider), static (context, input) => {
+            var (options, browser) = input;
             var headerSource = TryGetEmbeddedHeader(k_EmbeddedHeaderResourceName);
             if (string.IsNullOrWhiteSpace(headerSource)) {
-                context.ReportDiagnostic(Diagnostic.Create(s_MissingHeader, Location.None));
+                context.ReportDiagnostic(Diagnostic.Create(s_MissingHeader, Location.None, k_EmbeddedHeaderResourceName));
                 return;
+            }
+            if (!browser) {
+                var dawnSource = TryGetEmbeddedHeader(k_DawnHeaderResourceName);
+                if (string.IsNullOrWhiteSpace(dawnSource)) {
+                    context.ReportDiagnostic(Diagnostic.Create(s_MissingHeader, Location.None, k_DawnHeaderResourceName));
+                    return;
+                }
+                headerSource += "\n" + dawnSource;
             }
 
             try {

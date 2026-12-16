@@ -4,7 +4,9 @@ public sealed class RenderGraphBuilder
 {
     private static int s_NextGraphId;
 
-    private readonly int _graphId = Interlocked.Increment(ref s_NextGraphId);
+    internal static int NextGraphId() => Interlocked.Increment(ref s_NextGraphId);
+
+    private readonly int _graphId = NextGraphId();
     private readonly List<RenderGraphBufferDefinition> _buffers = [];
     private readonly List<RenderGraphTextureDefinition> _textures = [];
     private readonly List<PassDraft> _passes = [];

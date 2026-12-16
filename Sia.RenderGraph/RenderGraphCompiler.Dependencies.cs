@@ -226,8 +226,10 @@ public static partial class RenderGraphCompiler
         }
 
         public void Record(
-            in RenderGraphBufferDefinition buffer, in RenderGraphBufferUse use,
-            int passIndex, HashSet<int> dependencies)
+            in RenderGraphBufferDefinition buffer,
+            in RenderGraphBufferUse use,
+            int passIndex,
+            HashSet<int> dependencies)
         {
             if (_writers is not null) {
                 AddBufferDependencies(dependencies, passIndex, CollectionsMarshal.AsSpan(_writers), use.Range);

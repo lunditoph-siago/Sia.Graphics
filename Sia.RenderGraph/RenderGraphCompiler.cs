@@ -170,9 +170,7 @@ public static partial class RenderGraphCompiler
         int[] executionOrder,
         int[] executionIndices)
     {
-        if (executionOrder.Length == 0) {
-            return [];
-        }
+        if (executionOrder.Length == 0) return [];
 
         var result = new CompiledRenderGraphPass[executionOrder.Length];
         Comparison<RenderGraphPassHandle>? compare = null;

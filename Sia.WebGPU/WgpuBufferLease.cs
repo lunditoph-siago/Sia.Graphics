@@ -13,33 +13,21 @@ public sealed unsafe class WgpuBufferLease : IDisposable
     internal WgpuBufferLease(WgpuHandle<WGPUBuffer> buffer) => _buffer = buffer.Handle;
 
     // Takes ownership of the imported memory even when buffer creation fails.
-    internal WgpuBufferLease(WgpuHandle<WGPUSharedBufferMemory> memory, ulong size, WGPUBufferUsage usage)
+    internal WgpuBufferLease(
+        WgpuHandle<WGPUSharedBufferMemory> memory,
+        ulong byteLength,
+        WGPUBufferUsage usage)
     {
-        _memory = memory;
         WgpuHandle<WGPUBuffer> buffer = default;
         try {
-            var properties = WGPUSharedBufferMemoryProperties.Default;
-            if (WgpuUnsafe.wgpuSharedBufferMemoryIsDeviceLost(memory.Pointer) != 0 ||
-                WgpuUnsafe.wgpuSharedBufferMemoryGetProperties(memory.Pointer, &properties) != WGPUStatus.Success ||
-                properties.Size != size || (properties.Usage & usage) != usage) {
-                throw new WgpuException("Incompatible shared buffer memory.");
-            }
-
-            var descriptor = WGPUBufferDescriptor.Default;
-            descriptor.Size = size;
-            descriptor.Usage = usage;
-            buffer = WgpuHandle<WGPUBuffer>.FromPointer(
-                WgpuUnsafe.wgpuSharedBufferMemoryCreateBuffer(memory.Pointer, &descriptor));
-            var begin = WGPUSharedBufferMemoryBeginAccessDescriptor.Default;
-            begin.Initialized = WgpuConstants.True;
-            if (WgpuUnsafe.wgpuSharedBufferMemoryBeginAccess(memory.Pointer, buffer.Pointer, &begin) != WGPUStatus.Success) {
-                throw new WgpuException("Dawn failed to begin shared buffer access.");
-            }
+            buffer = CreateSharedBuffer(memory, byteLength, usage);
+            BeginAccess(memory, buffer);
             _buffer = buffer.Handle;
+            _memory = memory;
         }
         catch {
             Wgpu.Release(ref buffer);
-            Wgpu.Release(ref _memory);
+            Wgpu.Release(ref memory);
             throw;
         }
     }
@@ -58,19 +46,62 @@ public sealed unsafe class WgpuBufferLease : IDisposable
     {
         var buffer = new WgpuHandle<WGPUBuffer>(Interlocked.Exchange(ref _buffer, 0));
         if (buffer.IsNull) return;
+
         try {
-            if (_memory.IsNull) return;
-            // One-way handoff. No external writer will wait on the outgoing fences.
-            var end = WGPUSharedBufferMemoryEndAccessState.Default;
-            var status = WgpuUnsafe.wgpuSharedBufferMemoryEndAccess(_memory.Pointer, buffer.Pointer, &end);
-            WgpuUnsafe.wgpuSharedBufferMemoryEndAccessStateFreeMembers(end);
-            if (status != WGPUStatus.Success) {
-                throw new WgpuException("Dawn failed to end shared buffer access.");
-            }
+            if (!_memory.IsNull) EndAccess(_memory, buffer);
         }
         finally {
             Wgpu.Release(ref buffer);
             Wgpu.Release(ref _memory);
+        }
+    }
+
+    private static WgpuHandle<WGPUBuffer> CreateSharedBuffer(
+        WgpuHandle<WGPUSharedBufferMemory> memory,
+        ulong byteLength,
+        WGPUBufferUsage usage)
+    {
+        if (WgpuUnsafe.wgpuSharedBufferMemoryIsDeviceLost(memory.Pointer) != 0) {
+            throw new WgpuException("The shared buffer device was lost.");
+        }
+
+        var properties = WGPUSharedBufferMemoryProperties.Default;
+        var status = WgpuUnsafe.wgpuSharedBufferMemoryGetProperties(memory.Pointer, &properties);
+        if (status != WGPUStatus.Success ||
+            properties.Size != byteLength ||
+            (properties.Usage & usage) != usage) {
+            throw new WgpuException("Incompatible shared buffer memory.");
+        }
+
+        var descriptor = WGPUBufferDescriptor.Default;
+        descriptor.Size = byteLength;
+        descriptor.Usage = usage;
+        return WgpuHandle<WGPUBuffer>.FromPointer(
+            WgpuUnsafe.wgpuSharedBufferMemoryCreateBuffer(memory.Pointer, &descriptor));
+    }
+
+    private static void BeginAccess(
+        WgpuHandle<WGPUSharedBufferMemory> memory,
+        WgpuHandle<WGPUBuffer> buffer)
+    {
+        var descriptor = WGPUSharedBufferMemoryBeginAccessDescriptor.Default;
+        descriptor.Initialized = WgpuConstants.True;
+        var status = WgpuUnsafe.wgpuSharedBufferMemoryBeginAccess(memory.Pointer, buffer.Pointer, &descriptor);
+        if (status != WGPUStatus.Success) {
+            throw new WgpuException("Dawn failed to begin shared buffer access.");
+        }
+    }
+
+    private static void EndAccess(
+        WgpuHandle<WGPUSharedBufferMemory> memory,
+        WgpuHandle<WGPUBuffer> buffer)
+    {
+        // One-way handoff. No external writer will wait on the outgoing fences.
+        var state = WGPUSharedBufferMemoryEndAccessState.Default;
+        var status = WgpuUnsafe.wgpuSharedBufferMemoryEndAccess(memory.Pointer, buffer.Pointer, &state);
+        WgpuUnsafe.wgpuSharedBufferMemoryEndAccessStateFreeMembers(state);
+        if (status != WGPUStatus.Success) {
+            throw new WgpuException("Dawn failed to end shared buffer access.");
         }
     }
 }

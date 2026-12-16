@@ -58,23 +58,24 @@ internal static class ClangWgpuHeaderParser
         var nativeName = GetSpelling(cursor);
         var isFlags = cursor.Kind == CXCursorKind.CXCursor_TypedefDecl;
         var prefix = nativeName + "_";
+        var members = cursor.Children()
+            .Where(static child => child.Kind == CXCursorKind.CXCursor_EnumConstantDecl)
+            .Select(child => new WgpuEnumValue(
+                WgpuNameTransforms.NormalizeEnumValueName(GetSpelling(child), prefix),
+                child.EnumConstantDeclValue.ToString()));
+
         // Flag typedefs and native extensions of existing enums both use typed constants.
-        var values = constants[nativeName]
+        var typedConstants = constants[nativeName]
             .Where(child => GetSpelling(child).StartsWith(prefix, StringComparison.Ordinal))
             .Select(child => new WgpuEnumValue(
                 WgpuNameTransforms.NormalizeEnumValueName(GetSpelling(child), prefix),
                 GetUnsignedValue(child).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
         return new WgpuEnum(
             WgpuNameTransforms.NormalizeEnumName(nativeName),
             isFlags ? "ulong" : "int",
             isFlags,
-            cursor.Children()
-                .Where(static child => child.Kind == CXCursorKind.CXCursor_EnumConstantDecl)
-                .Select(child => new WgpuEnumValue(
-                    WgpuNameTransforms.NormalizeEnumValueName(GetSpelling(child), prefix),
-                    child.EnumConstantDeclValue.ToString()))
-                .Concat(values)
-                .ToArray());
+            members.Concat(typedConstants).ToArray());
     }
 
     private static WgpuHandle CreateHandle(CXCursor cursor) =>

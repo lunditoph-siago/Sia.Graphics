@@ -307,6 +307,26 @@ public static unsafe partial class Wgpu
         }
     }
 
+#if !BROWSER
+    // A lost device can return NoError from PopErrorScope. Poll its future without blocking.
+    private static bool IsDeviceLost(WgpuHandle<WGPUDevice> device)
+    {
+        var pointer = GetPointer(device);
+        var adapter = WgpuHandle<WGPUAdapter>.FromPointer(WgpuUnsafe.wgpuDeviceGetAdapter(pointer));
+        WgpuHandle<WGPUInstance> instance = default;
+        try {
+            instance = WgpuHandle<WGPUInstance>.FromPointer(WgpuUnsafe.wgpuAdapterGetInstance(adapter.Pointer));
+
+            var wait = new WGPUFutureWaitInfo { Future = WgpuUnsafe.wgpuDeviceGetLostFuture(pointer) };
+            return WgpuUnsafe.wgpuInstanceWaitAny(instance.Pointer, 1, &wait, 0) != WGPUWaitStatus.TimedOut;
+        }
+        finally {
+            Release(ref instance);
+            Release(ref adapter);
+        }
+    }
+#endif
+
     public static void DestroyDevice(WgpuHandle<WGPUDevice> device) =>
         WgpuUnsafe.wgpuDeviceDestroy(GetPointer(device));
 

@@ -12,7 +12,7 @@ namespace Sia.WebGPU.Generators;
 [Generator]
 public sealed class WgpuSourceGenerator : IIncrementalGenerator
 {
-    private const string k_EmbeddedHeaderResourceName = "Sia.WebGPU.Generators.webgpu.h";
+    private const string k_WebgpuHeaderResourceName = "Sia.WebGPU.Generators.webgpu.h";
     private const string k_DawnHeaderResourceName = "Sia.WebGPU.Generators.dawn.h";
     private const int k_FileLockRetryCount = 600;
     private const int k_FileLockRetryDelayMilliseconds = 50;
@@ -46,42 +46,60 @@ public sealed class WgpuSourceGenerator : IIncrementalGenerator
             AppDomain.CurrentDomain.AssemblyResolve += ResolveClangSharpInterop;
         }
 
-        var optionsProvider = context.AnalyzerConfigOptionsProvider
+        var options = context.AnalyzerConfigOptionsProvider
             .Select(static (provider, _) => WgpuGenerationOptions.From(provider.GlobalOptions));
-        var browserProvider = context.ParseOptionsProvider
+        var isBrowser = context.ParseOptionsProvider
             .Select(static (options, _) => options.PreprocessorSymbolNames.Contains("BROWSER"));
-        context.RegisterSourceOutput(optionsProvider.Combine(browserProvider), static (context, input) => {
-            var (options, browser) = input;
-            var headerSource = TryGetEmbeddedHeader(k_EmbeddedHeaderResourceName);
-            if (string.IsNullOrWhiteSpace(headerSource)) {
-                context.ReportDiagnostic(Diagnostic.Create(s_MissingHeader, Location.None, k_EmbeddedHeaderResourceName));
-                return;
-            }
-            if (!browser) {
-                var dawnSource = TryGetEmbeddedHeader(k_DawnHeaderResourceName);
-                if (string.IsNullOrWhiteSpace(dawnSource)) {
-                    context.ReportDiagnostic(Diagnostic.Create(s_MissingHeader, Location.None, k_DawnHeaderResourceName));
-                    return;
-                }
-                headerSource += "\n" + dawnSource;
+
+        context.RegisterSourceOutput(options.Combine(isBrowser), Generate);
+    }
+
+    private static void Generate(
+        SourceProductionContext context,
+        (WgpuGenerationOptions Options, bool IsBrowser) input)
+    {
+        try {
+            var source = ReadHeader(context, k_WebgpuHeaderResourceName);
+            if (source is null) return;
+
+            if (!input.IsBrowser) {
+                var dawnHeader = ReadHeader(context, k_DawnHeaderResourceName);
+                if (dawnHeader is null) return;
+
+                source += "\n" + dawnHeader;
             }
 
-            try {
-                var platform = GetNativePlatform();
-                var nativeDirectory = GetNativeDependencyDirectory(platform);
-                Directory.CreateDirectory(nativeDirectory);
+            AddGeneratedSources(context, ParseHeader(source), input.Options);
+        }
+        catch (Exception ex) {
+            context.ReportDiagnostic(Diagnostic.Create(s_GenerationFailed, Location.None, ex.ToString()));
+        }
+    }
 
-                using var process = Process.GetCurrentProcess();
-                using var clangLock = AcquireExclusiveFileLock(
-                    Path.Combine(nativeDirectory, $".clang-{process.Id}.lock"));
-                EnsureNativeDependencies(platform, nativeDirectory);
-                var header = ClangWgpuHeaderParser.Parse(headerSource!);
-                AddGeneratedSources(context, header, options);
-            }
-            catch (Exception ex) {
-                context.ReportDiagnostic(Diagnostic.Create(s_GenerationFailed, Location.None, ex.ToString()));
-            }
-        });
+    private static string? ReadHeader(SourceProductionContext context, string resourceName)
+    {
+        using var stream = typeof(WgpuSourceGenerator).Assembly.GetManifestResourceStream(resourceName);
+        if (stream is not null) {
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            var source = reader.ReadToEnd();
+            if (!string.IsNullOrWhiteSpace(source)) return source;
+        }
+
+        context.ReportDiagnostic(Diagnostic.Create(s_MissingHeader, Location.None, resourceName));
+        return null;
+    }
+
+    private static WgpuHeader ParseHeader(string source)
+    {
+        var platform = GetNativePlatform();
+        var nativeDirectory = GetNativeDependencyDirectory(platform);
+        Directory.CreateDirectory(nativeDirectory);
+
+        using var process = Process.GetCurrentProcess();
+        using var clangLock = AcquireExclusiveFileLock(
+            Path.Combine(nativeDirectory, $".clang-{process.Id}.lock"));
+        EnsureNativeDependencies(platform, nativeDirectory);
+        return ClangWgpuHeaderParser.Parse(source);
     }
 
     private static Assembly? ResolveClangSharpInterop(object? _, ResolveEventArgs args)
@@ -200,17 +218,6 @@ public sealed class WgpuSourceGenerator : IIncrementalGenerator
 
     private static string CreateHintName(string directory, string name) =>
         $"{directory}/{name}.g.cs";
-
-    private static string? TryGetEmbeddedHeader(string name)
-    {
-        using var stream = typeof(WgpuSourceGenerator).Assembly
-            .GetManifestResourceStream(name);
-        if (stream is null) {
-            return null;
-        }
-        using var reader = new StreamReader(stream, Encoding.UTF8);
-        return reader.ReadToEnd();
-    }
 
     private readonly struct NativePlatform(string rid, string extension)
     {

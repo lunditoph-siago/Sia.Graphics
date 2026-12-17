@@ -1,4 +1,5 @@
 using Sia.Shader.Compiler;
+using Sia.Spirv.Compiler.LLVM;
 
 namespace Sia.Spirv.Compiler.Compilation;
 
@@ -17,7 +18,7 @@ public sealed class SpirvCompiler
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Target);
-        request.Target.Validate(offline: true, wgsl: request.EmitWgsl);
+        LlvmToolchain.ValidateTarget(request.Target, request.EmitWgsl);
         SpirvVariantConfiguration.ValidateTargets(targets);
         var artifacts = new List<SpirvArtifact>();
         foreach (var (name, profile) in targets.OrderBy(static target => target.Key, StringComparer.Ordinal)) {

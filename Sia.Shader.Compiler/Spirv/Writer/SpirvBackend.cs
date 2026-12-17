@@ -14,7 +14,18 @@ internal sealed class SpirvBackend(SpirvWriteOptions options) : IShaderBackend<S
 
     public void ValidateInput(Module module, ShaderTarget target)
     {
-        ShaderTargetValidator.ValidateModule(module, target, resources: false);
+        SpirvTargetValidator.Instance.ValidateModule(module, target, resources: false);
+        ValidateOptions(target);
+    }
+
+    internal void ValidateInput(CanonicalModule module, ShaderTarget target)
+    {
+        SpirvTargetValidator.Instance.ValidateModule(module, target, resources: false);
+        ValidateOptions(target);
+    }
+
+    private void ValidateOptions(ShaderTarget target)
+    {
         if (options.UseLocalSizeId && target.Spirv.Environment == "vulkan1.2") {
             throw new ShaderException(DiagnosticStage.SpirvWrite,
                 "LocalSizeId requires Vulkan 1.3 or an explicit universal target.");
@@ -29,12 +40,12 @@ internal sealed class SpirvBackend(SpirvWriteOptions options) : IShaderBackend<S
     }
 
     public void ValidatePrepared(SpirvEntryPointLowering.Result module, ShaderTarget target)
-        => ShaderTargetValidator.ValidateModule(module.PhysicalLayout.Canonical, target);
+        => SpirvTargetValidator.Instance.ValidateModule(module.PhysicalLayout.Canonical, target);
 
     public SpirvBinary Emit(SpirvEntryPointLowering.Result module) => SpirvWriter.Emit(module);
 
     public void ValidateArtifact(SpirvBinary artifact, ShaderTarget target)
-        => ShaderTargetValidator.ValidateBinary(artifact, target);
+        => artifact.Validate(target.Spirv);
 
     internal static CanonicalModule PrepareCanonical(CanonicalModule canonical, IReadOnlyDictionary<string, double>? pipelineConstants, bool integerDivisionChecks = true)
     {

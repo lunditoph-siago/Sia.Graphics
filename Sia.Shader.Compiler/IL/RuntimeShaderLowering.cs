@@ -5,6 +5,7 @@ using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Metadata;
 using Sia.Shader.Compiler.Model;
 using Sia.Shader.Compiler.Translation;
+using Sia.Shader.Compiler.Translation.Analysis;
 using Sia.Shader.Compiler.Translation.Front;
 using Sia.Shader.Compiler.Translation.IR;
 using Sia.Shader.Compiler.Translation.IR.ControlFlow;
@@ -35,6 +36,10 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
 
     public static Module Run(ReadOnlyMemory<byte> assemblyImage, ReadOnlyMemory<byte> intrinsicImage,
         ShaderKernel kernel, KernelAbiLayout layout)
+        => StructuredModuleLowering.Run(Prepare(assemblyImage, intrinsicImage, kernel, layout));
+
+    internal static CanonicalModule Prepare(ReadOnlyMemory<byte> assemblyImage, ReadOnlyMemory<byte> intrinsicImage,
+        ShaderKernel kernel, KernelAbiLayout layout)
     {
         var frontend = ReadCanonical(assemblyImage, intrinsicImage, kernel, layout);
         var source = new NativeModuleSource(frontend.Declarations, frontend.Functions,
@@ -42,7 +47,26 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
         var canonical = CanonicalShaderPipeline.Prepare(source);
         canonical = TargetHelperLowering.Run(canonical);
         canonical = CanonicalReferenceLowering.Run(canonical);
-        return StructuredModuleLowering.Run(CanonicalControlFlowRegions.Run(canonical));
+        return CanonicalControlFlowRegions.Run(canonical);
+    }
+
+    internal static bool TryPrepareDirectOutput(CanonicalModule module)
+    {
+        if (module.DeferredFunctions.Count != 0 || module.Functions.Values.Any(static graph =>
+            graph.Signature.Stage is not (null or ShaderStage.Compute) || graph.Loops.Count != 0
+            || graph.SelectionMerges.Values.Any(static merge => !merge.HasValue)
+            || graph.Blocks.Any(static block => block.Terminator is not (ControlFlowTerminator.Branch
+                or ControlFlowTerminator.Conditional or ControlFlowTerminator.Return)))) return false;
+
+        foreach (var graph in module.Functions.Values) {
+            if (graph.Blocks is not [{ Terminator: ControlFlowTerminator.Branch jump } entry,
+                { Parameters.Count: 0, Terminator: ControlFlowTerminator.Return } body]
+                || entry.Id != graph.Entry || jump.Edge.Target != body.Id) continue;
+            entry.Instructions.AddRange(body.Instructions);
+            entry.Terminator = body.Terminator;
+            graph.Blocks.RemoveAt(1);
+        }
+        return true;
     }
 
     internal static CanonicalModule ReadCanonical(ReadOnlyMemory<byte> assemblyImage, ReadOnlyMemory<byte> intrinsicImage,
@@ -57,7 +81,7 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
         var graphs = lowering.ReadGraphs();
         var canonical = new CanonicalModule(lowering.module, graphs, new Dictionary<string, string>(),
             ControlFlowAnalysis.EntryFunctions(lowering.module, graphs));
-        ShaderEffectAnalysis.RefreshCalls(canonical);
+        CallEffectPropagation.Run(canonical);
         ModuleValidator.Validate(canonical, native: true);
         return canonical;
     }

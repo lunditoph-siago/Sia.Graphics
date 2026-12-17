@@ -1,11 +1,12 @@
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Model;
+using Sia.Spirv.Runtime;
 
 namespace Sia.Spirv.Compiler.Compilation;
 
 internal interface IOfflineShaderBackend
 {
-    SpirvManifestToolchain Versions { get; }
+    SpirvToolchainInfo Versions { get; }
 
     void Compile(
         SpirvFileCompilationRequest request,

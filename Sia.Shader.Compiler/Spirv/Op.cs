@@ -1,6 +1,6 @@
 namespace Sia.Shader.Compiler.Spirv;
 
-internal enum Op : ushort
+public enum Op : ushort
 {
     Nop = 0, Undef = 1, SourceContinued = 2, Source = 3, SourceExtension = 4,
     Name = 5, MemberName = 6, String = 7, Line = 8, Extension = 10,

@@ -1,6 +1,6 @@
 namespace Sia.Shader.Compiler.Model;
 
-internal static class ShaderTypeLayout
+public static class ShaderTypeLayout
 {
     public static int GetAlignment(ShaderScalarType type) => type switch {
         ShaderScalarType.Int32 or ShaderScalarType.UInt32 or ShaderScalarType.Float32 => 4,

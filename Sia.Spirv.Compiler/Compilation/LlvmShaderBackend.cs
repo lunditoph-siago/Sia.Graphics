@@ -4,19 +4,19 @@ using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Model;
 using Sia.Shader.Compiler.Spirv;
 using Sia.Shader.Compiler.Translation;
-using Sia.Shader.Compiler.Translation.Legalization;
 using Sia.Spirv.Compiler.LLVM;
+using Sia.Spirv.Runtime;
 
 namespace Sia.Spirv.Compiler.Compilation;
 
-internal sealed class LlvmShaderBackend(LlvmToolchain toolchain, SpirvManifestToolchain versions) : IOfflineShaderBackend
+internal sealed class LlvmShaderBackend(LlvmToolchain toolchain, SpirvToolchainInfo versions) : IOfflineShaderBackend
 {
-    public SpirvManifestToolchain Versions { get; } = versions;
+    public SpirvToolchainInfo Versions { get; } = versions;
 
     public static IOfflineShaderBackend Open(SpirvFileCompilationRequest request)
     {
         var toolchain = LlvmToolchain.Locate(request.ToolchainDirectory);
-        var versions = new SpirvManifestToolchain(
+        var versions = new SpirvToolchainInfo(
             toolchain.GetLlvmVersion(),
             toolchain.GetSpirvToolsVersion(),
             request.EmitWgsl ? GetShaderTranslatorVersion() : null,
@@ -50,7 +50,7 @@ internal sealed class LlvmShaderBackend(LlvmToolchain toolchain, SpirvManifestTo
                 toolchain.OptimizeForWebGpu(paths.Spirv);
             }
             SpirvResourceAccessLowering.Rewrite(paths.Spirv, kernel, layout);
-            ShaderTargetValidator.ValidateBinary(SpirvBinary.Parse(File.ReadAllBytes(paths.Spirv)), target);
+            SpirvBinary.Parse(File.ReadAllBytes(paths.Spirv)).Validate(target.Spirv);
             toolchain.Validate(paths.Spirv, target.Spirv.Environment);
             if (request.EmitWgsl) {
                 ConvertToWgsl(paths.Spirv, paths.Wgsl, target);

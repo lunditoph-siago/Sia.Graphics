@@ -72,10 +72,7 @@ public sealed class CilFrontend
                     var body = peReader.GetMethodBody(method.RelativeVirtualAddress);
                     var il = body.GetILBytes() ?? throw new InvalidDataException(
                         "The kernel method body does not contain CIL bytes.");
-                    var instructions = CilInstructionDecoder.Decode(il);
-                    var graph = CilControlFlowGraph.Create(instructions, il.Length);
-                    var view = new ShaderCilView(graph, resolver);
-                    new CilStackAnalyzer(reader, methodHandle).Validate(view);
+                    var view = ShaderCilView.Decode(reader, methodHandle, il, resolver);
 
                     if (body.ExceptionRegions.Length != 0) {
                         diagnostics.Add(new CompilationDiagnostic(
@@ -100,7 +97,7 @@ public sealed class CilFrontend
                         workgroupSize,
                         parameters,
                         returnLayout,
-                        graph));
+                        view.Graph));
                 }
                 catch (InvalidDataException exception) {
                     diagnostics.Add(new CompilationDiagnostic(

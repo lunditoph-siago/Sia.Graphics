@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Sia.Shader.Compiler.Spirv;
+using Sia.Shader.Compiler.Translation;
 
 namespace Sia.Shader.Compiler;
 
@@ -15,24 +16,48 @@ public sealed record ShaderTarget
     public ImmutableHashSet<string>? AllowedWgslEnables { get; init; }
     public ImmutableHashSet<ShaderStage>? AllowedStages { get; init; }
 
-    internal void Validate(bool offline = false, bool wgsl = false)
+    internal void Validate()
     {
         ArgumentNullException.ThrowIfNull(ResourceLimits);
         ResourceLimits.Validate();
         if (!Enum.IsDefined(KernelAbi)) throw new ArgumentOutOfRangeException(nameof(KernelAbi));
-        ArgumentNullException.ThrowIfNull(Spirv);
-        Spirv.Validate(offline);
-        if (wgsl && KernelAbi != KernelAbi.WebGpu)
-            throw new ArgumentException("WGSL output requires the WebGPU kernel ABI.", nameof(KernelAbi));
         if (AllowedStages?.Any(stage => !Enum.IsDefined(stage)) == true)
             throw new ArgumentOutOfRangeException(nameof(AllowedStages));
+    }
+
+    public void ValidateStage(ShaderStage stage)
+    {
+        if (!Enum.IsDefined(stage))
+            throw new ArgumentException("Unsupported shader stage: " + stage);
+        if (AllowedStages is { } stages && !stages.Contains(stage))
+            throw new ShaderException(DiagnosticStage.Validation, "Target does not allow shader stage " + stage + ".");
+    }
+
+    public void ValidateForSpirv()
+    {
+        Validate();
+        ArgumentNullException.ThrowIfNull(Spirv);
+        Spirv.Validate();
+    }
+
+    public void ValidateForWgsl()
+    {
+        Validate();
+        if (KernelAbi != KernelAbi.WebGpu)
+            throw new ArgumentException("WGSL output requires the WebGPU kernel ABI.", nameof(KernelAbi));
+        ValidateWgslEnables();
+    }
+
+    private void ValidateWgslEnables()
+    {
         if (AllowedWgslEnables?.Any(e => string.IsNullOrWhiteSpace(e) || e.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_')) == true)
             throw new ArgumentException("WGSL enables must be explicit identifiers.", nameof(AllowedWgslEnables));
     }
 
     public string Identity {
         get {
-            Validate();
+            ValidateForSpirv();
+            ValidateWgslEnables();
             var bytes = new ArrayBufferWriter<byte>();
             using (var json = new Utf8JsonWriter(bytes)) {
                 json.WriteStartObject(); json.WriteNumber("schema", 1); json.WriteString("environment", Spirv.Environment);

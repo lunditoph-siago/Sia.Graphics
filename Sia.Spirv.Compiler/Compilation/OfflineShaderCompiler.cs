@@ -1,7 +1,7 @@
 using Sia.Shader.Compiler;
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Model;
-using Sia.Shader.Compiler.Translation.Legalization;
+using Sia.Spirv.Compiler.LLVM;
 
 namespace Sia.Spirv.Compiler.Compilation;
 
@@ -15,7 +15,7 @@ internal static class OfflineShaderCompiler
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Target);
         var target = request.Target;
-        target.Validate(offline: true, wgsl: request.EmitWgsl);
+        LlvmToolchain.ValidateTarget(target, request.EmitWgsl);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.AssemblyPath, "assemblyPath");
         ArgumentException.ThrowIfNullOrWhiteSpace(request.OutputDirectory, "outputDirectory");
 
@@ -25,7 +25,7 @@ internal static class OfflineShaderCompiler
             return [];
         }
         foreach (var kernel in frontend.Kernels) {
-            ShaderTargetValidator.ValidateStage(target, kernel.Stage);
+            target.ValidateStage(kernel.Stage);
         }
 
         var backend = openBackend(request);

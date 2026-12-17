@@ -40,7 +40,7 @@ public sealed record ShaderResourceLimits
         }
     }
 
-    internal void Validate()
+    public void Validate()
     {
         if (MaxStorageBuffersPerShaderStage < 0 || MaxStorageBuffersInVertexStage < 0 ||
             MaxStorageBuffersInFragmentStage < 0 || MaxUniformBuffersPerShaderStage < 0) {

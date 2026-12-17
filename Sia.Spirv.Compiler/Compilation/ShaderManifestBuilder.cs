@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using Sia.Shader;
 using Sia.Shader.Compiler;
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Model;
@@ -9,9 +10,10 @@ namespace Sia.Spirv.Compiler.Compilation;
 
 internal static class ShaderManifestBuilder
 {
-
     internal static readonly JsonSerializerOptions JsonOptions = new() {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true,
         WriteIndented = true
     };
 
@@ -19,7 +21,7 @@ internal static class ShaderManifestBuilder
         SpirvFileCompilationRequest request,
         ShaderLegalizationPlan legalizationPlan,
         KernelAbiLayout layout,
-        SpirvManifestToolchain versions,
+        SpirvToolchainInfo versions,
         string spirvPath,
         string sourceHash,
         string? targetName,
@@ -27,14 +29,14 @@ internal static class ShaderManifestBuilder
         string spirvSha256)
     {
         var kernel = legalizationPlan.Kernel;
-        var resources = new List<SpirvManifestResource>();
-        var pushConstants = new List<SpirvManifestPushConstant>();
+        var resources = new List<SpirvResourceBinding>();
+        var pushConstants = new List<SpirvPushConstant>();
         foreach (var (parameter, slot) in layout.GetParameters(kernel)) {
             if (slot.Binding is { } binding && CreateManifestResource(parameter, binding) is { } resource) {
                 resources.Add(resource);
             }
             else if (slot.Scalar is { } scalar) {
-                pushConstants.Add(new SpirvManifestPushConstant(
+                pushConstants.Add(new SpirvPushConstant(
                     parameter.Name,
                     ShaderTypeLayout.GetName(parameter.ScalarType),
                     scalar.ByteOffset,
@@ -42,7 +44,7 @@ internal static class ShaderManifestBuilder
             }
         }
         if (layout.PackedParameters is { } packed) {
-            resources.Add(new SpirvManifestResource(
+            resources.Add(new SpirvResourceBinding(
                 PackedParameters.Name,
                 "uniform-buffer",
                 "read-only",
@@ -62,14 +64,6 @@ internal static class ShaderManifestBuilder
         var stageOutputs = kernel.ReturnLayout?.Fields
             .Select(CreateManifestStageIo)
             .ToArray() ?? [];
-        var layoutSha256 = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {
-            request.Target.KernelAbi,
-            kernel.Stage,
-            Resources = resources,
-            PushConstants = pushConstants,
-            StageInputs = stageInputs,
-            StageOutputs = stageOutputs
-        }, JsonOptions)));
         var storage = resources.Where(static resource => resource.Kind == "storage-buffer").ToArray();
         var uniforms = resources.Where(static resource => resource.Kind == "uniform-buffer").ToArray();
         var bufferRequirements = new SpirvBufferRequirements(
@@ -81,7 +75,7 @@ internal static class ShaderManifestBuilder
             kernel.Name,
             kernel.QualifiedName,
             kernel.MetadataToken,
-            new SpirvManifestWorkgroupSize(
+            new SpirvWorkgroupSize(
                 kernel.WorkgroupSize.X,
                 kernel.WorkgroupSize.Y,
                 kernel.WorkgroupSize.Z),
@@ -89,8 +83,6 @@ internal static class ShaderManifestBuilder
             ReadSpirvVersion(spirvPath),
             resources,
             pushConstants,
-            stageInputs,
-            stageOutputs,
             versions,
             sourceHash,
             request.Target.KernelAbi == KernelAbi.WebGpu ? "webgpu" : "vulkan",
@@ -100,11 +92,30 @@ internal static class ShaderManifestBuilder
             targetName,
             spirvFile,
             spirvSha256,
-            layoutSha256,
-            bufferRequirements);
+            LayoutHash(request.Target.KernelAbi, kernel.Stage, resources, pushConstants, stageInputs, stageOutputs),
+            bufferRequirements) {
+            StageInputs = stageInputs,
+            StageOutputs = stageOutputs
+        };
     }
 
-    private static SpirvManifestResource? CreateManifestResource(KernelParameter parameter, int binding)
+    internal static string LayoutHash(
+        KernelAbi abi,
+        ShaderStage stage,
+        IReadOnlyList<SpirvResourceBinding> resources,
+        IReadOnlyList<SpirvPushConstant> pushConstants,
+        IReadOnlyList<SpirvStageIo> stageInputs,
+        IReadOnlyList<SpirvStageIo> stageOutputs)
+        => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {
+            KernelAbi = abi,
+            Stage = stage,
+            Resources = resources,
+            PushConstants = pushConstants,
+            StageInputs = stageInputs,
+            StageOutputs = stageOutputs
+        }, JsonOptions)));
+
+    private static SpirvResourceBinding? CreateManifestResource(KernelParameter parameter, int binding)
     {
         var handleKind = parameter.Kind switch {
             KernelParameterKind.SampledTexture2D => "sampled-texture-2d",
@@ -136,14 +147,14 @@ internal static class ShaderManifestBuilder
             parameter.BufferLength);
     }
 
-    private static ulong GetBindingSize(SpirvManifestResource resource) =>
+    private static ulong GetBindingSize(SpirvResourceBinding resource) =>
         checked((ulong)resource.ArrayStride * (ulong)(resource.ElementCount ?? 1));
 
-    private static IReadOnlyList<SpirvManifestStructField> CreateManifestFields(
+    private static IReadOnlyList<SpirvStructFieldLayout> CreateManifestFields(
         PhysicalStructLayout layout) =>
         layout.LogicalType.Fields.Select((field, logicalFieldIndex) => {
             var member = layout.GetLogicalMember(logicalFieldIndex);
-            return new SpirvManifestStructField(
+            return new SpirvStructFieldLayout(
                 field.Name,
                 ShaderTypeLayout.GetName(field.Type),
                 member.Offset,
@@ -151,7 +162,7 @@ internal static class ShaderManifestBuilder
                 member.Size);
         }).ToArray();
 
-    private static SpirvManifestStageIo CreateManifestStageIo(StageIoField field) =>
+    private static SpirvStageIo CreateManifestStageIo(StageIoField field) =>
         new(
             field.Name,
             field.Kind switch {

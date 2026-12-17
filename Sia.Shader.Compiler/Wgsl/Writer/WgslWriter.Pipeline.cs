@@ -1,7 +1,6 @@
 using Sia.Shader.Compiler.Translation.Back;
 using Sia.Shader.Compiler.Translation.IR;
 using Sia.Shader.Compiler.Translation.IR.ControlFlow;
-using Sia.Shader.Compiler.Translation.Legalization;
 using Sia.Shader.Compiler.Translation.Valid;
 
 namespace Sia.Shader.Compiler.Wgsl;
@@ -13,7 +12,7 @@ public static partial class WgslWriter
 
     internal static string WriteCanonical(CanonicalModule module, ShaderTarget target)
     {
-        ShaderTargetValidator.ValidateModule(module, target, wgsl: true);
+        WgslTargetValidator.Instance.ValidateModule(module, target);
         ModuleValidator.Validate(module);
         return ShaderOutputPipeline.WriteCanonical(module, target, WgslBackend.Instance);
     }

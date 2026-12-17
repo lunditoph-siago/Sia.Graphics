@@ -1,8 +1,8 @@
 using Sia.Shader.Compiler.Translation;
+using Sia.Shader.Compiler.Translation.Analysis;
 using Sia.Shader.Compiler.Translation.IR;
 using Sia.Shader.Compiler.Translation.IR.ControlFlow;
 using Sia.Shader.Compiler.Translation.Legalization;
-using Sia.Shader.Compiler.Translation.Proc;
 using Sia.Shader.Compiler.Translation.Valid;
 
 namespace Sia.Shader.Compiler.Wgsl;

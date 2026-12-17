@@ -52,6 +52,26 @@ public sealed class SpirvBinary
         return new() { Version = version, Generator = words[2], Bound = words[3], Instructions = instructions };
     }
 
+    public void Validate(SpirvTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        target.Validate();
+        if (Version != target.Version)
+            throw new ShaderException(DiagnosticStage.SpirvWrite, "SPIR-V output version differs from the selected target.");
+        foreach (var instruction in Instructions) {
+            if ((Op)instruction.Opcode == Op.Capability && instruction.Operands.Length != 1)
+                throw Error("OpCapability requires one operand.", instruction.WordOffset);
+            if ((Op)instruction.Opcode == Op.Capability && target.AllowedCapabilities is { } capabilities
+                && !capabilities.Any(capability => capability == instruction.Operands[0]))
+                throw new ShaderException(DiagnosticStage.SpirvWrite, "Target does not allow SPIR-V capability " + instruction.Operands[0] + ".");
+            if ((Op)instruction.Opcode == Op.Extension && target.AllowedExtensions is { } extensions) {
+                string extension = ReadString(instruction.Operands, out _);
+                if (!extensions.Any(e => StringComparer.Ordinal.Equals(e, extension)))
+                    throw new ShaderException(DiagnosticStage.SpirvWrite, "Target does not allow SPIR-V extension " + extension + ".");
+            }
+        }
+    }
+
     public uint[] ToWords()
     {
         int count = 5;

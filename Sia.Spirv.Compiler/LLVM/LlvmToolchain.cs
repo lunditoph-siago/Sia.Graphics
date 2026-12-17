@@ -10,6 +10,14 @@ public sealed class LlvmToolchain
     private const int k_SpirvBackendOptimizationLevel = 0;
     private static readonly string s_ExecutableSuffix = OperatingSystem.IsWindows() ? ".exe" : string.Empty;
 
+    internal static void ValidateTarget(ShaderTarget target, bool emitWgsl = false)
+    {
+        target.ValidateForSpirv();
+        if (target.Spirv.Environment == "universal")
+            throw new ArgumentException("The offline LLVM backend requires a Vulkan target environment.", nameof(target.Spirv.Environment));
+        if (emitWgsl) target.ValidateForWgsl();
+    }
+
     public LlvmToolchain(string directory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
@@ -103,7 +111,7 @@ public sealed class LlvmToolchain
         ShaderTarget target, ShaderStage shaderStage)
     {
         ArgumentNullException.ThrowIfNull(target);
-        target.Validate(offline: true);
+        ValidateTarget(target);
         ValidateOptimizationLevel(optimizationLevel);
         var targetStage = LlvmIrEmitter.GetTargetStage(shaderStage);
         var triple = $"spirv1.{(target.Spirv.Version >> 8) & 255}-{target.Spirv.Environment}-{targetStage}";

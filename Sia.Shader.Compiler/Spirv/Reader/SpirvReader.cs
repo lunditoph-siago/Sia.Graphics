@@ -2,7 +2,6 @@ using Sia.Shader.Compiler.Translation;
 using Sia.Shader.Compiler.Translation.Front;
 using Sia.Shader.Compiler.Translation.IR;
 using Sia.Shader.Compiler.Translation.IR.ControlFlow;
-using Sia.Shader.Compiler.Wgsl;
 
 namespace Sia.Shader.Compiler.Spirv;
 
@@ -95,11 +94,7 @@ public static partial class SpirvReader
         private bool HasDecoration(uint id, uint decoration, int member = -1) => decorations.ContainsKey((id, member, decoration));
         private string Name(uint id, string prefix = "v") => names.TryGetValue(id, out string? name)
             ? "n_" + Identifier(name) + "_" + id : prefix == "f" ? "sia_fn" + id : prefix + id;
-        private static string Identifier(string name)
-        {
-            string result = new(name.Select(c => char.IsAsciiLetterOrDigit(c) || c == '_' ? c : '_').ToArray());
-            return result.Length == 0 ? "unnamed" : char.IsAsciiDigit(result[0]) || WgslKeywords.IsReserved(result) ? "n_" + result : result;
-        }
+        private static string Identifier(string name) => ShaderIdentifiers.FromExternalName(name);
 
         public Module Read(ICollection<CanonicalPassTrace>? traces = null, ICollection<CanonicalDeferral>? deferrals = null)
         {
@@ -343,7 +338,7 @@ public static partial class SpirvReader
                 result = Translation.Legalization.StructuredHelperInliner.RunNonFunctionPointers(module,
                     specializedHelpers.Select(id => functions[id].Name).ToHashSet(StringComparer.Ordinal));
             }
-            if (pointerSelection) result = new Translation.Legalization.PointerSelectionLowering(result, DiagnosticStage.SpirvParse,
+            if (pointerSelection) result = new PointerSelectionLowering(result, DiagnosticStage.SpirvParse,
                 nativeVariablePointers: true, fullVariablePointers: fullVariablePointers,
                 descriptorSnapshots: descriptorSnapshotNames, memoryLoad: MemoryLoad, memoryStore: MemoryStore,
                 aggregateCopy: (body, pointer, value, load, memory) => AtomicAggregateCopy(body, pointer, value, load, memory)).Run();
@@ -353,7 +348,7 @@ public static partial class SpirvReader
         private CanonicalModule PrepareNativeModule(ICollection<CanonicalPassTrace>? traces, ICollection<CanonicalDeferral>? deferrals)
         {
             var source = new NativeModuleSource(module, nativeGraphs, (graph, input) => {
-                Translation.Valid.NativePointerValidator.Validate(graph, input, fullVariablePointers);
+                NativePointerValidator.Validate(graph, input, fullVariablePointers);
                 ValidateNativeArithmetic(graph, input);
             });
             return CanonicalShaderPipeline.Prepare(source, traces, deferrals);

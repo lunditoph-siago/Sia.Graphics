@@ -1,4 +1,5 @@
 using Sia.Shader.Compiler.Translation;
+using Sia.Shader.Compiler.Translation.IR;
 
 namespace Sia.Shader.Compiler.Wgsl;
 
@@ -14,11 +15,14 @@ internal sealed class WgslParser(string source)
     private string Identifier(bool attribute = false)
     {
         if (Current.Kind != TokenKind.Word || Current.Text == "_" || Current.Text.StartsWith("__", StringComparison.Ordinal)) throw Error("Expected identifier.");
-        if (!attribute && WgslKeywords.IsReserved(Current.Text)) throw Error($"Reserved keyword '{Current.Text}' cannot be an identifier.");
+        if (!attribute && ShaderIdentifiers.IsWgslReserved(Current.Text)) throw Error($"Reserved keyword '{Current.Text}' cannot be an identifier.");
         return Take().Text;
     }
     private void Enter() { if (++nesting > 256) throw Error("WGSL nesting exceeds 256 levels."); }
     private void Leave() => nesting--;
+
+    private static bool SupportsRequirement(string name) => name is "readonly_and_readwrite_storage_textures"
+        or "packed_4x8_integer_dot_product" or "pointer_composite_access";
 
     public SModule Parse()
     {
@@ -31,7 +35,7 @@ internal sealed class WgslParser(string source)
                 if (!directives) throw Error("Directives must precede global declarations.");
                 do {
                     string name = Identifier();
-                    if (!WgslExtensions.Enable(name)) throw Error($"Unknown or unimplemented enable extension '{name}'.");
+                    if (!Module.SupportsEnable(name)) throw Error($"Unknown or unimplemented enable extension '{name}'.");
                     module.Enables.Add(name);
                 } while (Eat(",") && Current.Text != ";");
                 Expect(";"); continue;
@@ -40,7 +44,7 @@ internal sealed class WgslParser(string source)
                 if (!directives) throw Error("Directives must precede global declarations.");
                 do {
                     string name = Identifier();
-                    if (!WgslExtensions.Requirement(name)) throw Error($"Unknown or unimplemented language requirement '{name}'.");
+                    if (!SupportsRequirement(name)) throw Error($"Unknown or unimplemented language requirement '{name}'.");
                 } while (Eat(",") && Current.Text != ";");
                 Expect(";"); continue;
             }

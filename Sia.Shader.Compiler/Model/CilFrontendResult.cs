@@ -9,7 +9,7 @@ public sealed record CilFrontendResult(
     public bool Succeeded => Diagnostics.All(static diagnostic =>
         diagnostic.Severity != CompilationDiagnosticSeverity.Error);
 
-    internal void ThrowIfFailed()
+    public void ThrowIfFailed()
     {
         if (Succeeded) return;
         throw new ShaderCompilationException(Diagnostics

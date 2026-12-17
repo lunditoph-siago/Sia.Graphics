@@ -19,7 +19,7 @@ public sealed class IntrinsicCatalog : IDisposable
         _reader = reader;
     }
 
-    internal static string GetAssemblyPath(string shaderAssemblyPath)
+    public static string GetAssemblyPath(string shaderAssemblyPath)
         => Path.Combine(Path.GetDirectoryName(shaderAssemblyPath) ?? string.Empty, s_AssemblyFileName);
 
     public static IntrinsicCatalog Open(string shaderAssemblyPath)

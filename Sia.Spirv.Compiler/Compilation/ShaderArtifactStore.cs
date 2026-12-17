@@ -6,6 +6,7 @@ using Sia.Shader.Compiler;
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Metadata;
 using Sia.Shader.Compiler.Model;
+using Sia.Spirv.Runtime;
 
 namespace Sia.Spirv.Compiler.Compilation;
 
@@ -14,10 +15,13 @@ internal sealed class ShaderArtifactStore(SpirvFileCompilationRequest request, s
     internal static string CompilerSha256 { get; } = ComputeFileSha256(typeof(ShaderCompiler).Assembly.Location);
     private static readonly string s_CompilerIdentity = string.Join('|',
         ComputeFileSha256(typeof(SpirvCompiler).Assembly.Location),
+        ComputeFileSha256(typeof(SpirvArtifactManifest).Assembly.Location),
         CompilerSha256,
         ComputeFileSha256(typeof(Gpu).Assembly.Location));
 
-    private readonly string _targetIdentity = request.Target.Identity;
+    private readonly string _targetIdentity = request.EmitWgsl || request.Target.AllowedWgslEnables is null
+        ? request.Target.Identity
+        : (request.Target with { AllowedWgslEnables = null }).Identity;
     private readonly string _inputIdentity = InputIdentity(request.AssemblyPath);
 
     private static string InputIdentity(string assemblyPath)
@@ -27,7 +31,7 @@ internal sealed class ShaderArtifactStore(SpirvFileCompilationRequest request, s
             File.Exists(intrinsics) ? ComputeFileSha256(intrinsics) : null);
     }
 
-    public string ComputeSourceHash(ShaderLegalizationPlan plan, SpirvManifestToolchain versions)
+    public string ComputeSourceHash(ShaderLegalizationPlan plan, SpirvToolchainInfo versions)
     {
         var input = string.Join('|',
             s_CompilerIdentity,
@@ -64,17 +68,44 @@ internal sealed class ShaderArtifactStore(SpirvFileCompilationRequest request, s
 
     public SpirvArtifact? ReadCached(ShaderKernel kernel, ShaderArtifactPaths paths, string sourceHash)
     {
-        var binary = targetName is null ? paths.Spirv : GetCachedBinaryPath(paths.Manifest, paths.Spirv);
-        return IsCacheHit(paths.Manifest, binary, paths.Wgsl, paths.Llvm, sourceHash, request.EmitWgsl, request.EmitLlvmIr)
-            ? CreateArtifact(kernel, paths, binary, cacheHit: true)
-            : null;
+        if (!File.Exists(paths.Manifest)) {
+            return null;
+        }
+        SpirvArtifactManifest? manifest;
+        try {
+            using var stream = File.OpenRead(paths.Manifest);
+            manifest = JsonSerializer.Deserialize<SpirvArtifactManifest>(stream, ShaderManifestBuilder.JsonOptions);
+        }
+        catch (JsonException) {
+            return null;
+        }
+        if (manifest is null || manifest.SourceHash != sourceHash || manifest.TargetName != targetName ||
+            manifest.CompilationTargetSha256 != _targetIdentity || manifest.EntryPoint != kernel.Name ||
+            manifest.SourceMethod != kernel.QualifiedName || manifest.MetadataToken != kernel.MetadataToken ||
+            manifest.ShaderStage != kernel.Stage.ToString().ToLowerInvariant() ||
+            manifest.KernelAbi != (request.Target.KernelAbi == KernelAbi.WebGpu ? "webgpu" : "vulkan") ||
+            manifest.TargetEnvironment != request.Target.Spirv.Environment ||
+            manifest.WorkgroupSize != new SpirvWorkgroupSize(kernel.WorkgroupSize.X, kernel.WorkgroupSize.Y, kernel.WorkgroupSize.Z) ||
+            manifest.LayoutSha256 != ShaderManifestBuilder.LayoutHash(request.Target.KernelAbi, kernel.Stage,
+                manifest.Resources, manifest.PushConstants, manifest.StageInputs, manifest.StageOutputs) ||
+            manifest.SpirvSha256 is not { Length: 64 } hash || !hash.All(char.IsAsciiHexDigit)) {
+            return null;
+        }
+        var binary = targetName is null ? paths.Spirv : GetObjectPath(request.OutputDirectory, hash);
+        if (manifest.SpirvFile != RelativePath(binary) ||
+            request.EmitWgsl && !MatchesHash(paths.Wgsl, manifest.WgslSha256) ||
+            request.EmitLlvmIr && !MatchesHash(paths.Llvm, manifest.LlvmIrSha256) ||
+            !MatchesHash(binary, hash)) {
+            return null;
+        }
+        return CreateArtifact(kernel, paths, binary, cacheHit: true);
     }
 
     public SpirvArtifact Publish(
         ShaderLegalizationPlan plan,
         KernelAbiLayout layout,
         ShaderArtifactPaths paths,
-        SpirvManifestToolchain versions,
+        SpirvToolchainInfo versions,
         string sourceHash)
     {
         if (!request.EmitLlvmIr) {
@@ -94,9 +125,13 @@ internal sealed class ShaderArtifactStore(SpirvFileCompilationRequest request, s
             binary,
             sourceHash,
             targetName,
-            Path.GetRelativePath(request.OutputDirectory, binary).Replace('\\', '/'),
+            RelativePath(binary),
             sha256);
-        manifest = manifest with { CompilationTargetSha256 = _targetIdentity };
+        manifest = manifest with {
+            CompilationTargetSha256 = _targetIdentity,
+            WgslSha256 = request.EmitWgsl ? ComputeFileSha256(paths.Wgsl) : null,
+            LlvmIrSha256 = request.EmitLlvmIr ? ComputeFileSha256(paths.Llvm) : null
+        };
         File.WriteAllText(paths.Manifest,
             JsonSerializer.Serialize(manifest, ShaderManifestBuilder.JsonOptions) + Environment.NewLine,
             new UTF8Encoding(false));
@@ -107,31 +142,10 @@ internal sealed class ShaderArtifactStore(SpirvFileCompilationRequest request, s
         => new(kernel, binary, request.EmitWgsl ? paths.Wgsl : null, paths.Manifest,
             request.EmitLlvmIr ? paths.Llvm : null, cacheHit);
 
-    private static bool IsCacheHit(
-        string manifestPath,
-        string spirvPath,
-        string wgslPath,
-        string llvmPath,
-        string sourceHash,
-        bool emitWgsl,
-        bool emitLlvmIr)
-    {
-        if (!File.Exists(manifestPath) || !File.Exists(spirvPath) ||
-            emitWgsl && !File.Exists(wgslPath) ||
-            emitLlvmIr && !File.Exists(llvmPath)) {
-            return false;
-        }
-        try {
-            using var document = JsonDocument.Parse(File.ReadAllText(manifestPath));
-            var root = document.RootElement;
-            return root.GetProperty("sourceHash").GetString() == sourceHash &&
-                (!root.TryGetProperty("spirvSha256", out var hash) ||
-                    hash.ValueKind == JsonValueKind.String && hash.GetString() == ComputeFileSha256(spirvPath));
-        }
-        catch (JsonException) {
-            return false;
-        }
-    }
+    private string RelativePath(string path) => Path.GetRelativePath(request.OutputDirectory, path).Replace('\\', '/');
+
+    private static bool MatchesHash(string path, string? hash) =>
+        hash is { Length: 64 } && File.Exists(path) && ComputeFileSha256(path) == hash;
 
     public static void WriteArtifactList(string outputDirectory, IReadOnlyList<SpirvArtifact> artifacts)
     {
@@ -149,10 +163,9 @@ internal sealed class ShaderArtifactStore(SpirvFileCompilationRequest request, s
 
     private static string StoreBinary(string path, string outputDirectory, string sha256)
     {
-        var directory = Path.Combine(outputDirectory, "objects");
-        Directory.CreateDirectory(directory);
-        var destination = Path.Combine(directory, $"{sha256}.spv");
-        if (File.Exists(destination) && ComputeFileSha256(destination) == sha256) {
+        var destination = GetObjectPath(outputDirectory, sha256);
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        if (MatchesHash(destination, sha256)) {
             File.Delete(path);
         }
         else {
@@ -161,23 +174,8 @@ internal sealed class ShaderArtifactStore(SpirvFileCompilationRequest request, s
         return destination;
     }
 
-    private static string GetCachedBinaryPath(string manifestPath, string fallbackPath)
-    {
-        if (!File.Exists(manifestPath)) {
-            return fallbackPath;
-        }
-        try {
-            using var document = JsonDocument.Parse(File.ReadAllText(manifestPath));
-            if (document.RootElement.TryGetProperty("spirvSha256", out var value) &&
-                value.ValueKind == JsonValueKind.String &&
-                value.GetString() is { Length: 64 } hash && hash.All(char.IsAsciiHexDigit)) {
-                return Path.Combine(Path.GetDirectoryName(manifestPath)!, "objects", $"{hash}.spv");
-            }
-        }
-        catch (JsonException) {
-        }
-        return fallbackPath;
-    }
+    private static string GetObjectPath(string outputDirectory, string sha256) =>
+        Path.Combine(outputDirectory, "objects", $"{sha256}.spv");
 
     private static string ComputeFileSha256(string path)
     {

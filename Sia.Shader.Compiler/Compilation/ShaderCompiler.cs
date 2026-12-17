@@ -2,6 +2,7 @@ using Sia.Shader.Compiler.IL;
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Spirv;
 using Sia.Shader.Compiler.Translation.IR;
+using Sia.Shader.Compiler.Translation.IR.ControlFlow;
 using Sia.Shader.Compiler.Translation.Legalization;
 using Sia.Shader.Compiler.Wgsl;
 
@@ -10,12 +11,25 @@ namespace Sia.Shader.Compiler;
 public sealed class ShaderCompiler
 {
     public string CompileWgsl(ShaderCompilationRequest request)
-        => WgslWriter.Write(CompileModule(request), request.Target);
+    {
+        var module = Prepare(request);
+        return RuntimeShaderLowering.TryPrepareDirectOutput(module)
+            ? WgslWriter.WriteCanonical(module, request.Target)
+            : WgslWriter.Write(StructuredModuleLowering.Run(module), request.Target);
+    }
 
     public byte[] CompileSpirv(ShaderCompilationRequest request, SpirvWriteOptions? options = null)
-        => SpirvWriter.Write(CompileModule(request), request.Target, options);
+    {
+        var module = Prepare(request);
+        return RuntimeShaderLowering.TryPrepareDirectOutput(module)
+            ? SpirvWriter.WriteCanonical(module, request.Target, options)
+            : SpirvWriter.Write(StructuredModuleLowering.Run(module), request.Target, options);
+    }
 
     public Module CompileModule(ShaderCompilationRequest request)
+        => StructuredModuleLowering.Run(Prepare(request));
+
+    private static CanonicalModule Prepare(ShaderCompilationRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Target);
@@ -24,9 +38,9 @@ public sealed class ShaderCompiler
         frontend.ThrowIfFailed();
         var kernel = frontend.Kernels.SingleOrDefault(k => k.MetadataToken == request.MetadataToken)
             ?? throw new ArgumentException("Token does not identify a shader entry point in the supplied assembly.", nameof(request.MetadataToken));
-        ShaderTargetValidator.ValidateStage(request.Target, kernel.Stage);
+        request.Target.ValidateStage(kernel.Stage);
         var (plan, layout) = new ShaderLegalizationPlanner().ResolveWithLayout(
             kernel, request.Target.ResourceLimits, request.Target.KernelAbi);
-        return RuntimeShaderLowering.Run(request.AssemblyImage, request.IntrinsicImage, plan.Kernel, layout);
+        return RuntimeShaderLowering.Prepare(request.AssemblyImage, request.IntrinsicImage, plan.Kernel, layout);
     }
 }

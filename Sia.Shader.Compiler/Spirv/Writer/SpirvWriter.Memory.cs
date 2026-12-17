@@ -1,5 +1,5 @@
+using Sia.Shader.Compiler.Translation.Analysis;
 using Sia.Shader.Compiler.Translation.IR;
-using Sia.Shader.Compiler.Translation.Proc;
 
 namespace Sia.Shader.Compiler.Spirv;
 

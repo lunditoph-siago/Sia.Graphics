@@ -1148,7 +1148,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         }
         var instance = call.IsInstance ? Pop(stack, offset) : default;
 
-        if (call.DeclaringType == MetadataNames.UInt3Name &&
+        if (call.DeclaringType == typeof(UInt3).FullName &&
             call.Name is "get_X" or "get_Y" or "get_Z") {
             EmitVectorComponent(instance, call.Name, offset, stack);
             return;
@@ -1201,8 +1201,8 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
             var il = body.GetILBytes() ?? throw CreateUnsupported(
                 callOffset,
                 $"Inline helper '{call.DeclaringType}.{call.Name}' has no CIL body.");
-            var instructions = CilInstructionDecoder.Decode(il);
-            var graph = CilControlFlowGraph.Create(instructions, il.Length);
+            var helperView = ShaderCilView.Decode(_reader, methodHandle, il, callerView.Resolver);
+            var graph = helperView.Graph;
             var helperBlocks = new List<CilBasicBlock>();
             var visited = new HashSet<int>();
             var nextBlock = graph.Blocks[0];
@@ -1216,8 +1216,6 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
                 if (nextBlock.Successors.Count == 0) break;
                 nextBlock = graph.Blocks[nextBlock.Successors[0]];
             }
-            var helperView = new ShaderCilView(graph, callerView.Resolver);
-            new CilStackAnalyzer(_reader, methodHandle).Validate(helperView);
             _localPrefix = $"inline.{_nextInlineId++}.local";
             EmitLocalAllocations(localTypes, false, _inlineLocalAllocations, _localPrefix);
             if (body.LocalVariablesInitialized) {
@@ -1291,7 +1289,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
                     offset,
                     $"Stage-output constructor '{call.DeclaringType}' must have one parameter per semantic field.");
             }
-            var fieldArguments = DecodeStageOutputConstructor(call, offset);
+            var fieldArguments = DecodeStageOutputConstructor(call, offset, view.Resolver);
             var aggregate = "zeroinitializer";
             for (var index = 0; index < fieldArguments.Length; index++) {
                 var argument = LoadValue(arguments[fieldArguments[index]]);
@@ -1320,7 +1318,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
             $"Constructing '{call.DeclaringType}' is not supported inside a SPIR-V kernel.");
     }
 
-    private int[] DecodeStageOutputConstructor(ResolvedCall call, int offset)
+    private int[] DecodeStageOutputConstructor(ResolvedCall call, int offset, CilCallResolver resolver)
     {
         var handle = MetadataTokens.EntityHandle(call.MetadataToken);
         if (handle.Kind != HandleKind.MethodDefinition) {
@@ -1335,7 +1333,8 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         var body = _peReader.GetMethodBody(method.RelativeVirtualAddress);
         var il = body.GetILBytes() ?? throw CreateUnsupported(
             offset, "A stage-output constructor must have a CIL body.");
-        var instructions = CilInstructionDecoder.Decode(il)
+        var view = ShaderCilView.Decode(_reader, (MethodDefinitionHandle)handle, il, resolver);
+        var instructions = view.Graph.Blocks.SelectMany(static block => block.Instructions)
             .Where(static instruction => instruction.OpCode != OpCodes.Nop)
             .ToArray();
         var fieldArguments = Enumerable.Repeat(-1, _stageOutputLayout!.Fields.Count).ToArray();
@@ -1415,7 +1414,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         if (handle.Kind == HandleKind.MemberReference) {
             var member = _reader.GetMemberReference((MemberReferenceHandle)handle);
             var name = _reader.GetString(member.Name);
-            var declaringType = MetadataNames.GetTypeName(_reader, member.Parent);
+            var declaringType = KernelType.Decode(_reader, MetadataTokens.GetToken(member.Parent)).Name;
             if (declaringType == layout.Name) {
                 for (var index = 0; index < layout.Fields.Count; index++) {
                     if (layout.Fields[index].Name == name) {
@@ -2905,20 +2904,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         stack.Push(new LlvmValue(value, type));
     }
 
-    private KernelType DecodeType(int token)
-    {
-        var handle = MetadataTokens.EntityHandle(token);
-        return handle.Kind switch {
-            HandleKind.TypeDefinition => new KernelType(
-                MetadataNames.GetTypeName(_reader, (TypeDefinitionHandle)handle)),
-            HandleKind.TypeReference => new KernelType(
-                MetadataNames.GetTypeName(_reader, (TypeReferenceHandle)handle)),
-            HandleKind.TypeSpecification => _reader.GetTypeSpecification(
-                    (TypeSpecificationHandle)handle)
-                .DecodeSignature(new KernelTypeProvider(), genericContext: null),
-            _ => throw new InvalidDataException($"Token 0x{token:x8} is not a type.")
-        };
-    }
+    private KernelType DecodeType(int token) => KernelType.Decode(_reader, token);
 
     private void EmitStoreIndirect(int offset, Stack<LlvmValue> stack)
     {
@@ -3141,12 +3127,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         MetadataReader reader,
         StandaloneSignatureHandle signatureHandle)
     {
-        if (signatureHandle.IsNil) {
-            return [];
-        }
-        var types = reader.GetStandaloneSignature(signatureHandle)
-            .DecodeLocalSignature(new KernelTypeProvider(), genericContext: null);
-        return types.Select(GetType).ToArray();
+        return KernelType.DecodeLocals(reader, signatureHandle).Select(GetType).ToArray();
     }
 
     private LlvmValueType GetType(KernelType type) => type.Name switch {
@@ -3155,7 +3136,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         "System.Int32" => LlvmValueType.Int32,
         "System.UInt32" => LlvmValueType.UInt32,
         "System.Single" => LlvmValueType.Float32,
-        MetadataNames.UInt3Name => LlvmValueType.UInt3,
+        var name when name == typeof(UInt3).FullName => LlvmValueType.UInt3,
         "Sia.Math.bool2" => LlvmValueType.Booleanx2,
         "Sia.Math.bool3" => LlvmValueType.Booleanx3,
         "Sia.Math.bool4" => LlvmValueType.Booleanx4,
@@ -3177,9 +3158,9 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         "Sia.Math.float4x2" => LlvmValueType.Float32x4x2,
         "Sia.Math.float4x3" => LlvmValueType.Float32x4x3,
         "Sia.Math.float4x4" => LlvmValueType.Float32x4x4,
-        MetadataNames.Texture2DName => LlvmValueType.Texture2DFloat,
-        MetadataNames.Texture2DArrayName => LlvmValueType.Texture2DArrayFloat,
-        MetadataNames.SamplerName => LlvmValueType.Sampler,
+        var name when name == typeof(Texture2D).FullName => LlvmValueType.Texture2DFloat,
+        var name when name == typeof(Texture2DArray).FullName => LlvmValueType.Texture2DArrayFloat,
+        var name when name == typeof(Sampler).FullName => LlvmValueType.Sampler,
         _ when type.Name == _stageInputLayout?.Name => LlvmValueType.StageInput,
         _ when type.Name == _stageOutputLayout?.Name => LlvmValueType.StageOutput,
         _ => throw new InvalidDataException($"CIL type '{type.Name}' is not supported by the LLVM backend.")

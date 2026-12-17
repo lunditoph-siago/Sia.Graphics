@@ -21,17 +21,17 @@ public abstract record CilOperand
     public static implicit operator CilOperand(int[] targets) =>
         new SwitchTargets(targets);
 
-    internal int GetInt32(int offset) => this switch {
+    public int GetInt32(int offset) => this switch {
         Int32(var value) => value,
         _ => throw Unexpected("Int32", offset)
     };
 
-    internal float GetSingle(int offset) => this switch {
+    public float GetSingle(int offset) => this switch {
         Float32(var value) => value,
         _ => throw Unexpected("Single", offset)
     };
 
-    internal int[] GetSwitchTargets(int offset) => this switch {
+    public int[] GetSwitchTargets(int offset) => this switch {
         SwitchTargets { Value: var targets } => targets,
         _ => throw Unexpected("switch targets", offset)
     };

@@ -15,7 +15,7 @@ internal sealed class WgslBackend : IShaderBackend<Module, string>
     private WgslBackend() { }
 
     public void ValidateInput(Module module, ShaderTarget target)
-        => ShaderTargetValidator.ValidateModule(module, target, wgsl: true);
+        => WgslTargetValidator.Instance.ValidateModule(module, target);
 
     public void ValidatePrepared(Module module, ShaderTarget target)
         => ValidateInput(module, target);
@@ -23,12 +23,17 @@ internal sealed class WgslBackend : IShaderBackend<Module, string>
     public string Emit(Module module) => WgslWriter.Emit(module);
 
     public void ValidateArtifact(string artifact, ShaderTarget target)
-        => ShaderTargetValidator.ValidateWgsl(artifact, target);
+    {
+        if (target.AllowedWgslEnables is not { } allowed) return;
+        foreach (string line in artifact.Split('\n').Where(l => l.StartsWith("enable ", StringComparison.Ordinal))) {
+            string enable = line[7..].Trim().TrimEnd(';');
+            if (!allowed.Any(a => StringComparer.Ordinal.Equals(a, enable))) throw new ShaderException(DiagnosticStage.WgslWrite, "Target does not allow WGSL enable " + enable + ".");
+        }
+    }
 
     public Module Prepare(CanonicalModule canonical, ShaderTarget target)
     {
         ModuleValidator.Validate(canonical, native: true);
-        ShaderTargetValidator.ValidateWgslInvocationFeatures(canonical);
         canonical = ShaderValueLowering.Run(canonical);
         canonical = WgslEntryPointLowering.Run(canonical);
         canonical = TargetHelperLowering.Run(canonical, taskDispatch: true);

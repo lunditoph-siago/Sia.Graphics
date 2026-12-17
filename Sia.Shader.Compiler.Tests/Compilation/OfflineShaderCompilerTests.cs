@@ -2,6 +2,7 @@ using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Model;
 using Sia.Shader.Compiler.Translation;
 using Sia.Spirv.Compiler.Compilation;
+using Sia.Spirv.Runtime;
 
 namespace Sia.Shader.Compiler.Tests.Compilation;
 
@@ -41,7 +42,7 @@ public sealed class OfflineShaderCompilerTests
         private readonly byte[] _binary = ShaderTranslator.WgslToSpirv(
             "@compute @workgroup_size(1) fn main() {}", ShaderTarget.Default);
 
-        public SpirvManifestToolchain Versions { get; } = new("test-llvm", "test-spirv-tools");
+        public SpirvToolchainInfo Versions { get; } = new("test-llvm", "test-spirv-tools");
         public List<string> Compiled { get; } = [];
 
         public void Compile(

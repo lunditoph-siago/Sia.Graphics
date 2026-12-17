@@ -35,7 +35,7 @@ internal sealed partial class RuntimeShaderLowering
             function.Body.Statements.Add(new Statement.Declare(slot.Name, argument.Expression.Type, argument.Expression) { Initialize = !CanonicalTypes.Resource(argument.Expression.Type) });
             return new Value(slot, true, true);
         }).ToArray();
-        var locals = nativeBody.LocalSignature.IsNil ? [] : metadata.GetStandaloneSignature(nativeBody.LocalSignature).DecodeLocalSignature(new KernelTypeProvider(), null).Select(Type).ToArray();
+        var locals = KernelType.DecodeLocals(metadata, nativeBody.LocalSignature).Select(Type).ToArray();
         var localValues = locals.Select(type => new Value(Place(Name("local"), type), true)).ToArray();
         var referenceTypes = new Dictionary<int, ShaderType.Pointer>();
         void StoreLocal(int index, Value value, Block output, int offset)

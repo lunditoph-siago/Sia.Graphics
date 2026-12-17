@@ -4,7 +4,10 @@ namespace Sia.Shader.Compiler.IL;
 
 public sealed record CilControlFlowGraph(IReadOnlyList<CilBasicBlock> Blocks)
 {
-    internal static CilControlFlowGraph Create(
+    public static CilControlFlowGraph Decode(ReadOnlySpan<byte> il)
+        => Create(CilInstructionDecoder.Decode(il), il.Length);
+
+    private static CilControlFlowGraph Create(
         IReadOnlyList<CilInstruction> instructions,
         int codeSize)
     {

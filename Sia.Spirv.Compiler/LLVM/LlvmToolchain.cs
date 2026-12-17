@@ -10,12 +10,11 @@ public sealed class LlvmToolchain
     private const int k_SpirvBackendOptimizationLevel = 0;
     private static readonly string s_ExecutableSuffix = OperatingSystem.IsWindows() ? ".exe" : string.Empty;
 
-    internal static void ValidateTarget(ShaderTarget target, bool emitWgsl = false)
+    internal static void ValidateTarget(ShaderTarget target)
     {
         target.ValidateForSpirv();
         if (target.Spirv.Environment == "universal")
             throw new ArgumentException("The offline LLVM backend requires a Vulkan target environment.", nameof(target.Spirv.Environment));
-        if (emitWgsl) target.ValidateForWgsl();
     }
 
     public LlvmToolchain(string directory)

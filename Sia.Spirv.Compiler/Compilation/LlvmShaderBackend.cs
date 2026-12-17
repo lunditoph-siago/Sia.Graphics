@@ -11,6 +11,7 @@ namespace Sia.Spirv.Compiler.Compilation;
 
 internal sealed class LlvmShaderBackend(LlvmToolchain toolchain, SpirvToolchainInfo versions) : IOfflineShaderBackend
 {
+    public string CacheKey => "llvm";
     public SpirvToolchainInfo Versions { get; } = versions;
 
     public static IOfflineShaderBackend Open(SpirvFileCompilationRequest request)
@@ -52,8 +53,8 @@ internal sealed class LlvmShaderBackend(LlvmToolchain toolchain, SpirvToolchainI
             SpirvResourceAccessLowering.Rewrite(paths.Spirv, kernel, layout);
             SpirvBinary.Parse(File.ReadAllBytes(paths.Spirv)).Validate(target.Spirv);
             toolchain.Validate(paths.Spirv, target.Spirv.Environment);
-            if (request.EmitWgsl) {
-                ConvertToWgsl(paths.Spirv, paths.Wgsl, target);
+            if (paths.Wgsl is { } wgsl) {
+                ConvertToWgsl(paths.Spirv, wgsl, target);
             }
         }
         catch (Exception exception) when (exception is InvalidDataException or IOException) {

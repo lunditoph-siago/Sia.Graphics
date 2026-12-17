@@ -16,7 +16,9 @@ public sealed class OfflineShaderCompilerTests
             EmitLlvmIr = false
         };
         var backend = new RecordingBackend();
-        IReadOnlyList<SpirvArtifact> Compile() => OfflineShaderCompiler.Compile(request, "cached", _ => backend);
+        var compiler = new SpirvCompiler(backend);
+        var targets = new Dictionary<string, ShaderResourceLimits> { ["cached"] = request.Target.ResourceLimits };
+        IReadOnlyList<SpirvArtifact> Compile() => compiler.CompileVariants(request, targets);
 
         var first = Compile();
         Assert.NotEmpty(first);
@@ -42,6 +44,7 @@ public sealed class OfflineShaderCompilerTests
         private readonly byte[] _binary = ShaderTranslator.WgslToSpirv(
             "@compute @workgroup_size(1) fn main() {}", ShaderTarget.Default);
 
+        public string CacheKey => "recording";
         public SpirvToolchainInfo Versions { get; } = new("test-llvm", "test-spirv-tools");
         public List<string> Compiled { get; } = [];
 

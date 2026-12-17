@@ -7,9 +7,9 @@ using Sia.Shader.Compiler.Translation.Valid;
 
 namespace Sia.Shader.Compiler.Translation.Legalization;
 
-internal static class StructuredHelperAdapter
+public static class StructuredHelperAdapter
 {
-    internal static CanonicalModule Prepare(CanonicalModule canonical, IReadOnlySet<string> selected)
+    public static CanonicalModule Prepare(CanonicalModule canonical, IReadOnlySet<string> selected)
     {
         var module = canonical.Declarations;
         var graphs = canonical.Functions.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);

@@ -1,5 +1,4 @@
 using Sia.Shader.Compiler.IL;
-using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Spirv;
 using Sia.Shader.Compiler.Translation;
 
@@ -37,12 +36,11 @@ public sealed class RuntimeRefLocalTests
         var template = SpirvTestAssembly.GetKernel(typeof(MemorySemanticsShaders), nameof(MemorySemanticsShaders.SwapLoop));
         var method = typeof(RefLocalShaders).GetMethod(methodName)!;
         var bytes = method.GetMethodBody()!.GetILAsByteArray()!;
-        var graph = CilControlFlowGraph.Create(CilInstructionDecoder.Decode(bytes), bytes.Length);
+        var graph = CilControlFlowGraph.Decode(bytes);
         var kernel = template with { DeclaringType = typeof(RefLocalShaders).FullName!, Name = methodName,
             MetadataToken = method.MetadataToken, ControlFlowGraph = graph };
-        var module = RuntimeShaderLowering.Run(File.ReadAllBytes(SpirvTestAssembly.Path),
-            File.ReadAllBytes(typeof(Gpu).Assembly.Location), kernel,
-            KernelAbiLayout.Create(kernel.Parameters, KernelAbi.WebGpu));
-        return SpirvWriter.Write(module, target ?? ShaderTarget.Default);
+        var request = new ShaderCompilationRequest(File.ReadAllBytes(SpirvTestAssembly.Path), method.MetadataToken,
+            File.ReadAllBytes(typeof(Gpu).Assembly.Location)) { Target = target ?? ShaderTarget.Default };
+        return SpirvWriter.Write(new ShaderCompiler().CompileModule(request, kernel), request.Target);
     }
 }

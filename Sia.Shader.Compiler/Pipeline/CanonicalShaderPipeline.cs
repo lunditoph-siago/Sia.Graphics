@@ -16,7 +16,7 @@ internal sealed record CanonicalPassTrace(string Function, string Pass, string B
 }
 internal sealed record CanonicalDeferral(string Function, string Feature);
 
-internal static class CanonicalShaderPipeline
+public static class CanonicalShaderPipeline
 {
     private readonly record struct GraphPass(
         string Name,
@@ -36,7 +36,7 @@ internal static class CanonicalShaderPipeline
     public static CanonicalModule Prepare(Module input)
         => Prepare(new StructuredModuleSource(input));
 
-    public static CanonicalModule Prepare(
+    internal static CanonicalModule Prepare(
         ICanonicalModuleSource source,
         ICollection<CanonicalPassTrace>? traces = null,
         ICollection<CanonicalDeferral>? deferrals = null)

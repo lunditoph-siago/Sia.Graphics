@@ -1,5 +1,6 @@
 using Sia.Shader.Compiler.IL;
 using Sia.Shader.Compiler.Legalization;
+using Sia.Shader.Compiler.Model;
 using Sia.Shader.Compiler.Spirv;
 using Sia.Shader.Compiler.Translation.IR;
 using Sia.Shader.Compiler.Translation.IR.ControlFlow;
@@ -29,15 +30,26 @@ public sealed class ShaderCompiler
     public Module CompileModule(ShaderCompilationRequest request)
         => StructuredModuleLowering.Run(Prepare(request));
 
-    private static CanonicalModule Prepare(ShaderCompilationRequest request)
+    public Module CompileModule(ShaderCompilationRequest request, ShaderKernel kernel)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(kernel);
+        if (kernel.MetadataToken != request.MetadataToken)
+            throw new ArgumentException("Kernel token does not match the compilation request.", nameof(kernel));
+        return StructuredModuleLowering.Run(Prepare(request, kernel));
+    }
+
+    private static CanonicalModule Prepare(ShaderCompilationRequest request, ShaderKernel? kernel = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Target);
         request.Target.Validate();
-        var frontend = new CilFrontend().Analyze(request.AssemblyImage, request.IntrinsicImage);
-        frontend.ThrowIfFailed();
-        var kernel = frontend.Kernels.SingleOrDefault(k => k.MetadataToken == request.MetadataToken)
-            ?? throw new ArgumentException("Token does not identify a shader entry point in the supplied assembly.", nameof(request.MetadataToken));
+        if (kernel is null) {
+            var frontend = new CilFrontend().Analyze(request.AssemblyImage, request.IntrinsicImage);
+            frontend.ThrowIfFailed();
+            kernel = frontend.Kernels.SingleOrDefault(k => k.MetadataToken == request.MetadataToken)
+                ?? throw new ArgumentException("Token does not identify a shader entry point in the supplied assembly.", nameof(request.MetadataToken));
+        }
         request.Target.ValidateStage(kernel.Stage);
         var (plan, layout) = new ShaderLegalizationPlanner().ResolveWithLayout(
             kernel, request.Target.ResourceLimits, request.Target.KernelAbi);

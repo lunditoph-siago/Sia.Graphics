@@ -2,9 +2,6 @@ using Sia.Shader.Compiler.Translation;
 using Sia.Shader.Compiler.Translation.Back;
 using Sia.Shader.Compiler.Translation.IR;
 using Sia.Shader.Compiler.Translation.IR.ControlFlow;
-using Sia.Shader.Compiler.Translation.Legalization;
-using Sia.Shader.Compiler.Translation.Proc;
-using Sia.Shader.Compiler.Translation.Valid;
 
 namespace Sia.Shader.Compiler.Spirv;
 
@@ -34,7 +31,7 @@ internal sealed class SpirvBackend(SpirvWriteOptions options) : IShaderBackend<S
 
     public SpirvEntryPointLowering.Result Prepare(CanonicalModule module, ShaderTarget target)
     {
-        var canonical = PrepareCanonical(module, options.PipelineConstants, options.EmitIntegerDivisionChecks);
+        var canonical = SpirvWriter.PrepareCanonical(module, options);
         return SpirvEntryPointLowering.Run(canonical, options.AdjustCoordinateSpace, options.ClampFragmentDepth,
             options.ZeroInitializeWorkgroupMemory, options.UseLocalSizeId, target.Spirv.Version);
     }
@@ -46,18 +43,4 @@ internal sealed class SpirvBackend(SpirvWriteOptions options) : IShaderBackend<S
 
     public void ValidateArtifact(SpirvBinary artifact, ShaderTarget target)
         => artifact.Validate(target.Spirv);
-
-    internal static CanonicalModule PrepareCanonical(CanonicalModule canonical, IReadOnlyDictionary<string, double>? pipelineConstants, bool integerDivisionChecks = true)
-    {
-        ModuleValidator.Validate(canonical, native: true);
-        canonical = ShaderValueLowering.Run(canonical);
-        if (pipelineConstants is { } values) {
-            canonical = PipelineConstantResolver.Resolve(canonical, values);
-        }
-        canonical = TargetHelperLowering.Run(canonical);
-        canonical = CanonicalReferenceLowering.Run(canonical, lowerPointers: false);
-        canonical = InvocationTerminationControlFlow.PrepareSpirv(canonical, DiagnosticStage.SpirvWrite);
-        canonical = SpirvRayQueryLowering.Run(canonical);
-        return SpirvIntegerArithmeticLowering.Run(canonical, integerDivisionChecks);
-    }
 }

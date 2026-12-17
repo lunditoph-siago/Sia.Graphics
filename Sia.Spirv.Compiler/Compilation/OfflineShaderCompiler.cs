@@ -7,15 +7,21 @@ namespace Sia.Spirv.Compiler.Compilation;
 
 internal static class OfflineShaderCompiler
 {
-    public static IReadOnlyList<SpirvArtifact> Compile(
-        SpirvFileCompilationRequest request,
-        string? targetName,
-        Func<SpirvFileCompilationRequest, IOfflineShaderBackend> openBackend)
+    internal static void ValidateTarget(SpirvFileCompilationRequest request, IOfflineShaderBackend? backend)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Target);
-        var target = request.Target;
-        LlvmToolchain.ValidateTarget(target, request.EmitWgsl);
+        if (backend is null) LlvmToolchain.ValidateTarget(request.Target);
+        else request.Target.ValidateForSpirv();
+        if (request.EmitWgsl) request.Target.ValidateForWgsl();
+    }
+
+    public static IReadOnlyList<SpirvArtifact> Compile(
+        SpirvFileCompilationRequest request,
+        string? targetName,
+        IOfflineShaderBackend? backend)
+    {
+        ValidateTarget(request, backend);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.AssemblyPath, "assemblyPath");
         ArgumentException.ThrowIfNullOrWhiteSpace(request.OutputDirectory, "outputDirectory");
 
@@ -25,10 +31,10 @@ internal static class OfflineShaderCompiler
             return [];
         }
         foreach (var kernel in frontend.Kernels) {
-            target.ValidateStage(kernel.Stage);
+            request.Target.ValidateStage(kernel.Stage);
         }
 
-        var backend = openBackend(request);
+        backend ??= LlvmShaderBackend.Open(request);
         Directory.CreateDirectory(request.OutputDirectory);
 
         var store = new ShaderArtifactStore(request, targetName);
@@ -49,19 +55,19 @@ internal static class OfflineShaderCompiler
         var (plan, layout) = new ShaderLegalizationPlanner().ResolveWithLayout(sourceKernel, target.ResourceLimits, target.KernelAbi);
         var paths = store.GetPaths(plan.Kernel);
 
-        if (!request.EmitWgsl) {
-            File.Delete(paths.Wgsl);
+        if (paths.Wgsl is null) {
+            File.Delete(Path.ChangeExtension(paths.Spirv, ".wgsl"));
         }
-        var sourceHash = store.ComputeSourceHash(plan, backend.Versions);
+        var versions = backend.Versions;
+        var sourceHash = store.ComputeSourceHash(plan, backend.CacheKey, versions);
         if (store.ReadCached(plan.Kernel, paths, sourceHash) is { } artifact) {
             return artifact;
         }
-        if (request.EmitWgsl) {
-            File.Delete(paths.Wgsl);
+        if (paths.Wgsl is { } wgsl) {
+            File.Delete(wgsl);
         }
 
         backend.Compile(request, plan.Kernel, layout, paths);
-        return store.Publish(plan, layout, paths, backend.Versions, sourceHash);
+        return store.Publish(plan, layout, paths, versions, sourceHash);
     }
-
 }

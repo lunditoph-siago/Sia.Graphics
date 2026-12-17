@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Sia.Shader.Compiler.Translation.IR.ControlFlow;
 
-internal static class ControlFlowPrinter
+public static class ControlFlowPrinter
 {
     public static string Write(ControlFlowFunction function)
     {

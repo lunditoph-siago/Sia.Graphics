@@ -4,9 +4,11 @@ using Sia.Shader.Compiler.Translation.IR.ControlFlow;
 
 namespace Sia.Shader.Compiler.Translation.Proc;
 
-internal static class DeadValueElimination
+public static class DeadValueElimination
 {
-    internal static void Run(ControlFlowFunction graph, ControlFlowAnalysisContext? analyses = null)
+    public static void Run(ControlFlowFunction graph) => Run(graph, null);
+
+    internal static void Run(ControlFlowFunction graph, ControlFlowAnalysisContext? analyses)
     {
         analyses?.RequireFunction(graph);
         var predecessors = (analyses ?? new ControlFlowAnalysisContext(graph)).Predecessors;

@@ -1,5 +1,4 @@
 using Sia.Shader.Compiler.Translation;
-using Sia.Shader.Compiler.Translation.Front;
 using Sia.Shader.Compiler.Translation.IR;
 using Sia.Shader.Compiler.Translation.IR.ControlFlow;
 using Sia.Shader.Compiler.Translation.Proc;
@@ -53,7 +52,7 @@ public sealed class CanonicalHelperInlinerTests
         entry.Terminator = new ControlFlowTerminator.Return(local);
 
         var error = Assert.Throws<ShaderException>(() =>
-            CanonicalHelperInliner.Run(graph, module, StructuredControlFlowReader.ReadHelperGraph));
+            CanonicalHelperInliner.Run(graph, module));
 
         Assert.Equal(DiagnosticStage.Validation, error.Diagnostic.Stage);
         Assert.Equal("Canonical helper in dangling: callee-local returned address requires lifetime legalization",

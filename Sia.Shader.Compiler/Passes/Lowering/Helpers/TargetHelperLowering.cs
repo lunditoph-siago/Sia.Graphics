@@ -7,8 +7,10 @@ using Sia.Shader.Compiler.Translation.Valid;
 
 namespace Sia.Shader.Compiler.Translation.Legalization;
 
-internal static class TargetHelperLowering
+public static class TargetHelperLowering
 {
+    public static CanonicalModule Run(CanonicalModule canonical) => Run(canonical, taskDispatch: false);
+
     internal static CanonicalModule Run(CanonicalModule canonical, bool taskDispatch = false,
         IReadOnlySet<string>? additionalHelpers = null)
     {

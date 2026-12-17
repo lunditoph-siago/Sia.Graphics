@@ -3,12 +3,12 @@ using Sia.Shader.Compiler.Translation.IR.ControlFlow;
 
 namespace Sia.Shader.Compiler.Translation.Analysis;
 
-internal static class ControlFlowAnalysis
+public static class ControlFlowAnalysis
 {
-    public static HashSet<string> EntryFunctions(Module module, IReadOnlyDictionary<string, ControlFlowFunction>? frontendGraphs = null)
+    internal static HashSet<string> EntryFunctions(Module module, IReadOnlyDictionary<string, ControlFlowFunction>? frontendGraphs = null)
         => CalledFunctions(module, module.Functions.Where(f => f.Stage is not null).Select(f => f.Name), frontendGraphs);
 
-    public static HashSet<string> CalledFunctions(Module module, IEnumerable<string> roots,
+    internal static HashSet<string> CalledFunctions(Module module, IEnumerable<string> roots,
         IReadOnlyDictionary<string, ControlFlowFunction>? frontendGraphs = null)
     {
         var functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -24,7 +24,7 @@ internal static class ControlFlowAnalysis
         return reachable;
     }
 
-    internal static IEnumerable<string> Calls(ShaderFunction function, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
+    public static IEnumerable<string> Calls(ShaderFunction function, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
         => graphs.TryGetValue(function.Name, out var graph)
             ? Calls(graph)
             : Calls(function.Body);
@@ -32,7 +32,7 @@ internal static class ControlFlowAnalysis
     private static IEnumerable<string> Calls(ControlFlowFunction graph)
         => graph.Blocks.SelectMany(b => b.Instructions).Select(i => i.Operation).OfType<ValueOperation.Call>().Select(c => c.Function);
 
-    internal static IEnumerable<string> Calls(Block body)
+    public static IEnumerable<string> Calls(Block body)
     {
         foreach (var statement in body.Statements) {
             IEnumerable<Expression> values = statement switch {
@@ -76,7 +76,7 @@ internal static class ControlFlowAnalysis
         foreach (string name in children.SelectMany(Calls)) yield return name;
     }
 
-    public static HashSet<int> Reachable(ControlFlowFunction function)
+    internal static HashSet<int> Reachable(ControlFlowFunction function)
     {
         var blocks = function.Blocks.ToDictionary(b => b.Id);
         var visited = new HashSet<int>(); var queue = new Queue<int>(); queue.Enqueue(function.Entry);
@@ -86,14 +86,14 @@ internal static class ControlFlowAnalysis
         }
         return visited;
     }
-    public static Dictionary<int, List<(ControlFlowBlock Block, ControlFlowEdge Edge)>> Predecessors(ControlFlowFunction function)
+    internal static Dictionary<int, List<(ControlFlowBlock Block, ControlFlowEdge Edge)>> Predecessors(ControlFlowFunction function)
     {
         var result = function.Blocks.ToDictionary(b => b.Id, _ => new List<(ControlFlowBlock, ControlFlowEdge)>());
         foreach (var block in function.Blocks)
             foreach (var edge in block.Terminator?.Edges ?? []) result[edge.Target].Add((block, edge));
         return result;
     }
-    public static Dictionary<int, HashSet<int>> Dominators(ControlFlowFunction function)
+    internal static Dictionary<int, HashSet<int>> Dominators(ControlFlowFunction function)
         => Dominators(function, Predecessors(function).ToDictionary(p => p.Key,
             p => (IReadOnlyList<(ControlFlowBlock Block, ControlFlowEdge Edge)>)p.Value));
 
@@ -143,7 +143,7 @@ internal static class ControlFlowAnalysis
         }
         return result;
     }
-    public static void RemoveUnreachable(ControlFlowFunction function)
+    internal static void RemoveUnreachable(ControlFlowFunction function)
     {
         var reachable = Reachable(function); function.Blocks.RemoveAll(b => !reachable.Contains(b.Id));
         foreach (int header in function.SelectionMerges.Keys.ToArray()) {
@@ -162,7 +162,7 @@ internal static class ControlFlowAnalysis
         }
     }
 
-    public static Dictionary<int, HashSet<int>> ControlDependencies(ControlFlowFunction function)
+    internal static Dictionary<int, HashSet<int>> ControlDependencies(ControlFlowFunction function)
     {
         const int exit = -1;
         var blocks = function.Blocks.ToDictionary(b => b.Id);

@@ -31,10 +31,11 @@ internal sealed class ShaderArtifactStore(SpirvFileCompilationRequest request, s
             File.Exists(intrinsics) ? ComputeFileSha256(intrinsics) : null);
     }
 
-    public string ComputeSourceHash(ShaderLegalizationPlan plan, SpirvToolchainInfo versions)
+    public string ComputeSourceHash(ShaderLegalizationPlan plan, string backendKey, SpirvToolchainInfo versions)
     {
         var input = string.Join('|',
             s_CompilerIdentity,
+            backendKey,
             _inputIdentity,
             _targetIdentity,
             plan.Kernel.MetadataToken,
@@ -59,11 +60,9 @@ internal sealed class ShaderArtifactStore(SpirvFileCompilationRequest request, s
         }
         var directory = request.OutputDirectory;
         return new(
-            Path.Combine(directory, $"{fileName}.ll"),
-            Path.Combine(directory, $"{fileName}.raw.ll"),
             Path.Combine(directory, $"{fileName}.spv"),
-            Path.Combine(directory, $"{fileName}.wgsl"),
-            Path.Combine(directory, $"{fileName}.spv.json"));
+            request.EmitWgsl ? Path.Combine(directory, $"{fileName}.wgsl") : null,
+            request.EmitLlvmIr ? Path.Combine(directory, $"{fileName}.ll") : null);
     }
 
     public SpirvArtifact? ReadCached(ShaderKernel kernel, ShaderArtifactPaths paths, string sourceHash)
@@ -93,8 +92,8 @@ internal sealed class ShaderArtifactStore(SpirvFileCompilationRequest request, s
         }
         var binary = targetName is null ? paths.Spirv : GetObjectPath(request.OutputDirectory, hash);
         if (manifest.SpirvFile != RelativePath(binary) ||
-            request.EmitWgsl && !MatchesHash(paths.Wgsl, manifest.WgslSha256) ||
-            request.EmitLlvmIr && !MatchesHash(paths.Llvm, manifest.LlvmIrSha256) ||
+            paths.Wgsl is { } wgsl && !MatchesHash(wgsl, manifest.WgslSha256) ||
+            paths.LlvmIr is { } llvmIr && !MatchesHash(llvmIr, manifest.LlvmIrSha256) ||
             !MatchesHash(binary, hash)) {
             return null;
         }
@@ -129,8 +128,8 @@ internal sealed class ShaderArtifactStore(SpirvFileCompilationRequest request, s
             sha256);
         manifest = manifest with {
             CompilationTargetSha256 = _targetIdentity,
-            WgslSha256 = request.EmitWgsl ? ComputeFileSha256(paths.Wgsl) : null,
-            LlvmIrSha256 = request.EmitLlvmIr ? ComputeFileSha256(paths.Llvm) : null
+            WgslSha256 = paths.Wgsl is { } wgsl ? ComputeFileSha256(wgsl) : null,
+            LlvmIrSha256 = paths.LlvmIr is { } llvmIr ? ComputeFileSha256(llvmIr) : null
         };
         File.WriteAllText(paths.Manifest,
             JsonSerializer.Serialize(manifest, ShaderManifestBuilder.JsonOptions) + Environment.NewLine,
@@ -138,9 +137,8 @@ internal sealed class ShaderArtifactStore(SpirvFileCompilationRequest request, s
         return CreateArtifact(plan.Kernel, paths, binary, cacheHit: false);
     }
 
-    private SpirvArtifact CreateArtifact(ShaderKernel kernel, ShaderArtifactPaths paths, string binary, bool cacheHit)
-        => new(kernel, binary, request.EmitWgsl ? paths.Wgsl : null, paths.Manifest,
-            request.EmitLlvmIr ? paths.Llvm : null, cacheHit);
+    private static SpirvArtifact CreateArtifact(ShaderKernel kernel, ShaderArtifactPaths paths, string binary, bool cacheHit)
+        => new(kernel, binary, paths.Wgsl, paths.Manifest, paths.LlvmIr, cacheHit);
 
     private string RelativePath(string path) => Path.GetRelativePath(request.OutputDirectory, path).Replace('\\', '/');
 

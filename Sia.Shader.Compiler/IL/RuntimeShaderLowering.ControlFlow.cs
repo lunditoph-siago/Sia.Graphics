@@ -28,7 +28,7 @@ internal sealed partial class RuntimeShaderLowering
         var nativeBody = pe.GetMethodBody(method.RelativeVirtualAddress);
         if (nativeBody.ExceptionRegions.Length != 0) throw Error(0, "Exception regions are not supported.");
         var bytes = nativeBody.GetILBytes() ?? throw Error(0, "Method has no CIL.");
-        var graph = inputGraph ?? CilControlFlowGraph.Create(CilInstructionDecoder.Decode(bytes), bytes.Length);
+        var graph = inputGraph ?? CilControlFlowGraph.Decode(bytes);
         arguments = arguments.Select(argument => {
             if (argument.Place) return argument;
             var slot = Place(Name("argument"), argument.Expression.Type);

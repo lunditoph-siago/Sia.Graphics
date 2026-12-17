@@ -13,15 +13,15 @@ public static partial class SpirvReader
         ICollection<CanonicalPassTrace>? traces = null, ICollection<CanonicalDeferral>? deferrals = null)
         => CreateReader(binary, options, deferrals).Read(traces, deferrals);
 
-    internal static WgslInput ReadForWgsl(ReadOnlySpan<byte> bytes, SpirvReadOptions? options)
+    public static WgslInput ReadForWgsl(ReadOnlySpan<byte> bytes, SpirvReadOptions? options = null)
         => CreateReader(SpirvBinary.Parse(bytes), options, null).ReadForWgsl();
 
-    internal abstract record WgslInput
+    public abstract record WgslInput
     {
         private WgslInput() { }
 
-        internal sealed record Structured(Module Module) : WgslInput;
-        internal sealed record Canonical(CanonicalModule Module) : WgslInput;
+        public sealed record Structured(Module Module) : WgslInput;
+        public sealed record Canonical(CanonicalModule Module) : WgslInput;
     }
 
     private static Reader CreateReader(SpirvBinary binary, SpirvReadOptions? options, ICollection<CanonicalDeferral>? deferrals)

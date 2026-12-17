@@ -4,9 +4,11 @@ using Sia.Shader.Compiler.Translation.IR.ControlFlow;
 
 namespace Sia.Shader.Compiler.Translation.Proc;
 
-internal static class LocalValueNumbering
+public static class LocalValueNumbering
 {
-    internal static void Run(ControlFlowFunction graph, ControlFlowAnalysisContext? analyses = null)
+    public static void Run(ControlFlowFunction graph) => Run(graph, null);
+
+    internal static void Run(ControlFlowFunction graph, ControlFlowAnalysisContext? analyses)
     {
         analyses?.RequireFunction(graph);
         var replacements = new Dictionary<int, SsaValue>();

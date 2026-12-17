@@ -19,7 +19,7 @@ public sealed class ShaderCilView
         ReadOnlySpan<byte> il,
         CilCallResolver resolver)
     {
-        var graph = CilControlFlowGraph.Create(CilInstructionDecoder.Decode(il), il.Length);
+        var graph = CilControlFlowGraph.Decode(il);
         var view = new ShaderCilView(graph, resolver);
         new CilStackAnalyzer(reader, method).Validate(view);
         return view;

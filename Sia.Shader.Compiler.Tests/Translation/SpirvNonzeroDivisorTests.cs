@@ -39,7 +39,7 @@ public sealed class SpirvNonzeroDivisorTests
             enable wgpu_int16;
             fn calculate(x: u32, y: u32) -> u32 { return x / u32(u16(y | 65536u)); }
             """);
-        var canonical = SpirvBackend.PrepareCanonical(CanonicalShaderPipeline.Prepare(module), null);
+        var canonical = SpirvWriter.PrepareCanonical(CanonicalShaderPipeline.Prepare(module));
         Assert.Single(canonical.Functions["calculate"].Blocks.SelectMany(b => b.Instructions),
             i => i.Operation is ValueOperation.Call);
     }

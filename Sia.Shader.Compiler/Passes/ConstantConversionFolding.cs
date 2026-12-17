@@ -3,9 +3,9 @@ using Sia.Shader.Compiler.Translation.IR.ControlFlow;
 
 namespace Sia.Shader.Compiler.Translation.Proc;
 
-internal static class ConstantConversionFolding
+public static class ConstantConversionFolding
 {
-    internal static void Run(ControlFlowFunction graph)
+    public static void Run(ControlFlowFunction graph)
     {
         var constants = graph.Blocks.SelectMany(b => b.Instructions)
             .Where(i => i.Result is not null && i.Operation is ValueOperation.Literal)

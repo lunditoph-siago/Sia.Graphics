@@ -4,8 +4,9 @@ using Sia.Spirv.Runtime;
 
 namespace Sia.Spirv.Compiler.Compilation;
 
-internal interface IOfflineShaderBackend
+public interface IOfflineShaderBackend
 {
+    string CacheKey { get; }
     SpirvToolchainInfo Versions { get; }
 
     void Compile(
@@ -15,4 +16,9 @@ internal interface IOfflineShaderBackend
         ShaderArtifactPaths paths);
 }
 
-internal readonly record struct ShaderArtifactPaths(string Llvm, string RawLlvm, string Spirv, string Wgsl, string Manifest);
+public readonly record struct ShaderArtifactPaths(string Spirv, string? Wgsl, string? LlvmIr)
+{
+    internal string Manifest => Spirv + ".json";
+    internal string Llvm => LlvmIr ?? Path.ChangeExtension(Spirv, ".ll");
+    internal string RawLlvm => Path.ChangeExtension(Spirv, ".raw.ll");
+}

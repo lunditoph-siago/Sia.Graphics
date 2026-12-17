@@ -34,10 +34,6 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
     private static Expression.Reference Place(string name, ShaderType type) => new(name, new ShaderType.Pointer(type, AddressSpace.Function));
     private static Expression Zero(ShaderType type) => new Expression.Construct(type, []);
 
-    public static Module Run(ReadOnlyMemory<byte> assemblyImage, ReadOnlyMemory<byte> intrinsicImage,
-        ShaderKernel kernel, KernelAbiLayout layout)
-        => StructuredModuleLowering.Run(Prepare(assemblyImage, intrinsicImage, kernel, layout));
-
     internal static CanonicalModule Prepare(ReadOnlyMemory<byte> assemblyImage, ReadOnlyMemory<byte> intrinsicImage,
         ShaderKernel kernel, KernelAbiLayout layout)
     {

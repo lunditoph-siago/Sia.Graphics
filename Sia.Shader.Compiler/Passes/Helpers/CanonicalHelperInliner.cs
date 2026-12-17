@@ -1,18 +1,24 @@
 using Sia.Shader.Compiler.Translation.Analysis;
+using Sia.Shader.Compiler.Translation.Front;
 using Sia.Shader.Compiler.Translation.IR;
 using Sia.Shader.Compiler.Translation.IR.ControlFlow;
 using Sia.Shader.Compiler.Translation.Valid;
 
 namespace Sia.Shader.Compiler.Translation.Proc;
 
-internal static class CanonicalHelperInliner
+public static class CanonicalHelperInliner
 {
-    internal delegate bool ReadHelperGraph(ShaderFunction function, Module module,
+    public delegate bool ReadHelperGraph(ShaderFunction function, Module module,
         out ControlFlowFunction? graph, out string? reason, IReadOnlyDictionary<string, ShaderEffects> effects);
 
+    public static ControlFlowFunction Run(ControlFlowFunction input, Module module, ReadHelperGraph? readHelper = null,
+        IReadOnlyDictionary<string, ControlFlowFunction>? frontendGraphs = null, IReadOnlySet<string>? expandFunctions = null)
+        => Run(input, module, readHelper ?? StructuredControlFlowReader.ReadHelperGraph, frontendGraphs,
+            calleeEffects: null, expandFunctions: expandFunctions);
+
     internal static ControlFlowFunction Run(ControlFlowFunction input, Module module, ReadHelperGraph readHelper,
-        IReadOnlyDictionary<string, ControlFlowFunction>? frontendGraphs = null, bool expandPointerSlots = false,
-        IReadOnlySet<string>? expandFunctions = null, IReadOnlyDictionary<string, ShaderEffects>? calleeEffects = null)
+        IReadOnlyDictionary<string, ControlFlowFunction>? frontendGraphs, IReadOnlyDictionary<string, ShaderEffects>? calleeEffects,
+        bool expandPointerSlots = false, IReadOnlySet<string>? expandFunctions = null)
     {
         bool calls = input.Blocks.SelectMany(b => b.Instructions).Any(i => RequiresExpansion(i.Operation, expandPointerSlots, expandFunctions));
         if (!calls && input.Signature.ReturnType is not ShaderType.Pointer) return input;

@@ -7,13 +7,13 @@ using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Metadata;
 using Sia.Shader.Compiler.Model;
 
-namespace Sia.Spirv.Offline;
+namespace Sia.Spirv.Compiler.Compilation;
 
 internal sealed class ShaderArtifactStore(SpirvFileCompilationRequest request, string? targetName)
 {
     internal static string CompilerSha256 { get; } = ComputeFileSha256(typeof(ShaderCompiler).Assembly.Location);
     private static readonly string s_CompilerIdentity = string.Join('|',
-        ComputeFileSha256(typeof(SpirvOfflineCompiler).Assembly.Location),
+        ComputeFileSha256(typeof(SpirvCompiler).Assembly.Location),
         CompilerSha256,
         ComputeFileSha256(typeof(Gpu).Assembly.Location));
 

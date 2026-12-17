@@ -5,7 +5,7 @@ using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Model;
 using Sia.Spirv.Runtime;
 
-namespace Sia.Spirv.Offline;
+namespace Sia.Spirv.Compiler.Compilation;
 
 internal static class ShaderManifestBuilder
 {

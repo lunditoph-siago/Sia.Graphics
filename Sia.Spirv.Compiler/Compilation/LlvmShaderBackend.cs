@@ -5,9 +5,9 @@ using Sia.Shader.Compiler.Model;
 using Sia.Shader.Compiler.Spirv;
 using Sia.Shader.Compiler.Translation;
 using Sia.Shader.Compiler.Translation.Legalization;
-using Sia.Spirv.Offline.LLVM;
+using Sia.Spirv.Compiler.LLVM;
 
-namespace Sia.Spirv.Offline;
+namespace Sia.Spirv.Compiler.Compilation;
 
 internal sealed class LlvmShaderBackend(LlvmToolchain toolchain, SpirvManifestToolchain versions) : IOfflineShaderBackend
 {

@@ -1,6 +1,6 @@
 using Sia.Shader.Compiler.Model;
 
-namespace Sia.Spirv.Offline;
+namespace Sia.Spirv.Compiler.Compilation;
 
 public sealed record SpirvArtifact(
     ShaderKernel Kernel,

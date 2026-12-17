@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using Sia.Shader;
 using Sia.Shader.Compiler;
 
-namespace Sia.Spirv.Offline.LLVM;
+namespace Sia.Spirv.Compiler.LLVM;
 
 public sealed class LlvmToolchain
 {

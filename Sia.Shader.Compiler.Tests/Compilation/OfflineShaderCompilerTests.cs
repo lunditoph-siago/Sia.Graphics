@@ -1,7 +1,7 @@
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Model;
 using Sia.Shader.Compiler.Translation;
-using Sia.Spirv.Offline;
+using Sia.Spirv.Compiler.Compilation;
 
 namespace Sia.Shader.Compiler.Tests.Compilation;
 

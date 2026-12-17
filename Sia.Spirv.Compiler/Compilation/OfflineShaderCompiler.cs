@@ -3,7 +3,7 @@ using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Model;
 using Sia.Shader.Compiler.Translation.Legalization;
 
-namespace Sia.Spirv.Offline;
+namespace Sia.Spirv.Compiler.Compilation;
 
 internal static class OfflineShaderCompiler
 {

@@ -1,4 +1,4 @@
-namespace Sia.Spirv.Offline.LLVM;
+namespace Sia.Spirv.Compiler.LLVM;
 
 internal enum LlvmValueType
 {

@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Sia.Spirv.Offline;
+namespace Sia.Spirv.Compiler.Compilation;
 
 public sealed record SpirvPassConfiguration
 {

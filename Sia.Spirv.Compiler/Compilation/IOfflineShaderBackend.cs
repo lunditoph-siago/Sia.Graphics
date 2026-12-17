@@ -1,7 +1,7 @@
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Model;
 
-namespace Sia.Spirv.Offline;
+namespace Sia.Spirv.Compiler.Compilation;
 
 internal interface IOfflineShaderBackend
 {

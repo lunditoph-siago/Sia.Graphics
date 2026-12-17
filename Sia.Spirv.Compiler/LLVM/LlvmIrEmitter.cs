@@ -12,7 +12,7 @@ using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Metadata;
 using Sia.Shader.Compiler.Model;
 
-namespace Sia.Spirv.Offline.LLVM;
+namespace Sia.Spirv.Compiler.LLVM;
 
 public sealed class LlvmIrEmitter
 {

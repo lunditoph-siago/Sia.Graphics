@@ -1,7 +1,7 @@
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Model;
 
-namespace Sia.Spirv.Offline.LLVM;
+namespace Sia.Spirv.Compiler.LLVM;
 
 internal sealed record LlvmBufferBinding(
     LlvmValueType Type,

@@ -1,4 +1,4 @@
-using Sia.Spirv.Offline.LLVM;
+using Sia.Spirv.Compiler.LLVM;
 
 namespace Sia.Shader.Compiler.Tests.IL;
 

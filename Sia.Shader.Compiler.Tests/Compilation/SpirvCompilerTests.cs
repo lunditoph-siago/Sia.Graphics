@@ -1,7 +1,7 @@
 using Sia.Math;
 using Sia.Shader.Compiler.Translation.IR;
 using Sia.Shader.Compiler.Wgsl;
-using Sia.Spirv.Offline;
+using Sia.Spirv.Compiler.Compilation;
 using Sia.Spirv.Runtime;
 
 namespace Sia.Shader.Compiler.Tests.Compilation;
@@ -80,7 +80,7 @@ public sealed class SpirvCompilerTests
     }
 
     private static IReadOnlyList<SpirvArtifact> Compile(string output, ShaderTarget target)
-        => new SpirvOfflineCompiler().CompileAssembly(new(SpirvTestAssembly.Path, output) {
+        => new SpirvCompiler().CompileAssembly(new(SpirvTestAssembly.Path, output) {
             ToolchainDirectory = SpirvTestToolchain.Directory,
             Target = target with { KernelAbi = KernelAbi.WebGpu },
             EmitWgsl = true,

@@ -1,6 +1,6 @@
 using Sia.Shader.Compiler;
 
-namespace Sia.Spirv.Offline;
+namespace Sia.Spirv.Compiler.Compilation;
 
 public sealed record SpirvFileCompilationRequest(string AssemblyPath, string OutputDirectory)
 {

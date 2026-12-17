@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-namespace Sia.Spirv.Offline.LLVM;
+namespace Sia.Spirv.Compiler.LLVM;
 
 internal static class SpirvWorkgroupInitializerLowering
 {

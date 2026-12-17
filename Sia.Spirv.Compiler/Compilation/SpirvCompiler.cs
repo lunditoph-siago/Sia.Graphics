@@ -1,8 +1,8 @@
 using Sia.Shader.Compiler;
 
-namespace Sia.Spirv.Offline;
+namespace Sia.Spirv.Compiler.Compilation;
 
-public sealed class SpirvOfflineCompiler
+public sealed class SpirvCompiler
 {
     public IReadOnlyList<SpirvArtifact> CompileAssembly(SpirvFileCompilationRequest request)
     {

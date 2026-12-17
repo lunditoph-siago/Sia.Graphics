@@ -17,7 +17,7 @@ $requiredToolNames = @(
   "spirv-link", "spirv-opt", "spirv-val")
 $requiredLicenses = @("LLVM.txt", "SPIRV-Tools.txt", "SPIRV-Headers.txt")
 $requiredSdkTools = @(
-  "Sia.Shader.dll", "Sia.Shader.Compiler.dll", "Sia.Spirv.Runtime.dll", "Sia.Spirv.Offline.dll",
+  "Sia.Shader.dll", "Sia.Shader.Compiler.dll", "Sia.Spirv.Runtime.dll", "Sia.Spirv.Compiler.dll",
   "Sia.Spirv.Tool.dll", "Sia.Spirv.Tool.deps.json", "Sia.Spirv.Tool.runtimeconfig.json")
 
 function Get-Package([string]$packageId) {
@@ -57,7 +57,7 @@ function Assert-ManagedPackage([string]$packageId, [string]$framework, [string[]
 Assert-ManagedPackage "Sia.Shader" "net10.0"
 Assert-ManagedPackage "Sia.Shader.Compiler" "net11.0" @("Sia.Shader")
 Assert-ManagedPackage "Sia.Spirv.Runtime" "net10.0"
-Assert-ManagedPackage "Sia.Spirv.Offline" "net11.0" @("Sia.Shader.Compiler", "Sia.Spirv.Runtime")
+Assert-ManagedPackage "Sia.Spirv.Compiler" "net11.0" @("Sia.Shader.Compiler", "Sia.Spirv.Runtime")
 
 $sdkPackage = [IO.Compression.ZipFile]::OpenRead((Get-Package "Sia.Spirv.Sdk"))
 try {

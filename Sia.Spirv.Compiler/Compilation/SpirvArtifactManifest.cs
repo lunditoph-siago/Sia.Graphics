@@ -1,6 +1,6 @@
 using Sia.Spirv.Runtime;
 
-namespace Sia.Spirv.Offline;
+namespace Sia.Spirv.Compiler.Compilation;
 
 internal sealed record SpirvArtifactManifest(
     string EntryPoint,

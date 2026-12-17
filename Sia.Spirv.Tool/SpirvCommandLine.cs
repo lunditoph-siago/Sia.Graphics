@@ -3,7 +3,7 @@ using Sia.Shader.Compiler.Spirv;
 using Sia.Shader.Compiler.Translation;
 using Sia.Shader.Compiler.Translation.Valid;
 using Sia.Shader.Compiler.Wgsl;
-using Sia.Spirv.Offline;
+using Sia.Spirv.Compiler.Compilation;
 
 namespace Sia.Spirv.Tool;
 
@@ -87,7 +87,7 @@ internal static class SpirvCommandLine
                 LlvmPasses = passes,
                 EmitLlvmIr = !values.ContainsKey("no-llvm-ir")
             };
-            var compiler = new SpirvOfflineCompiler();
+            var compiler = new SpirvCompiler();
             var artifacts = variantsFile is null
                 ? compiler.CompileAssembly(request)
                 : compiler.CompileVariants(request, SpirvVariantConfiguration.Load(variantsFile).Targets);

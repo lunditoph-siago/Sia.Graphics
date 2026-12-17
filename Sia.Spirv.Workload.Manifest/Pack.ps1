@@ -87,7 +87,7 @@ $projects = [Collections.Generic.List[string]]@(
   "Sia.Shader\Sia.Shader.csproj",
   "Sia.Shader.Compiler\Sia.Shader.Compiler.csproj",
   "Sia.Spirv.Runtime\Sia.Spirv.Runtime.csproj",
-  "Sia.Spirv.Offline\Sia.Spirv.Offline.csproj"
+  "Sia.Spirv.Compiler\Sia.Spirv.Compiler.csproj"
 )
 foreach ($hostRid in $HostRuntimeIdentifiers) {
   $projects.Add($toolchains[$hostRid].Project)

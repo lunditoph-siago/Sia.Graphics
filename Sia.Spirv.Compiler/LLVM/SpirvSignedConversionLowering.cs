@@ -1,6 +1,6 @@
 using Sia.Shader.Compiler.Spirv;
 
-namespace Sia.Spirv.Offline.LLVM;
+namespace Sia.Spirv.Compiler.LLVM;
 
 internal static class SpirvSignedConversionLowering
 {

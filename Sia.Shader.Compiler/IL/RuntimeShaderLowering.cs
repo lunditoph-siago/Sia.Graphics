@@ -1,5 +1,6 @@
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using Module = Sia.Shader.Compiler.Translation.IR.Module;
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Metadata;
 using Sia.Shader.Compiler.Model;
@@ -10,7 +11,6 @@ using Sia.Shader.Compiler.Translation.IR.ControlFlow;
 using Sia.Shader.Compiler.Translation.Legalization;
 using Sia.Shader.Compiler.Translation.Proc;
 using Sia.Shader.Compiler.Translation.Valid;
-using Module = Sia.Shader.Compiler.Translation.IR.Module;
 
 namespace Sia.Shader.Compiler.IL;
 

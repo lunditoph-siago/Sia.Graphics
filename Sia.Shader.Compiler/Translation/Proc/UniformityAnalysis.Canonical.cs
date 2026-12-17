@@ -1,6 +1,6 @@
+using Root = Sia.Shader.Compiler.Translation.Proc.PointerAliasAnalysis.Root;
 using Sia.Shader.Compiler.Translation.IR;
 using Sia.Shader.Compiler.Translation.IR.ControlFlow;
-using Root = Sia.Shader.Compiler.Translation.Proc.PointerAliasAnalysis.Root;
 
 namespace Sia.Shader.Compiler.Translation.Proc;
 

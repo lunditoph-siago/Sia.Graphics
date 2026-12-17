@@ -453,18 +453,18 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $projects = @(
+            'Sia.Graphics/Sia.Graphics.csproj',
             'Sia.RenderGraph/Sia.RenderGraph.csproj',
             'Sia.Shader/Sia.Shader.csproj',
             'Sia.Shader.Compiler/Sia.Shader.Compiler.csproj',
-            'Sia.Spirv.Runtime/Sia.Spirv.Runtime.csproj',
-            'Sia.Spirv.Compiler/Sia.Spirv.Compiler.csproj',
-            'Sia.Spirv.Sdk/Sia.Spirv.Sdk.csproj',
             'Sia.Spirv.Bootstrap/Sia.Spirv.Bootstrap.csproj',
+            'Sia.Spirv.Compiler/Sia.Spirv.Compiler.csproj',
+            'Sia.Spirv.Runtime/Sia.Spirv.Runtime.csproj',
+            'Sia.Spirv.Sdk/Sia.Spirv.Sdk.csproj',
             'Sia.Spirv.Workload.Manifest/Sia.Spirv.Workload.Manifest.csproj',
-            'Sia.WebGPU.Generators/Sia.WebGPU.Generators.csproj',
-            'Sia.WebGPU.Native/Sia.WebGPU.Native.csproj',
             'Sia.WebGPU/Sia.WebGPU.csproj',
-            'Sia.Graphics/Sia.Graphics.csproj')
+            'Sia.WebGPU.Generators/Sia.WebGPU.Generators.csproj',
+            'Sia.WebGPU.Native/Sia.WebGPU.Native.csproj')
           foreach ($project in $projects) {
             $packArguments = @()
             if ($project -eq 'Sia.WebGPU.Native/Sia.WebGPU.Native.csproj') {
@@ -629,20 +629,20 @@ jobs:
           $version = '${{ needs.prepare.outputs.version }}'
           $featureBand = '${{ needs.prepare.outputs.feature_band }}'
           $packageIds = @(
+            'Sia.Graphics',
             'Sia.RenderGraph',
             'Sia.Shader',
             'Sia.Shader.Compiler',
-            'Sia.Spirv.Runtime',
-            'Sia.Spirv.Compiler',
-            'Sia.Spirv.Sdk',
             'Sia.Spirv.Bootstrap',
-            'Sia.Spirv.Toolchain.win-x64',
+            'Sia.Spirv.Compiler',
+            'Sia.Spirv.Runtime',
+            'Sia.Spirv.Sdk',
             'Sia.Spirv.Toolchain.linux-x64',
+            'Sia.Spirv.Toolchain.win-x64',
             "Sia.Spirv.Workload.Manifest-$featureBand",
-            'Sia.WebGPU.Generators',
-            'Sia.WebGPU.Native',
             'Sia.WebGPU',
-            'Sia.Graphics')
+            'Sia.WebGPU.Generators',
+            'Sia.WebGPU.Native')
           foreach ($packageId in $packageIds) {
             $package = "artifacts/packages/$packageId.$version.nupkg"
             dotnet nuget push $package `

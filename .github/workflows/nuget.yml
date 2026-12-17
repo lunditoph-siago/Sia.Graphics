@@ -455,11 +455,12 @@ jobs:
           $projects = @(
             'Sia.Graphics/Sia.Graphics.csproj',
             'Sia.RenderGraph/Sia.RenderGraph.csproj',
-            'Sia.Spirv.Core/Sia.Spirv.Core.csproj',
-            'Sia.Spirv.Runtime/Sia.Spirv.Runtime.csproj',
-            'Sia.Spirv.Compiler/Sia.Spirv.Compiler.csproj',
-            'Sia.Spirv.Sdk/Sia.Spirv.Sdk.csproj',
+            'Sia.Shader/Sia.Shader.csproj',
+            'Sia.Shader.Compiler/Sia.Shader.Compiler.csproj',
             'Sia.Spirv.Bootstrap/Sia.Spirv.Bootstrap.csproj',
+            'Sia.Spirv.Compiler/Sia.Spirv.Compiler.csproj',
+            'Sia.Spirv.Runtime/Sia.Spirv.Runtime.csproj',
+            'Sia.Spirv.Sdk/Sia.Spirv.Sdk.csproj',
             'Sia.Spirv.Workload.Manifest/Sia.Spirv.Workload.Manifest.csproj',
             'Sia.WebGPU/Sia.WebGPU.csproj',
             'Sia.WebGPU.Generators/Sia.WebGPU.Generators.csproj',
@@ -478,8 +479,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Packing '$project' failed." }
           }
           $packages = @(Get-ChildItem artifacts/packages/*.nupkg)
-          if ($packages.Count -ne 11) {
-            throw "Expected eleven managed packages, found $($packages.Count)."
+          if ($packages.Count -ne $projects.Count) {
+            throw "Expected $($projects.Count) managed packages, found $($packages.Count)."
           }
 
       - name: Upload managed packages
@@ -630,13 +631,14 @@ jobs:
           $packageIds = @(
             'Sia.Graphics',
             'Sia.RenderGraph',
-            'Sia.Spirv.Core',
-            'Sia.Spirv.Runtime',
-            'Sia.Spirv.Compiler',
-            'Sia.Spirv.Sdk',
+            'Sia.Shader',
+            'Sia.Shader.Compiler',
             'Sia.Spirv.Bootstrap',
-            'Sia.Spirv.Toolchain.win-x64',
+            'Sia.Spirv.Compiler',
+            'Sia.Spirv.Runtime',
+            'Sia.Spirv.Sdk',
             'Sia.Spirv.Toolchain.linux-x64',
+            'Sia.Spirv.Toolchain.win-x64',
             "Sia.Spirv.Workload.Manifest-$featureBand",
             'Sia.WebGPU',
             'Sia.WebGPU.Generators',

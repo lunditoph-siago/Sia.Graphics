@@ -1,11 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Sia.Shader.Compiler;
 
 namespace Sia.Spirv.Compiler.Compilation;
 
 public sealed record SpirvVariantConfiguration
 {
-    public Dictionary<string, SpirvTargetProfile> Targets { get; init; } = new(StringComparer.Ordinal);
+    public Dictionary<string, ShaderResourceLimits> Targets { get; init; } = new(StringComparer.Ordinal);
 
     public static SpirvVariantConfiguration Load(string path)
     {
@@ -24,7 +25,7 @@ public sealed record SpirvVariantConfiguration
         }
     }
 
-    internal static void ValidateTargets(IReadOnlyDictionary<string, SpirvTargetProfile> targets)
+    internal static void ValidateTargets(IReadOnlyDictionary<string, ShaderResourceLimits> targets)
     {
         ArgumentNullException.ThrowIfNull(targets);
         if (targets.Count == 0) {

@@ -84,15 +84,16 @@ foreach ($hostRid in $HostRuntimeIdentifiers) {
 
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 $projects = [Collections.Generic.List[string]]@(
-  "Sia.Spirv.Core\Sia.Spirv.Core.csproj",
+  "Sia.Shader\Sia.Shader.csproj",
+  "Sia.Shader.Compiler\Sia.Shader.Compiler.csproj",
+  "Sia.Spirv.Bootstrap\Sia.Spirv.Bootstrap.csproj",
+  "Sia.Spirv.Compiler\Sia.Spirv.Compiler.csproj",
   "Sia.Spirv.Runtime\Sia.Spirv.Runtime.csproj",
-  "Sia.Spirv.Compiler\Sia.Spirv.Compiler.csproj"
+  "Sia.Spirv.Sdk\Sia.Spirv.Sdk.csproj"
 )
-foreach ($hostRid in $HostRuntimeIdentifiers) {
+foreach ($hostRid in ($HostRuntimeIdentifiers | Sort-Object)) {
   $projects.Add($toolchains[$hostRid].Project)
 }
-$projects.Add("Sia.Spirv.Sdk\Sia.Spirv.Sdk.csproj")
-$projects.Add("Sia.Spirv.Bootstrap\Sia.Spirv.Bootstrap.csproj")
 $projects.Add("Sia.Spirv.Workload.Manifest\Sia.Spirv.Workload.Manifest.csproj")
 foreach ($project in $projects) {
   & $DotNetPath pack (Join-Path $repositoryRoot $project) `

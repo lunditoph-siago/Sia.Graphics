@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using Sia.Spirv;
+using Sia.Shader;
+using Sia.Shader.Compiler;
 
 namespace Sia.Spirv.Compiler.LLVM;
 
@@ -8,6 +9,13 @@ public sealed class LlvmToolchain
 {
     private const int k_SpirvBackendOptimizationLevel = 0;
     private static readonly string s_ExecutableSuffix = OperatingSystem.IsWindows() ? ".exe" : string.Empty;
+
+    internal static void ValidateTarget(ShaderTarget target)
+    {
+        target.ValidateForSpirv();
+        if (target.Spirv.Environment == "universal")
+            throw new ArgumentException("The offline LLVM backend requires a Vulkan target environment.", nameof(target.Spirv.Environment));
+    }
 
     public LlvmToolchain(string directory)
     {
@@ -90,20 +98,22 @@ public sealed class LlvmToolchain
         string outputPath,
         int optimizationLevel,
         string targetEnvironment,
-        SpirvShaderStage shaderStage)
-        => Compile(inputPath, outputPath, optimizationLevel, new Compilation.SpirvCompilationTarget {
-            Environment = targetEnvironment,
-            Version = targetEnvironment == "vulkan1.3" ? 0x00010600u : 0x00010500u
+        ShaderStage shaderStage)
+        => Compile(inputPath, outputPath, optimizationLevel, new ShaderTarget {
+            Spirv = new() {
+                Environment = targetEnvironment,
+                Version = targetEnvironment == "vulkan1.3" ? 0x00010600u : 0x00010500u
+            }
         }, shaderStage);
 
     public void Compile(string inputPath, string outputPath, int optimizationLevel,
-        Compilation.SpirvCompilationTarget target, SpirvShaderStage shaderStage)
+        ShaderTarget target, ShaderStage shaderStage)
     {
         ArgumentNullException.ThrowIfNull(target);
-        target.Validate(offline: true);
+        ValidateTarget(target);
         ValidateOptimizationLevel(optimizationLevel);
         var targetStage = LlvmIrEmitter.GetTargetStage(shaderStage);
-        var triple = $"spirv1.{(target.Version >> 8) & 255}-{target.Environment}-{targetStage}";
+        var triple = $"spirv1.{(target.Spirv.Version >> 8) & 255}-{target.Spirv.Environment}-{targetStage}";
         Run(
             ToolName("llc"),
             "--filetype=obj",

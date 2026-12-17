@@ -1,12 +1,12 @@
-using Sia.Spirv.Compiler.Legalization;
-using Sia.Spirv.Compiler.Model;
-using Sia.Spirv.Compiler.Translation.Spirv;
+using Sia.Shader.Compiler.Legalization;
+using Sia.Shader.Compiler.Model;
+using Sia.Shader.Compiler.Spirv;
 
 namespace Sia.Spirv.Compiler.LLVM;
 
 internal static class SpirvResourceAccessLowering
 {
-    internal static void Rewrite(string path, SpirvKernel kernel, SpirvKernelAbiLayout layout)
+    internal static void Rewrite(string path, ShaderKernel kernel, KernelAbiLayout layout)
     {
         var binary = SpirvBinary.Parse(File.ReadAllBytes(path));
         var bindings = binary.Instructions.Where(i => (Op)i.Opcode == Op.Decorate && i.Operands is [_, 33, _])
@@ -16,10 +16,10 @@ internal static class SpirvResourceAccessLowering
         var existing = binary.Instructions.Where(i => (Op)i.Opcode == Op.Decorate && i.Operands is [_, 24])
             .Select(i => i.Operands[0]).ToHashSet();
         var readOnly = layout.GetParameters(kernel)
-            .Where(static entry => entry.Parameter.Kind == SpirvKernelParameterKind.ReadOnlyStorageBuffer)
+            .Where(static entry => entry.Parameter.Kind == KernelParameterKind.ReadOnlyStorageBuffer)
             .Select(static entry => (uint)entry.Slot.Binding!.Value)
             .ToHashSet();
-        var added = bindings.Where(pair => sets.GetValueOrDefault(pair.Key, uint.MaxValue) == SpirvKernelAbiLayout.DescriptorSet
+        var added = bindings.Where(pair => sets.GetValueOrDefault(pair.Key, uint.MaxValue) == KernelAbiLayout.DescriptorSet
                 && readOnly.Contains(pair.Value) && !existing.Contains(pair.Key))
             .Select(pair => new SpirvInstruction((ushort)Op.Decorate, [pair.Key, 24])).ToArray();
         if (added.Length == 0) return;

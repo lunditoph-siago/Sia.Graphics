@@ -1,4 +1,4 @@
-using Sia.Spirv.Compiler.Translation.Spirv;
+using Sia.Shader.Compiler.Spirv;
 
 namespace Sia.Spirv.Compiler.LLVM;
 

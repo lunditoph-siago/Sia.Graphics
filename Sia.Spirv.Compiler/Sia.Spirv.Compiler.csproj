@@ -4,10 +4,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
+    <PackageDescription>Offline compilation of C# shaders to SPIR-V artifacts.</PackageDescription>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Sia.Spirv.Core\Sia.Spirv.Core.csproj" />
+    <ProjectReference Include="..\Sia.Shader\Sia.Shader.csproj" />
+    <ProjectReference Include="..\Sia.Shader.Compiler\Sia.Shader.Compiler.csproj" />
     <ProjectReference Include="..\Sia.Spirv.Runtime\Sia.Spirv.Runtime.csproj" />
   </ItemGroup>
 </Project>

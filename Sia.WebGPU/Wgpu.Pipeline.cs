@@ -52,7 +52,7 @@ public static unsafe partial class Wgpu
         }
 #if BROWSER
         return CreateWgslShaderModule(device,
-            Sia.Spirv.Compiler.Translation.ShaderTranslator.SpirvToWgsl(spirv, Sia.Spirv.Compiler.Compilation.SpirvCompilationTarget.Default), label);
+            Sia.Shader.Compiler.Translation.ShaderTranslator.SpirvToWgsl(spirv, Sia.Shader.Compiler.ShaderTarget.Default), label);
 #else
         if (!BitConverter.IsLittleEndian) {
             throw new PlatformNotSupportedException(
@@ -73,7 +73,7 @@ public static unsafe partial class Wgpu
 #if BROWSER
         return CreateWgslShaderModule(
             device,
-            Sia.Spirv.Compiler.Translation.ShaderTranslator.SpirvToWgsl(MemoryMarshal.AsBytes(spirv), Sia.Spirv.Compiler.Compilation.SpirvCompilationTarget.Default),
+            Sia.Shader.Compiler.Translation.ShaderTranslator.SpirvToWgsl(MemoryMarshal.AsBytes(spirv), Sia.Shader.Compiler.ShaderTarget.Default),
             label);
 #else
         using var labelString = WgpuOwnedString.Create(label);

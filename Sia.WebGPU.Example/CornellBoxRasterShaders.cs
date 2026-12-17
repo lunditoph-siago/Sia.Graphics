@@ -1,10 +1,10 @@
-using Sia.Spirv;
+using Sia.Shader;
 
 namespace Sia.WebGPU.Example;
 
 internal static class CornellBoxRasterShaders
 {
-    [SpirvVertexShader]
+    [VertexShader]
     public static void FullscreenVertex()
     {
         var vertexIndex = Gpu.VertexIndex;

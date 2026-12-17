@@ -20,4 +20,19 @@ public sealed record SpirvArtifactManifest(
     string? SpirvSha256 = null,
     string? LayoutSha256 = null,
     SpirvBufferRequirements? BufferRequirements = null,
-    string? CompilationTargetSha256 = null);
+    string? CompilationTargetSha256 = null)
+{
+    public IReadOnlyList<SpirvStageIo> StageInputs { get; init; } = [];
+    public IReadOnlyList<SpirvStageIo> StageOutputs { get; init; } = [];
+    public string? WgslSha256 { get; init; }
+    public string? LlvmIrSha256 { get; init; }
+}
+
+public sealed record SpirvStageIo(
+    string Name,
+    string Semantic,
+    string Type,
+    uint? Location,
+    bool Flat,
+    string? Interpolation,
+    string? Sampling);

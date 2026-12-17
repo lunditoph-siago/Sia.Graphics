@@ -1,0 +1,139 @@
+using Sia.Shader.Compiler.Translation.Analysis;
+using Sia.Shader.Compiler.Translation.IR;
+using Sia.Shader.Compiler.Translation.IR.ControlFlow;
+
+namespace Sia.Shader.Compiler.Translation.Valid;
+
+internal abstract class ShaderTargetValidator
+{
+    protected abstract void ValidateTarget(ShaderTarget target, Module module);
+    protected abstract void ValidateInstruction(ShaderTarget target, ControlFlowInstruction instruction);
+    protected abstract void ValidateExpression(ShaderTarget target, Expression expression);
+    protected virtual void ValidateTerminator(ShaderTarget target, ControlFlowTerminator terminator) { }
+    protected virtual void ValidateStatement(ShaderTarget target, Statement statement) { }
+
+    public void ValidateModule(Module module, ShaderTarget target, bool resources = true)
+        => ValidateModule(module, target, resources, null);
+
+    public void ValidateModule(CanonicalModule canonical, ShaderTarget target, bool resources = true)
+        => ValidateModule(canonical.Declarations, target, resources, canonical.Functions);
+
+    private void ValidateModule(Module module, ShaderTarget target, bool resources,
+        IReadOnlyDictionary<string, ControlFlowFunction>? graphs)
+    {
+        ValidateTarget(target, module);
+        foreach (var function in module.Functions) {
+            if (graphs?.TryGetValue(function.Name, out var graph) == true) {
+                foreach (var block in graph.Blocks) {
+                    foreach (var instruction in block.Instructions) ValidateInstruction(target, instruction);
+                    if (block.Terminator is { } terminator) ValidateTerminator(target, terminator);
+                }
+            }
+            else ValidateRequirements(function.Body, target);
+            if (function.Stage is { } stage) target.ValidateStage(stage);
+        }
+        if (target.KernelAbi == KernelAbi.WebGpu && module.Globals.Any(g => g.Space == AddressSpace.Immediate))
+            throw new ShaderException(DiagnosticStage.Validation, "WebGPU ABI does not allow immediate/push-constant resources.");
+        var limits = target.ResourceLimits;
+        if (!resources || limits == ShaderResourceLimits.Default) return;
+        var globalNames = module.Globals.Select(g => g.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var entry in module.Functions.Where(f => f.Stage is not null)) {
+            var functions = ControlFlowAnalysis.CalledFunctions(module, [entry.Name], graphs);
+            var used = module.Functions.Where(f => functions.Contains(f.Name)).SelectMany(f =>
+                graphs?.TryGetValue(f.Name, out var graph) == true
+                    ? graph.Blocks.SelectMany(b => b.Instructions).Select(i => i.Operation).OfType<ValueOperation.Symbol>()
+                        .Select(s => s.Name).Where(n => globalNames.Contains(n) && !f.Arguments.Any(a => a.Name == n))
+                    : UsedGlobals(f, globalNames)).ToHashSet(StringComparer.Ordinal);
+            var buffers = module.Globals.Where(g => used.Contains(g.Name) && g.Space is AddressSpace.Storage or AddressSpace.Uniform).ToArray();
+            long Count(AddressSpace space) => buffers.Where(g => g.Space == space).Sum(g => g.Type is ShaderType.BindingArray array
+                ? (long)(array.Length ?? throw new ShaderException(DiagnosticStage.Validation, "Resource limits require a resolved descriptor array length.")) : 1L);
+            int storageLimit = entry.Stage switch {
+                ShaderStage.Vertex => System.Math.Min(limits.MaxStorageBuffersPerShaderStage, limits.MaxStorageBuffersInVertexStage),
+                ShaderStage.Fragment => System.Math.Min(limits.MaxStorageBuffersPerShaderStage, limits.MaxStorageBuffersInFragmentStage),
+                _ => limits.MaxStorageBuffersPerShaderStage
+            };
+            if (!limits.SupportsStorageBuffers) storageLimit = 0;
+            if (storageLimit != int.MaxValue && Count(AddressSpace.Storage) > storageLimit || limits.MaxUniformBuffersPerShaderStage != int.MaxValue && Count(AddressSpace.Uniform) > limits.MaxUniformBuffersPerShaderStage)
+                throw new ShaderException(DiagnosticStage.Validation, "Target buffer binding limit exceeded by entry " + entry.Name + ".");
+            foreach (var buffer in buffers) {
+                ulong limit = buffer.Space == AddressSpace.Storage ? limits.MaxStorageBufferBindingSize : limits.MaxUniformBufferBindingSize;
+                if (limit == ulong.MaxValue) continue;
+                var type = buffer.Type is ShaderType.BindingArray array ? array.Element : buffer.Type;
+                if (TypeLayout.Of(type).Size > limit)
+                    throw new ShaderException(DiagnosticStage.Validation, "Target minimum buffer binding size exceeded by " + buffer.Name + ".");
+            }
+        }
+    }
+
+    private static IEnumerable<Expression> Children(Expression expression) => expression switch {
+        Expression.Load l => [l.Pointer],
+        Expression.Unary u => [u.Operand],
+        Expression.Binary b => [b.Left, b.Right],
+        Expression.Call c => c.Arguments,
+        Expression.Construct c => c.Components,
+        Expression.Convert c => [c.Operand],
+        Expression.Access a => [a.Base, a.Index],
+        Expression.Member m => [m.Base],
+        Expression.Swizzle s => [s.Vector],
+        Expression.Select s => [s.Condition, s.Accept, s.Reject],
+        _ => []
+    };
+
+    private void ValidateRequirements(Block block, ShaderTarget target)
+    {
+        void Expr(Expression expression)
+        {
+            ValidateExpression(target, expression);
+            foreach (var child in Children(expression)) Expr(child);
+        }
+        foreach (var statement in block.Statements) {
+            ValidateStatement(target, statement);
+            switch (statement) {
+                case Statement.Declare { Initializer: { } value }: Expr(value); break;
+                case Statement.Store store: Expr(store.Target); Expr(store.Value); break;
+                case Statement.Evaluate evaluate: Expr(evaluate.Value); break;
+                case Statement.Return { Value: { } value }: Expr(value); break;
+                case Statement.Nested nested: ValidateRequirements(nested.Body, target); break;
+                case Statement.If branch:
+                    Expr(branch.Condition);
+                    ValidateRequirements(branch.Accept, target); ValidateRequirements(branch.Reject, target); break;
+                case Statement.Loop loop:
+                    ValidateRequirements(loop.Body, target); ValidateRequirements(loop.Continuing, target);
+                    if (loop.BreakIf is { } condition) Expr(condition); break;
+                case Statement.Switch selection:
+                    Expr(selection.Selector);
+                    foreach (var arm in selection.Cases) ValidateRequirements(arm.Body, target); break;
+            }
+        }
+    }
+
+    private static HashSet<string> UsedGlobals(ShaderFunction function, HashSet<string> globals)
+    {
+        var scopes = new Stack<HashSet<string>>(); scopes.Push(function.Arguments.Select(a => a.Name).ToHashSet(StringComparer.Ordinal));
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        void Expr(Expression value)
+        {
+            if (value is Expression.Reference reference && globals.Contains(reference.Name) && !scopes.Any(s => s.Contains(reference.Name))) used.Add(reference.Name);
+            foreach (var child in Children(value)) Expr(child);
+        }
+        void Body(Block body, bool scope = true)
+        {
+            if (scope) scopes.Push(new(StringComparer.Ordinal));
+            foreach (var statement in body.Statements) switch (statement) {
+                    case Statement.Declare d: if (d.Initializer is { } value) Expr(value); scopes.Peek().Add(d.Name); break;
+                    case Statement.Store s: Expr(s.Target); Expr(s.Value); break;
+                    case Statement.Evaluate e: Expr(e.Value); break;
+                    case Statement.Return { Value: { } returned }: Expr(returned); break;
+                    case Statement.Nested n: Body(n.Body); break;
+                    case Statement.If i: Expr(i.Condition); Body(i.Accept); Body(i.Reject); break;
+                    case Statement.Switch s: Expr(s.Selector); foreach (var arm in s.Cases) Body(arm.Body); break;
+                    case Statement.Loop l:
+                        scopes.Push(new(StringComparer.Ordinal)); Body(l.Body, false);
+                        scopes.Push(new(StringComparer.Ordinal)); Body(l.Continuing, false); if (l.BreakIf is { } condition) Expr(condition);
+                        scopes.Pop(); scopes.Pop(); break;
+                }
+            if (scope) scopes.Pop();
+        }
+        Body(function.Body); return used;
+    }
+}

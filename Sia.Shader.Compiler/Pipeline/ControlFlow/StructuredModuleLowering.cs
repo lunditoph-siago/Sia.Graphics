@@ -1,0 +1,32 @@
+using Sia.Shader.Compiler.Translation.IR;
+using Sia.Shader.Compiler.Translation.IR.ControlFlow;
+using Sia.Shader.Compiler.Translation.Proc;
+
+namespace Sia.Shader.Compiler.Translation.Legalization;
+
+internal static class StructuredModuleLowering
+{
+    internal static Module Run(CanonicalModule canonical, bool nativeValidation = false)
+    {
+        canonical = ShaderValueLowering.Run(canonical);
+        if (RequiresTargetHelperInlining(canonical)) {
+            canonical = TargetHelperLowering.Run(canonical);
+        }
+        if (canonical.Functions.Values.Any(static graph => graph.Blocks
+            .Any(static block => block.Terminator is ControlFlowTerminator.TaskDispatch))) {
+            canonical = InvocationTerminationControlFlow.PrepareSpirv(canonical, DiagnosticStage.Validation);
+        }
+        canonical = CanonicalReferenceLowering.Run(canonical);
+        return StructuredControlFlowLowering.Run(canonical, nativeValidation);
+    }
+
+    private static bool RequiresTargetHelperInlining(CanonicalModule canonical)
+        => canonical.Functions.Values.Any(static graph => graph.Blocks.Any(static block =>
+                block.Parameters.Any(static parameter => parameter.Type is ShaderType.Pointer || CanonicalTypes.Resource(parameter.Type))))
+            || canonical.Functions.Values.Any(PointerAliasAnalysis.HasPointerOperations)
+            || canonical.Functions.Values.SelectMany(static graph => graph.Blocks)
+                .SelectMany(static block => block.Instructions)
+                .Any(static instruction => instruction.Result?.Type is ShaderType.Pointer { Base: ShaderType.Pointer })
+            || canonical.Declarations.Functions.Any(function =>
+                function.ReturnType is ShaderType.Pointer && canonical.EntryFunctions.Contains(function.Name));
+}

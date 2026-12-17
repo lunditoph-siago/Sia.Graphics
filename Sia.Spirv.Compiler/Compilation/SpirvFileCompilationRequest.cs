@@ -1,8 +1,10 @@
+using Sia.Shader.Compiler;
+
 namespace Sia.Spirv.Compiler.Compilation;
 
 public sealed record SpirvFileCompilationRequest(string AssemblyPath, string OutputDirectory)
 {
-    public SpirvCompilationTarget Target { get; init; } = SpirvCompilationTarget.Default;
+    public ShaderTarget Target { get; init; } = ShaderTarget.Default;
     public string? ToolchainDirectory { get; init; }
     public bool EmitWgsl { get; init; }
     public int OptimizationLevel { get; init; } = 2;

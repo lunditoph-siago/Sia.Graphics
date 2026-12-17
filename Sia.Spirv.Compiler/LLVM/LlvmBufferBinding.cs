@@ -1,15 +1,15 @@
-using Sia.Spirv.Compiler.Legalization;
-using Sia.Spirv.Compiler.Model;
+using Sia.Shader.Compiler.Legalization;
+using Sia.Shader.Compiler.Model;
 
 namespace Sia.Spirv.Compiler.LLVM;
 
 internal sealed record LlvmBufferBinding(
     LlvmValueType Type,
-    SpirvKernelParameterKind Kind,
+    KernelParameterKind Kind,
     int? ElementCount,
     PhysicalStructLayout? PhysicalLayout)
 {
-    public bool IsUniform => Kind == SpirvKernelParameterKind.UniformBuffer;
+    public bool IsUniform => Kind == KernelParameterKind.UniformBuffer;
 
     public int AddressSpace => IsUniform ? 12 : 11;
 }

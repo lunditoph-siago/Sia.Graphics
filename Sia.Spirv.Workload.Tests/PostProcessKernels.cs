@@ -1,10 +1,10 @@
-using Sia.Spirv;
+using Sia.Shader;
 
 namespace Smoke.Modules;
 
 internal static class PostProcessKernels
 {
-    [SpirvKernel(128)]
+    [ComputeShader(128)]
     public static void ToneMap(
         StorageBuffer<float> input,
         StorageBuffer<float> output,
@@ -27,7 +27,7 @@ internal static class PostProcessKernels
             (ShaderConstants.SmoothFactor - ShaderConstants.SmoothScale * value);
     }
 
-    [SpirvKernel(8, 4)]
+    [ComputeShader(8, 4)]
     public static void Classify2D(
         StorageBuffer<float> values,
         StorageBuffer<uint> classes,

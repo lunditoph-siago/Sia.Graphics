@@ -5,12 +5,12 @@ using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Text;
-using Sia.Spirv;
-using Sia.Spirv.Compiler.Compilation;
-using Sia.Spirv.Compiler.IL;
-using Sia.Spirv.Compiler.Legalization;
-using Sia.Spirv.Compiler.Metadata;
-using Sia.Spirv.Compiler.Model;
+using Sia.Shader;
+using Sia.Shader.Compiler;
+using Sia.Shader.Compiler.IL;
+using Sia.Shader.Compiler.Legalization;
+using Sia.Shader.Compiler.Metadata;
+using Sia.Shader.Compiler.Model;
 
 namespace Sia.Spirv.Compiler.LLVM;
 
@@ -18,18 +18,18 @@ public sealed class LlvmIrEmitter
 {
     public LlvmIrModule Emit(
         string assemblyPath,
-        SpirvKernel kernel,
-        SpirvKernelAbi kernelAbi = SpirvKernelAbi.Vulkan)
+        ShaderKernel kernel,
+        KernelAbi kernelAbi = KernelAbi.Vulkan)
         => EmitCore(assemblyPath, kernel, kernelAbi, null);
 
-    internal LlvmIrModule Emit(string assemblyPath, SpirvKernel kernel, SpirvKernelAbiLayout layout)
+    internal LlvmIrModule Emit(string assemblyPath, ShaderKernel kernel, KernelAbiLayout layout)
         => EmitCore(assemblyPath, kernel, layout.Abi, layout);
 
     private static LlvmIrModule EmitCore(
         string assemblyPath,
-        SpirvKernel kernel,
-        SpirvKernelAbi kernelAbi,
-        SpirvKernelAbiLayout? layout)
+        ShaderKernel kernel,
+        KernelAbi kernelAbi,
+        KernelAbiLayout? layout)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(assemblyPath);
         ArgumentNullException.ThrowIfNull(kernel);
@@ -43,19 +43,19 @@ public sealed class LlvmIrEmitter
         using var intrinsics = IntrinsicCatalog.Open(assemblyPath);
         var resolver = new CilCallResolver(reader, intrinsics);
         var view = new ShaderCilView(kernel.ControlFlowGraph, resolver);
-        layout ??= SpirvKernelAbiLayout.Create(kernel.Parameters, kernelAbi);
+        layout ??= KernelAbiLayout.Create(kernel.Parameters, kernelAbi);
         return new LlvmShaderEmission(peReader, reader, layout).Emit(kernel, methodBody, view);
     }
 
-    internal static string GetTargetStage(SpirvShaderStage stage) => stage switch {
-        SpirvShaderStage.Compute => "compute",
-        SpirvShaderStage.Vertex => "vertex",
-        SpirvShaderStage.Fragment => "pixel",
+    internal static string GetTargetStage(ShaderStage stage) => stage switch {
+        ShaderStage.Compute => "compute",
+        ShaderStage.Vertex => "vertex",
+        ShaderStage.Fragment => "pixel",
         _ => throw new ArgumentOutOfRangeException(nameof(stage))
     };
 }
 
-internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reader, SpirvKernelAbiLayout layout)
+internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reader, KernelAbiLayout layout)
 {
     private readonly StringBuilder _body = new();
     private readonly HashSet<LlvmBufferBinding> _bufferBindings = [];
@@ -64,13 +64,13 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
     private readonly StringBuilder _inlineLocalAllocations = new();
     private string _localPrefix = "local";
     private int _nextInlineId;
-    private readonly SpirvKernelAbiLayout _layout = layout;
-    private SpirvShaderStage _shaderStage;
-    private SpirvWorkgroupSize _currentWorkgroupSize;
+    private readonly KernelAbiLayout _layout = layout;
+    private ShaderStage _shaderStage;
+    private WorkgroupSize _currentWorkgroupSize;
     private PhysicalStructLayout[] _physicalStructLayouts = [];
     private string? _logicalStructTypeName;
-    private SpirvStageIoLayout? _stageInputLayout;
-    private SpirvStageIoLayout? _stageOutputLayout;
+    private StageIoLayout? _stageInputLayout;
+    private StageIoLayout? _stageOutputLayout;
     private bool _readsVertexIndex;
     private bool _readsInstanceIndex;
     private bool _readsFragmentPosition;
@@ -96,7 +96,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
     private readonly PEReader _peReader = peReader;
     private int _nextValueId;
 
-    public LlvmIrModule Emit(SpirvKernel kernel, MethodBodyBlock methodBody, ShaderCilView view)
+    public LlvmIrModule Emit(ShaderKernel kernel, MethodBodyBlock methodBody, ShaderCilView view)
     {
         _shaderStage = kernel.Stage;
         _currentWorkgroupSize = kernel.WorkgroupSize;
@@ -117,7 +117,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         _logicalStructTypeName = logicalStructTypes.SingleOrDefault();
         _stageInputLayout = kernel.Parameters
             .SingleOrDefault(static parameter =>
-                parameter.Kind == SpirvKernelParameterKind.StageInput)
+                parameter.Kind == KernelParameterKind.StageInput)
             ?.StageIoLayout;
         _stageOutputLayout = kernel.ReturnLayout;
         RegisterStageIo();
@@ -133,7 +133,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
             prologue);
         EmitBlocks(view, localTypes, parameterValues, prologue);
         _body.Replace("  ; sia.inline.locals", _inlineLocalAllocations.ToString());
-        if (kernel.Stage == SpirvShaderStage.Vertex && !_writesPosition) {
+        if (kernel.Stage == ShaderStage.Vertex && !_writesPosition) {
             throw new InvalidDataException(
                 $"Vertex shader '{kernel.QualifiedName}' must call Gpu.SetPosition.");
         }
@@ -538,7 +538,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
     }
 
     private void EmitParameterGlobals(
-        SpirvKernel kernel,
+        ShaderKernel kernel,
         StringBuilder prologue,
         IList<LlvmValue> values)
     {
@@ -546,11 +546,11 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         string? parameterHandle = null;
         var packed = _layout.PackedParameters;
         var parameterVectorCount = packed?.VectorCount ?? 0;
-        if (_layout.ScalarCount != 0 && _layout.Abi == SpirvKernelAbi.Vulkan) {
+        if (_layout.ScalarCount != 0 && _layout.Abi == KernelAbi.Vulkan) {
             pushConstantValue = NextValue("push.constants");
             prologue.Append("  ").Append(pushConstantValue)
                 .Append(" = load %sia.push.constants, ptr addrspace(13) @sia.push.constants, align ")
-                .Append(SpirvScalarSlot.Size).AppendLine();
+                .Append(ScalarSlot.Size).AppendLine();
         }
         else if (packed is { } block) {
             parameterHandle = NextValue("parameters");
@@ -558,56 +558,56 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
                 .Append(GetParameterTargetType(parameterVectorCount))
                 .Append(" @llvm.spv.resource.handlefrombinding.")
                 .Append(GetParameterMangling(parameterVectorCount))
-                .Append("(i32 ").Append(SpirvKernelAbiLayout.DescriptorSet).Append(", i32 ").Append(block.Binding)
+                .Append("(i32 ").Append(KernelAbiLayout.DescriptorSet).Append(", i32 ").Append(block.Binding)
                 .AppendLine(", i32 1, i32 0, ptr nonnull @.str.parameters)");
         }
 
         foreach (var (parameter, slot) in _layout.GetParameters(kernel)) {
-            if (parameter.Kind == SpirvKernelParameterKind.StageInput) {
+            if (parameter.Kind == KernelParameterKind.StageInput) {
                 values[parameter.Position] = EmitStageInput(
                     parameter.StageIoLayout ?? throw new InvalidDataException(
                         $"Stage-input parameter '{parameter.Name}' has no layout."),
                     prologue);
             }
-            else if (parameter.Kind == SpirvKernelParameterKind.SampledTexture2D) {
+            else if (parameter.Kind == KernelParameterKind.SampledTexture2D) {
                 var value = NextValue(SanitizeIdentifier(parameter.Name));
                 prologue.Append("  ").Append(value).Append(" = call ")
                     .Append(GetTexture2DTargetType()).Append(" @llvm.spv.resource.handlefrombinding.")
-                    .Append(GetTexture2DMangling()).Append("(i32 ").Append(SpirvKernelAbiLayout.DescriptorSet)
+                    .Append(GetTexture2DMangling()).Append("(i32 ").Append(KernelAbiLayout.DescriptorSet)
                     .Append(", i32 ").Append(slot.Binding!.Value)
                     .Append(", i32 1, i32 0, ptr nonnull @.str.")
                     .Append(parameter.Position).AppendLine(")");
                 values[parameter.Position] = new LlvmValue(value, LlvmValueType.Texture2DFloat);
             }
-            else if (parameter.Kind == SpirvKernelParameterKind.SampledTexture2DArray) {
+            else if (parameter.Kind == KernelParameterKind.SampledTexture2DArray) {
                 var value = NextValue(SanitizeIdentifier(parameter.Name));
                 prologue.Append("  ").Append(value).Append(" = call ")
                     .Append(GetTexture2DArrayTargetType())
                     .Append(" @llvm.spv.resource.handlefrombinding.")
-                    .Append(GetTexture2DArrayMangling()).Append("(i32 ").Append(SpirvKernelAbiLayout.DescriptorSet)
+                    .Append(GetTexture2DArrayMangling()).Append("(i32 ").Append(KernelAbiLayout.DescriptorSet)
                     .Append(", i32 ").Append(slot.Binding!.Value)
                     .Append(", i32 1, i32 0, ptr nonnull @.str.")
                     .Append(parameter.Position).AppendLine(")");
                 values[parameter.Position] = new LlvmValue(
                     value, LlvmValueType.Texture2DArrayFloat);
             }
-            else if (parameter.Kind == SpirvKernelParameterKind.Sampler) {
+            else if (parameter.Kind == KernelParameterKind.Sampler) {
                 var value = NextValue(SanitizeIdentifier(parameter.Name));
                 prologue.Append("  ").Append(value).Append(" = call ")
                     .Append(GetSamplerTargetType())
                     .Append(" @llvm.spv.resource.handlefrombinding.")
-                    .Append(GetSamplerMangling()).Append("(i32 ").Append(SpirvKernelAbiLayout.DescriptorSet)
+                    .Append(GetSamplerMangling()).Append("(i32 ").Append(KernelAbiLayout.DescriptorSet)
                     .Append(", i32 ").Append(slot.Binding!.Value)
                     .Append(", i32 1, i32 0, ptr nonnull @.str.")
                     .Append(parameter.Position).AppendLine(")");
                 values[parameter.Position] = new LlvmValue(value, LlvmValueType.Sampler);
             }
-            else if (parameter.Kind is SpirvKernelParameterKind.UniformBuffer or
-                      SpirvKernelParameterKind.ReadOnlyStorageBuffer or
-                      SpirvKernelParameterKind.StorageBuffer) {
+            else if (parameter.Kind is KernelParameterKind.UniformBuffer or
+                      KernelParameterKind.ReadOnlyStorageBuffer or
+                      KernelParameterKind.StorageBuffer) {
                 var type = GetBufferType(
                     parameter.ScalarType,
-                    parameter.Kind != SpirvKernelParameterKind.StorageBuffer);
+                    parameter.Kind != KernelParameterKind.StorageBuffer);
                 var bufferBinding = new LlvmBufferBinding(
                     type,
                     parameter.Kind,
@@ -619,7 +619,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
                 var mangling = GetBufferMangling(bufferBinding);
                 prologue.Append("  ").Append(value).Append(" = call ")
                     .Append(targetType).Append(" @llvm.spv.resource.handlefrombinding.")
-                    .Append(mangling).Append("(i32 ").Append(SpirvKernelAbiLayout.DescriptorSet)
+                    .Append(mangling).Append("(i32 ").Append(KernelAbiLayout.DescriptorSet)
                     .Append(", i32 ").Append(slot.Binding!.Value)
                     .Append(", i32 1, i32 0, ptr nonnull @.str.")
                     .Append(parameter.Position).AppendLine(")");
@@ -628,7 +628,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
                     type,
                     BufferBinding: bufferBinding);
             }
-            else if (parameter.Kind == SpirvKernelParameterKind.WorkgroupMemory) {
+            else if (parameter.Kind == KernelParameterKind.WorkgroupMemory) {
                 var type = GetWorkgroupType(parameter.ScalarType);
                 values[parameter.Position] = new LlvmValue(
                     $"@sia.workgroup.{parameter.Position}",
@@ -638,7 +638,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
                 var type = GetScalarType(parameter.ScalarType);
                 var scalar = slot.Scalar!.Value;
                 string value;
-                if (_layout.Abi == SpirvKernelAbi.Vulkan) {
+                if (_layout.Abi == KernelAbi.Vulkan) {
                     value = NextValue(SanitizeIdentifier(parameter.Name));
                     prologue.Append("  ").Append(value).Append(" = extractvalue %sia.push.constants ")
                         .Append(pushConstantValue).Append(", ").Append(scalar.Index).AppendLine();
@@ -656,7 +656,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
                         .Append(", i32 ").Append(scalar.VectorIndex).AppendLine(")");
                     prologue.Append("  ").Append(vector)
                         .Append(" = load ").Append(s_ParameterVectorType).Append(", ptr addrspace(12) ")
-                        .Append(pointer).Append(", align ").Append(SpirvScalarSlot.VectorSize).AppendLine();
+                        .Append(pointer).Append(", align ").Append(ScalarSlot.VectorSize).AppendLine();
                     prologue.Append("  ").Append(word).Append(" = extractelement ").Append(s_ParameterVectorType).Append(' ')
                         .Append(vector).Append(", i32 ").Append(scalar.Lane).AppendLine();
                     if (type == LlvmValueType.Float32) {
@@ -692,7 +692,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
     }
 
     private LlvmValue EmitStageInput(
-        SpirvStageIoLayout layout,
+        StageIoLayout layout,
         StringBuilder prologue)
     {
         var aggregate = "zeroinitializer";
@@ -727,10 +727,10 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         }
     }
 
-    private void RegisterStageIoField(SpirvStageIoField field, bool input)
+    private void RegisterStageIoField(StageIoField field, bool input)
     {
         switch (field.Kind) {
-            case SpirvStageIoKind.Location:
+            case StageIoKind.Location:
                 RegisterStageLocation(
                     input,
                     field.Location!.Value,
@@ -738,22 +738,22 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
                     field.Interpolation,
                     field.Sampling);
                 break;
-            case SpirvStageIoKind.Position:
+            case StageIoKind.Position:
                 _writesPosition = true;
                 break;
-            case SpirvStageIoKind.VertexIndex:
+            case StageIoKind.VertexIndex:
                 _readsVertexIndex = true;
                 break;
-            case SpirvStageIoKind.InstanceIndex:
+            case StageIoKind.InstanceIndex:
                 _readsInstanceIndex = true;
                 break;
-            case SpirvStageIoKind.FragmentPosition:
+            case StageIoKind.FragmentPosition:
                 _readsFragmentPosition = true;
                 break;
-            case SpirvStageIoKind.FrontFacing:
+            case StageIoKind.FrontFacing:
                 _readsFrontFacing = true;
                 break;
-            case SpirvStageIoKind.FragmentDepth:
+            case StageIoKind.FragmentDepth:
                 _writesFragmentDepth = true;
                 break;
             default:
@@ -761,19 +761,19 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         }
     }
 
-    private static string GetStageInputGlobal(SpirvStageIoField field) => field.Kind switch {
-        SpirvStageIoKind.Location => $"@sia.input.location.{field.Location}",
-        SpirvStageIoKind.VertexIndex => "@__spirv_BuiltInVertexIndex",
-        SpirvStageIoKind.InstanceIndex => "@__spirv_BuiltInInstanceIndex",
-        SpirvStageIoKind.FragmentPosition => "@__spirv_BuiltInFragCoord",
-        SpirvStageIoKind.FrontFacing => "@__spirv_BuiltInFrontFacing",
+    private static string GetStageInputGlobal(StageIoField field) => field.Kind switch {
+        StageIoKind.Location => $"@sia.input.location.{field.Location}",
+        StageIoKind.VertexIndex => "@__spirv_BuiltInVertexIndex",
+        StageIoKind.InstanceIndex => "@__spirv_BuiltInInstanceIndex",
+        StageIoKind.FragmentPosition => "@__spirv_BuiltInFragCoord",
+        StageIoKind.FrontFacing => "@__spirv_BuiltInFrontFacing",
         _ => throw new InvalidDataException($"{field.Kind} is not a stage-input semantic.")
     };
 
     private void RegisterStageLocation(
         bool input,
         uint location,
-        SpirvScalarType type,
+        ShaderScalarType type,
         InterpolationMode? interpolation,
         InterpolationSampling? sampling)
     {
@@ -786,9 +786,9 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         _stageLocations[key] = info;
     }
 
-    private void EmitGlobalDeclarations(SpirvKernel kernel, StringBuilder module)
+    private void EmitGlobalDeclarations(ShaderKernel kernel, StringBuilder module)
     {
-        if (_layout.ScalarCount != 0 && _layout.Abi == SpirvKernelAbi.Vulkan) {
+        if (_layout.ScalarCount != 0 && _layout.Abi == KernelAbi.Vulkan) {
             module.Append("%sia.push.constants = type { ");
             module.Append(string.Join(", ", _layout.GetParameters(kernel)
                 .Where(static entry => entry.Slot.Scalar is not null)
@@ -801,7 +801,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         EmitStageGlobalDeclarations(module);
 
         foreach (var parameter in kernel.Parameters.Where(static parameter =>
-            parameter.Kind == SpirvKernelParameterKind.WorkgroupMemory)) {
+            parameter.Kind == KernelParameterKind.WorkgroupMemory)) {
             var type = GetWorkgroupType(parameter.ScalarType);
             var elementType = GetWorkgroupElementType(type);
             var length = checked((int)(
@@ -812,7 +812,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
                 .Append(GetAlignment(elementType)).AppendLine();
         }
         if (kernel.Parameters.Any(static parameter =>
-            parameter.Kind == SpirvKernelParameterKind.WorkgroupMemory)) {
+            parameter.Kind == KernelParameterKind.WorkgroupMemory)) {
             module.AppendLine();
         }
 
@@ -820,7 +820,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
             EmitResourceName(module, $".str.{parameter.Position}", parameter.Name);
         }
         if (_layout.PackedParameters is not null) {
-            EmitResourceName(module, ".str.parameters", SpirvPackedParameters.Name);
+            EmitResourceName(module, ".str.parameters", PackedParameters.Name);
         }
         if (kernel.Parameters.Count != 0) {
             module.AppendLine();
@@ -872,9 +872,9 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         }
     }
 
-    private void EmitIntrinsicDeclarations(SpirvKernel kernel, StringBuilder module)
+    private void EmitIntrinsicDeclarations(ShaderKernel kernel, StringBuilder module)
     {
-        if (kernel.Stage == SpirvShaderStage.Compute) {
+        if (kernel.Stage == ShaderStage.Compute) {
             module.AppendLine("declare i32 @llvm.spv.thread.id.i32(i32)");
             module.AppendLine("declare i32 @llvm.spv.thread.id.in.group.i32(i32)");
             module.AppendLine("declare i32 @llvm.spv.group.id.i32(i32)");
@@ -893,20 +893,20 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
                 .Append(mangling).Append('(').Append(targetType).AppendLine(", i32)");
         }
         if (kernel.Parameters.Any(static parameter =>
-            parameter.Kind == SpirvKernelParameterKind.SampledTexture2D)) {
+            parameter.Kind == KernelParameterKind.SampledTexture2D)) {
             module.Append("declare ").Append(GetTexture2DTargetType())
                 .Append(" @llvm.spv.resource.handlefrombinding.").Append(GetTexture2DMangling())
                 .AppendLine("(i32, i32, i32, i32, ptr)");
         }
         if (kernel.Parameters.Any(static parameter =>
-            parameter.Kind == SpirvKernelParameterKind.SampledTexture2DArray)) {
+            parameter.Kind == KernelParameterKind.SampledTexture2DArray)) {
             module.Append("declare ").Append(GetTexture2DArrayTargetType())
                 .Append(" @llvm.spv.resource.handlefrombinding.")
                 .Append(GetTexture2DArrayMangling())
                 .AppendLine("(i32, i32, i32, i32, ptr)");
         }
         if (kernel.Parameters.Any(static parameter =>
-            parameter.Kind == SpirvKernelParameterKind.Sampler)) {
+            parameter.Kind == KernelParameterKind.Sampler)) {
             module.Append("declare ").Append(GetSamplerTargetType())
                 .Append(" @llvm.spv.resource.handlefrombinding.")
                 .Append(GetSamplerMangling())
@@ -983,9 +983,9 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         module.AppendLine();
     }
 
-    private static void EmitShaderAttributes(SpirvKernel kernel, StringBuilder module)
+    private static void EmitShaderAttributes(ShaderKernel kernel, StringBuilder module)
     {
-        if (kernel.Stage == SpirvShaderStage.Compute) {
+        if (kernel.Stage == ShaderStage.Compute) {
             module.Append("attributes #0 = { \"hlsl.numthreads\"=\"")
                 .Append(kernel.WorkgroupSize.X).Append(',')
                 .Append(kernel.WorkgroupSize.Y).Append(',')
@@ -994,7 +994,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
             return;
         }
 
-        var stage = kernel.Stage == SpirvShaderStage.Vertex ? "vertex" : "pixel";
+        var stage = kernel.Stage == ShaderStage.Vertex ? "vertex" : "pixel";
         module.Append("attributes #0 = { \"hlsl.shader\"=\"")
             .Append(stage).AppendLine("\" }");
     }
@@ -1148,7 +1148,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         }
         var instance = call.IsInstance ? Pop(stack, offset) : default;
 
-        if (call.DeclaringType == "Sia.Spirv.UInt3" &&
+        if (call.DeclaringType == typeof(UInt3).FullName &&
             call.Name is "get_X" or "get_Y" or "get_Z") {
             EmitVectorComponent(instance, call.Name, offset, stack);
             return;
@@ -1201,8 +1201,8 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
             var il = body.GetILBytes() ?? throw CreateUnsupported(
                 callOffset,
                 $"Inline helper '{call.DeclaringType}.{call.Name}' has no CIL body.");
-            var instructions = CilInstructionDecoder.Decode(il);
-            var graph = CilControlFlowGraph.Create(instructions, il.Length);
+            var helperView = ShaderCilView.Decode(_reader, methodHandle, il, callerView.Resolver);
+            var graph = helperView.Graph;
             var helperBlocks = new List<CilBasicBlock>();
             var visited = new HashSet<int>();
             var nextBlock = graph.Blocks[0];
@@ -1216,8 +1216,6 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
                 if (nextBlock.Successors.Count == 0) break;
                 nextBlock = graph.Blocks[nextBlock.Successors[0]];
             }
-            var helperView = new ShaderCilView(graph, callerView.Resolver);
-            new CilStackAnalyzer(_reader, methodHandle).Validate(helperView);
             _localPrefix = $"inline.{_nextInlineId++}.local";
             EmitLocalAllocations(localTypes, false, _inlineLocalAllocations, _localPrefix);
             if (body.LocalVariablesInitialized) {
@@ -1291,7 +1289,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
                     offset,
                     $"Stage-output constructor '{call.DeclaringType}' must have one parameter per semantic field.");
             }
-            var fieldArguments = DecodeStageOutputConstructor(call, offset);
+            var fieldArguments = DecodeStageOutputConstructor(call, offset, view.Resolver);
             var aggregate = "zeroinitializer";
             for (var index = 0; index < fieldArguments.Length; index++) {
                 var argument = LoadValue(arguments[fieldArguments[index]]);
@@ -1320,7 +1318,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
             $"Constructing '{call.DeclaringType}' is not supported inside a SPIR-V kernel.");
     }
 
-    private int[] DecodeStageOutputConstructor(ResolvedCall call, int offset)
+    private int[] DecodeStageOutputConstructor(ResolvedCall call, int offset, CilCallResolver resolver)
     {
         var handle = MetadataTokens.EntityHandle(call.MetadataToken);
         if (handle.Kind != HandleKind.MethodDefinition) {
@@ -1335,7 +1333,8 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         var body = _peReader.GetMethodBody(method.RelativeVirtualAddress);
         var il = body.GetILBytes() ?? throw CreateUnsupported(
             offset, "A stage-output constructor must have a CIL body.");
-        var instructions = CilInstructionDecoder.Decode(il)
+        var view = ShaderCilView.Decode(_reader, (MethodDefinitionHandle)handle, il, resolver);
+        var instructions = view.Graph.Blocks.SelectMany(static block => block.Instructions)
             .Where(static instruction => instruction.OpCode != OpCodes.Nop)
             .ToArray();
         var fieldArguments = Enumerable.Repeat(-1, _stageOutputLayout!.Fields.Count).ToArray();
@@ -1403,7 +1402,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         stack.Push(new LlvmValue(result, fieldType));
     }
 
-    private int FindStageIoField(SpirvStageIoLayout layout, int token)
+    private int FindStageIoField(StageIoLayout layout, int token)
     {
         for (var index = 0; index < layout.Fields.Count; index++) {
             if (layout.Fields[index].MetadataToken == token) {
@@ -1415,7 +1414,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         if (handle.Kind == HandleKind.MemberReference) {
             var member = _reader.GetMemberReference((MemberReferenceHandle)handle);
             var name = _reader.GetString(member.Name);
-            var declaringType = MetadataNames.GetTypeName(_reader, member.Parent);
+            var declaringType = KernelType.Decode(_reader, MetadataTokens.GetToken(member.Parent)).Name;
             if (declaringType == layout.Name) {
                 for (var index = 0; index < layout.Fields.Count; index++) {
                     if (layout.Fields[index].Name == name) {
@@ -1438,8 +1437,8 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
             var extracted = NextValue(SanitizeIdentifier(field.Name));
             EmitLine($"{extracted} = extractvalue %sia.stage.output {value.Expression}, {index}");
             var expression = extracted;
-            if (field.Kind == SpirvStageIoKind.Position &&
-                _layout.Abi == SpirvKernelAbi.WebGpu) {
+            if (field.Kind == StageIoKind.Position &&
+                _layout.Abi == KernelAbi.WebGpu) {
                 expression = EmitWebGpuPosition(expression);
             }
             EmitLine($"store {GetLlvmType(type)} {expression}, ptr addrspace(8) " +
@@ -1458,10 +1457,10 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         return result;
     }
 
-    private static string GetStageOutputGlobal(SpirvStageIoField field) => field.Kind switch {
-        SpirvStageIoKind.Location => $"@sia.output.location.{field.Location}",
-        SpirvStageIoKind.Position => "@__spirv_BuiltInPosition",
-        SpirvStageIoKind.FragmentDepth => "@__spirv_BuiltInFragDepth",
+    private static string GetStageOutputGlobal(StageIoField field) => field.Kind switch {
+        StageIoKind.Location => $"@sia.output.location.{field.Location}",
+        StageIoKind.Position => "@__spirv_BuiltInPosition",
+        StageIoKind.FragmentDepth => "@__spirv_BuiltInFragDepth",
         _ => throw new InvalidDataException($"{field.Kind} is not a stage-output semantic.")
     };
 
@@ -1491,7 +1490,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         int offset,
         Stack<LlvmValue> stack)
     {
-        emitter.EnsureShaderStage(SpirvShaderStage.Compute, kind.ToString(), offset);
+        emitter.EnsureShaderStage(ShaderStage.Compute, kind.ToString(), offset);
         stack.Push(emitter.EmitBuiltinVector(kind, offset));
     }
 
@@ -1503,7 +1502,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         int offset,
         Stack<LlvmValue> stack)
     {
-        emitter.EnsureShaderStage(SpirvShaderStage.Compute, kind.ToString(), offset);
+        emitter.EnsureShaderStage(ShaderStage.Compute, kind.ToString(), offset);
         emitter.EmitLine(
             "call void @llvm.spv.group.memory.barrier.with.group.sync()");
         emitter._usesBarrier = true;
@@ -1517,7 +1516,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         int offset,
         Stack<LlvmValue> stack)
     {
-        emitter.EnsureShaderStage(SpirvShaderStage.Vertex, kind.ToString(), offset);
+        emitter.EnsureShaderStage(ShaderStage.Vertex, kind.ToString(), offset);
         emitter._readsVertexIndex = true;
         stack.Push(emitter.EmitInputScalar("@__spirv_BuiltInVertexIndex"));
     }
@@ -1530,7 +1529,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         int offset,
         Stack<LlvmValue> stack)
     {
-        emitter.EnsureShaderStage(SpirvShaderStage.Vertex, kind.ToString(), offset);
+        emitter.EnsureShaderStage(ShaderStage.Vertex, kind.ToString(), offset);
         emitter._readsInstanceIndex = true;
         stack.Push(emitter.EmitInputScalar("@__spirv_BuiltInInstanceIndex"));
     }
@@ -1549,7 +1548,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         emitter.RegisterStageLocation(
             true,
             location,
-            SpirvScalarType.Float32x4,
+            ShaderScalarType.Float32x4,
             kind == IntrinsicKind.GetFlatInput ? InterpolationMode.Flat : null,
             kind == IntrinsicKind.GetFlatInput ? InterpolationSampling.Center : null);
         stack.Push(emitter.EmitInputComponent($"@sia.input.location.{location}", component));
@@ -1563,7 +1562,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         int offset,
         Stack<LlvmValue> stack)
     {
-        emitter.EnsureShaderStage(SpirvShaderStage.Fragment, kind.ToString(), offset);
+        emitter.EnsureShaderStage(ShaderStage.Fragment, kind.ToString(), offset);
         var component = GetConstantIndex(arguments[0], 3, "component", offset);
         emitter._readsFragmentPosition = true;
         stack.Push(emitter.EmitInputComponent("@__spirv_BuiltInFragCoord", component));
@@ -1684,7 +1683,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         int offset,
         Stack<LlvmValue> stack)
     {
-        emitter.EnsureShaderStage(SpirvShaderStage.Fragment, kind.ToString(), offset);
+        emitter.EnsureShaderStage(ShaderStage.Fragment, kind.ToString(), offset);
         emitter.EmitLine("call void @llvm.spv.discard()");
         emitter._usesDiscard = true;
     }
@@ -1697,9 +1696,9 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         int offset,
         Stack<LlvmValue> stack)
     {
-        emitter.EnsureShaderStage(SpirvShaderStage.Vertex, kind.ToString(), offset);
+        emitter.EnsureShaderStage(ShaderStage.Vertex, kind.ToString(), offset);
         emitter._writesPosition = true;
-        if (emitter._layout.Abi == SpirvKernelAbi.WebGpu) {
+        if (emitter._layout.Abi == KernelAbi.WebGpu) {
             EnsureCompatible(LlvmValueType.Float32, arguments[1].Type, offset);
             var invertedY = emitter.NextValue();
             emitter.EmitLine($"{invertedY} = fneg float {arguments[1].Expression}");
@@ -1724,7 +1723,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         emitter.RegisterStageLocation(
             false,
             location,
-            SpirvScalarType.Float32x4,
+            ShaderScalarType.Float32x4,
             kind == IntrinsicKind.SetFlatOutput ? InterpolationMode.Flat : null,
             kind == IntrinsicKind.SetFlatOutput ? InterpolationSampling.Center : null);
         emitter.EmitOutputVector($"@sia.output.location.{location}", arguments.Skip(1).ToArray(), offset);
@@ -2831,7 +2830,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
     }
 
     private void EnsureShaderStage(
-        SpirvShaderStage expected,
+        ShaderStage expected,
         string intrinsic,
         int offset)
     {
@@ -2844,7 +2843,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
 
     private void EnsureRasterizationStage(string intrinsic, int offset)
     {
-        if (_shaderStage is not (SpirvShaderStage.Vertex or SpirvShaderStage.Fragment)) {
+        if (_shaderStage is not (ShaderStage.Vertex or ShaderStage.Fragment)) {
             throw CreateUnsupported(
                 offset,
                 $"Gpu.{intrinsic} requires a vertex or fragment shader.");
@@ -2905,20 +2904,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         stack.Push(new LlvmValue(value, type));
     }
 
-    private KernelType DecodeType(int token)
-    {
-        var handle = MetadataTokens.EntityHandle(token);
-        return handle.Kind switch {
-            HandleKind.TypeDefinition => new KernelType(
-                MetadataNames.GetTypeName(_reader, (TypeDefinitionHandle)handle)),
-            HandleKind.TypeReference => new KernelType(
-                MetadataNames.GetTypeName(_reader, (TypeReferenceHandle)handle)),
-            HandleKind.TypeSpecification => _reader.GetTypeSpecification(
-                    (TypeSpecificationHandle)handle)
-                .DecodeSignature(new KernelTypeProvider(), genericContext: null),
-            _ => throw new InvalidDataException($"Token 0x{token:x8} is not a type.")
-        };
-    }
+    private KernelType DecodeType(int token) => KernelType.Decode(_reader, token);
 
     private void EmitStoreIndirect(int offset, Stack<LlvmValue> stack)
     {
@@ -3141,12 +3127,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         MetadataReader reader,
         StandaloneSignatureHandle signatureHandle)
     {
-        if (signatureHandle.IsNil) {
-            return [];
-        }
-        var types = reader.GetStandaloneSignature(signatureHandle)
-            .DecodeLocalSignature(new KernelTypeProvider(), genericContext: null);
-        return types.Select(GetType).ToArray();
+        return KernelType.DecodeLocals(reader, signatureHandle).Select(GetType).ToArray();
     }
 
     private LlvmValueType GetType(KernelType type) => type.Name switch {
@@ -3155,7 +3136,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         "System.Int32" => LlvmValueType.Int32,
         "System.UInt32" => LlvmValueType.UInt32,
         "System.Single" => LlvmValueType.Float32,
-        "Sia.Spirv.UInt3" => LlvmValueType.UInt3,
+        var name when name == typeof(UInt3).FullName => LlvmValueType.UInt3,
         "Sia.Math.bool2" => LlvmValueType.Booleanx2,
         "Sia.Math.bool3" => LlvmValueType.Booleanx3,
         "Sia.Math.bool4" => LlvmValueType.Booleanx4,
@@ -3177,66 +3158,66 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         "Sia.Math.float4x2" => LlvmValueType.Float32x4x2,
         "Sia.Math.float4x3" => LlvmValueType.Float32x4x3,
         "Sia.Math.float4x4" => LlvmValueType.Float32x4x4,
-        "Sia.Spirv.Texture2D" => LlvmValueType.Texture2DFloat,
-        "Sia.Spirv.Texture2DArray" => LlvmValueType.Texture2DArrayFloat,
-        "Sia.Spirv.Sampler" => LlvmValueType.Sampler,
+        var name when name == typeof(Texture2D).FullName => LlvmValueType.Texture2DFloat,
+        var name when name == typeof(Texture2DArray).FullName => LlvmValueType.Texture2DArrayFloat,
+        var name when name == typeof(Sampler).FullName => LlvmValueType.Sampler,
         _ when type.Name == _stageInputLayout?.Name => LlvmValueType.StageInput,
         _ when type.Name == _stageOutputLayout?.Name => LlvmValueType.StageOutput,
         _ => throw new InvalidDataException($"CIL type '{type.Name}' is not supported by the LLVM backend.")
     };
 
-    private static LlvmValueType GetScalarType(SpirvScalarType type) => type switch {
-        SpirvScalarType.Boolean => LlvmValueType.Boolean,
-        SpirvScalarType.Int32 => LlvmValueType.Int32,
-        SpirvScalarType.UInt32 => LlvmValueType.UInt32,
-        SpirvScalarType.Float32 => LlvmValueType.Float32,
-        SpirvScalarType.Int32x2 => LlvmValueType.Int32x2,
-        SpirvScalarType.Int32x3 => LlvmValueType.Int32x3,
-        SpirvScalarType.Int32x4 => LlvmValueType.Int32x4,
-        SpirvScalarType.UInt32x2 => LlvmValueType.UInt32x2,
-        SpirvScalarType.UInt32x3 => LlvmValueType.UInt32x3,
-        SpirvScalarType.UInt32x4 => LlvmValueType.UInt32x4,
-        SpirvScalarType.Float32x2 => LlvmValueType.Float32x2,
-        SpirvScalarType.Float32x3 => LlvmValueType.Float32x3,
-        SpirvScalarType.Float32x4 => LlvmValueType.Float32x4,
+    private static LlvmValueType GetScalarType(ShaderScalarType type) => type switch {
+        ShaderScalarType.Boolean => LlvmValueType.Boolean,
+        ShaderScalarType.Int32 => LlvmValueType.Int32,
+        ShaderScalarType.UInt32 => LlvmValueType.UInt32,
+        ShaderScalarType.Float32 => LlvmValueType.Float32,
+        ShaderScalarType.Int32x2 => LlvmValueType.Int32x2,
+        ShaderScalarType.Int32x3 => LlvmValueType.Int32x3,
+        ShaderScalarType.Int32x4 => LlvmValueType.Int32x4,
+        ShaderScalarType.UInt32x2 => LlvmValueType.UInt32x2,
+        ShaderScalarType.UInt32x3 => LlvmValueType.UInt32x3,
+        ShaderScalarType.UInt32x4 => LlvmValueType.UInt32x4,
+        ShaderScalarType.Float32x2 => LlvmValueType.Float32x2,
+        ShaderScalarType.Float32x3 => LlvmValueType.Float32x3,
+        ShaderScalarType.Float32x4 => LlvmValueType.Float32x4,
         _ => throw new ArgumentOutOfRangeException(nameof(type))
     };
 
-    private static LlvmValueType GetBufferType(SpirvScalarType type, bool readOnly) =>
+    private static LlvmValueType GetBufferType(ShaderScalarType type, bool readOnly) =>
         (type, readOnly) switch {
-            (SpirvScalarType.Int32, true) => LlvmValueType.ReadOnlyBufferInt32,
-            (SpirvScalarType.UInt32, true) => LlvmValueType.ReadOnlyBufferUInt32,
-            (SpirvScalarType.Float32, true) => LlvmValueType.ReadOnlyBufferFloat32,
-            (SpirvScalarType.Int32x2, true) => LlvmValueType.ReadOnlyBufferInt32x2,
-            (SpirvScalarType.Int32x3, true) => LlvmValueType.ReadOnlyBufferInt32x3,
-            (SpirvScalarType.Int32x4, true) => LlvmValueType.ReadOnlyBufferInt32x4,
-            (SpirvScalarType.UInt32x2, true) => LlvmValueType.ReadOnlyBufferUInt32x2,
-            (SpirvScalarType.UInt32x3, true) => LlvmValueType.ReadOnlyBufferUInt32x3,
-            (SpirvScalarType.UInt32x4, true) => LlvmValueType.ReadOnlyBufferUInt32x4,
-            (SpirvScalarType.Float32x2, true) => LlvmValueType.ReadOnlyBufferFloat32x2,
-            (SpirvScalarType.Float32x3, true) => LlvmValueType.ReadOnlyBufferFloat32x3,
-            (SpirvScalarType.Float32x4, true) => LlvmValueType.ReadOnlyBufferFloat32x4,
-            (SpirvScalarType.Struct, true) => LlvmValueType.ReadOnlyBufferStruct,
-            (SpirvScalarType.Int32, false) => LlvmValueType.BufferInt32,
-            (SpirvScalarType.UInt32, false) => LlvmValueType.BufferUInt32,
-            (SpirvScalarType.Float32, false) => LlvmValueType.BufferFloat32,
-            (SpirvScalarType.Int32x2, false) => LlvmValueType.BufferInt32x2,
-            (SpirvScalarType.Int32x3, false) => LlvmValueType.BufferInt32x3,
-            (SpirvScalarType.Int32x4, false) => LlvmValueType.BufferInt32x4,
-            (SpirvScalarType.UInt32x2, false) => LlvmValueType.BufferUInt32x2,
-            (SpirvScalarType.UInt32x3, false) => LlvmValueType.BufferUInt32x3,
-            (SpirvScalarType.UInt32x4, false) => LlvmValueType.BufferUInt32x4,
-            (SpirvScalarType.Float32x2, false) => LlvmValueType.BufferFloat32x2,
-            (SpirvScalarType.Float32x3, false) => LlvmValueType.BufferFloat32x3,
-            (SpirvScalarType.Float32x4, false) => LlvmValueType.BufferFloat32x4,
-            (SpirvScalarType.Struct, false) => LlvmValueType.BufferStruct,
+            (ShaderScalarType.Int32, true) => LlvmValueType.ReadOnlyBufferInt32,
+            (ShaderScalarType.UInt32, true) => LlvmValueType.ReadOnlyBufferUInt32,
+            (ShaderScalarType.Float32, true) => LlvmValueType.ReadOnlyBufferFloat32,
+            (ShaderScalarType.Int32x2, true) => LlvmValueType.ReadOnlyBufferInt32x2,
+            (ShaderScalarType.Int32x3, true) => LlvmValueType.ReadOnlyBufferInt32x3,
+            (ShaderScalarType.Int32x4, true) => LlvmValueType.ReadOnlyBufferInt32x4,
+            (ShaderScalarType.UInt32x2, true) => LlvmValueType.ReadOnlyBufferUInt32x2,
+            (ShaderScalarType.UInt32x3, true) => LlvmValueType.ReadOnlyBufferUInt32x3,
+            (ShaderScalarType.UInt32x4, true) => LlvmValueType.ReadOnlyBufferUInt32x4,
+            (ShaderScalarType.Float32x2, true) => LlvmValueType.ReadOnlyBufferFloat32x2,
+            (ShaderScalarType.Float32x3, true) => LlvmValueType.ReadOnlyBufferFloat32x3,
+            (ShaderScalarType.Float32x4, true) => LlvmValueType.ReadOnlyBufferFloat32x4,
+            (ShaderScalarType.Struct, true) => LlvmValueType.ReadOnlyBufferStruct,
+            (ShaderScalarType.Int32, false) => LlvmValueType.BufferInt32,
+            (ShaderScalarType.UInt32, false) => LlvmValueType.BufferUInt32,
+            (ShaderScalarType.Float32, false) => LlvmValueType.BufferFloat32,
+            (ShaderScalarType.Int32x2, false) => LlvmValueType.BufferInt32x2,
+            (ShaderScalarType.Int32x3, false) => LlvmValueType.BufferInt32x3,
+            (ShaderScalarType.Int32x4, false) => LlvmValueType.BufferInt32x4,
+            (ShaderScalarType.UInt32x2, false) => LlvmValueType.BufferUInt32x2,
+            (ShaderScalarType.UInt32x3, false) => LlvmValueType.BufferUInt32x3,
+            (ShaderScalarType.UInt32x4, false) => LlvmValueType.BufferUInt32x4,
+            (ShaderScalarType.Float32x2, false) => LlvmValueType.BufferFloat32x2,
+            (ShaderScalarType.Float32x3, false) => LlvmValueType.BufferFloat32x3,
+            (ShaderScalarType.Float32x4, false) => LlvmValueType.BufferFloat32x4,
+            (ShaderScalarType.Struct, false) => LlvmValueType.BufferStruct,
             _ => throw new ArgumentOutOfRangeException(nameof(type))
         };
 
-    private static LlvmValueType GetWorkgroupType(SpirvScalarType type) => type switch {
-        SpirvScalarType.Int32 => LlvmValueType.WorkgroupInt32,
-        SpirvScalarType.UInt32 => LlvmValueType.WorkgroupUInt32,
-        SpirvScalarType.Float32 => LlvmValueType.WorkgroupFloat32,
+    private static LlvmValueType GetWorkgroupType(ShaderScalarType type) => type switch {
+        ShaderScalarType.Int32 => LlvmValueType.WorkgroupInt32,
+        ShaderScalarType.UInt32 => LlvmValueType.WorkgroupUInt32,
+        ShaderScalarType.Float32 => LlvmValueType.WorkgroupFloat32,
         _ => throw new InvalidDataException(
             $"Workgroup-memory element type '{type}' is not supported; use int, uint, or float.")
     };
@@ -3284,8 +3265,8 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         GetBufferTargetType(new LlvmBufferBinding(
             type,
             IsReadOnlyBuffer(type)
-                ? SpirvKernelParameterKind.ReadOnlyStorageBuffer
-                : SpirvKernelParameterKind.StorageBuffer,
+                ? KernelParameterKind.ReadOnlyStorageBuffer
+                : KernelParameterKind.StorageBuffer,
             null,
             physicalLayout));
 
@@ -3342,13 +3323,13 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
         return type == LlvmValueType.Float32 ? "f32" : "i32";
     }
 
-    private static readonly string s_ParameterVectorType = $"<{SpirvScalarSlot.VectorWidth} x i32>";
+    private static readonly string s_ParameterVectorType = $"<{ScalarSlot.VectorWidth} x i32>";
 
     private static string GetParameterTargetType(int vectorCount) =>
         $"target(\"spirv.VulkanBuffer\", [{vectorCount} x {s_ParameterVectorType}], 2, 0)";
 
     private static string GetParameterMangling(int vectorCount) =>
-        $"tspirv.VulkanBuffer_a{vectorCount}v{SpirvScalarSlot.VectorWidth}i32_2_0t";
+        $"tspirv.VulkanBuffer_a{vectorCount}v{ScalarSlot.VectorWidth}i32_2_0t";
 
     private static string GetTexture2DTargetType() =>
         "target(\"spirv.Image\", float, 1, 2, 0, 0, 1, 0)";
@@ -3510,7 +3491,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
     private static void EmitStageIoTypeDeclaration(
         StringBuilder module,
         string name,
-        SpirvStageIoLayout? layout)
+        StageIoLayout? layout)
     {
         if (layout == null) {
             return;
@@ -3878,7 +3859,7 @@ internal sealed class LlvmShaderEmission(PEReader peReader, MetadataReader reade
     private readonly record struct StageLocation(bool Input, uint Location);
 
     private readonly record struct StageLocationInfo(
-        SpirvScalarType Type,
+        ShaderScalarType Type,
         InterpolationMode? Interpolation,
         InterpolationSampling? Sampling);
 

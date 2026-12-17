@@ -1,17 +1,24 @@
-using Sia.Spirv.Compiler.Legalization;
-using Sia.Spirv.Compiler.Model;
+using Sia.Shader.Compiler.Legalization;
+using Sia.Shader.Compiler.Model;
+using Sia.Spirv.Runtime;
 
 namespace Sia.Spirv.Compiler.Compilation;
 
-internal interface IOfflineShaderBackend
+public interface IOfflineShaderBackend
 {
-    SpirvManifestToolchain Versions { get; }
+    string CacheKey { get; }
+    SpirvToolchainInfo Versions { get; }
 
     void Compile(
         SpirvFileCompilationRequest request,
-        SpirvKernel kernel,
-        SpirvKernelAbiLayout layout,
+        ShaderKernel kernel,
+        KernelAbiLayout layout,
         ShaderArtifactPaths paths);
 }
 
-internal readonly record struct ShaderArtifactPaths(string Llvm, string RawLlvm, string Spirv, string Wgsl, string Manifest);
+public readonly record struct ShaderArtifactPaths(string Spirv, string? Wgsl, string? LlvmIr)
+{
+    internal string Manifest => Spirv + ".json";
+    internal string Llvm => LlvmIr ?? Path.ChangeExtension(Spirv, ".ll");
+    internal string RawLlvm => Path.ChangeExtension(Spirv, ".raw.ll");
+}

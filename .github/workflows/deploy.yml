@@ -52,7 +52,6 @@ jobs:
           dotnet publish "$EXAMPLES_PROJECT"
           --configuration "$BUILD_CONFIG"
           --no-restore
-          -p:SpirvCompilerToolPath="$GITHUB_WORKSPACE/Sia.Spirv.Tool/bin/$BUILD_CONFIG/net11.0/Sia.Spirv.Tool.dll"
           -p:WasmCachePath="$RUNNER_TEMP/wasm-cache"
           -p:PublishDir="$PUBLISH_OUTPUT/"
 

@@ -1,5 +1,5 @@
 using Sia.Math;
-using Sia.Spirv;
+using Sia.Shader;
 
 namespace Sia.WebGPU.Example;
 
@@ -16,7 +16,7 @@ internal static class CornellBoxPathTracerShaders
     private const uint k_Diffuse = 0u;
     private const uint k_Mirror = 1u;
 
-    [SpirvFragmentShader]
+    [FragmentShader]
     public static void PathFragment(
         Texture2D previousAccumulation,
         float cameraX,
@@ -582,7 +582,7 @@ internal static class CornellBoxPathTracerShaders
         Gpu.SetOutput(0, accumulatedX, accumulatedY, accumulatedZ, 1.0f);
     }
 
-    [SpirvFragmentShader]
+    [FragmentShader]
     public static void PresentFragment(
         Texture2D accumulation,
         float cameraX,

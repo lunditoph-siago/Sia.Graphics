@@ -26,7 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Sia.Graphics\Sia.Graphics.csproj" />
-    <ProjectReference Include="..\Sia.Spirv.Core\Sia.Spirv.Core.csproj" />
+    <ProjectReference Include="..\Sia.Shader\Sia.Shader.csproj" />
     <ProjectReference Include="..\Sia.WebGPU\Sia.WebGPU.csproj" />
     <ProjectReference Include="..\Sia.WebGPU.Native\Sia.WebGPU.Native.csproj" ReferenceOutputAssembly="false" />
     <PackageReference Include="Sia.GLFW" Version="0.0.8" />
@@ -38,6 +38,6 @@
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 
   <ItemGroup>
-    <Reference Remove="Sia.Spirv.Core" />
+    <Reference Remove="Sia.Shader;Sia.Spirv.Core" />
   </ItemGroup>
 </Project>

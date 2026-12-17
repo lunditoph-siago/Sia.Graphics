@@ -35,7 +35,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Sia.Graphics\Sia.Graphics.csproj" />
-    <ProjectReference Include="..\Sia.Spirv.Core\Sia.Spirv.Core.csproj" />
+    <ProjectReference Include="..\Sia.Shader\Sia.Shader.csproj" />
     <ProjectReference Include="..\Sia.WebGPU\Sia.WebGPU.csproj" />
     <PackageReference Include="Sia.Window" Version="0.0.8" />
     <PackageReference Include="Sia.UI" Version="0.0.6" />
@@ -47,6 +47,6 @@
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk.WebAssembly" />
 
   <ItemGroup>
-    <Reference Remove="Sia.Spirv.Core" />
+    <Reference Remove="Sia.Shader;Sia.Spirv.Core" />
   </ItemGroup>
 </Project>

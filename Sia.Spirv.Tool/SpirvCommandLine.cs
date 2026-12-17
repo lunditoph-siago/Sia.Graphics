@@ -1,7 +1,9 @@
-using Sia.Spirv.Compiler.Compilation;
-using Sia.Spirv.Compiler.Translation;
-using Sia.Spirv.Compiler.Translation.Front;
-using Sia.Spirv.Compiler.Translation.Valid;
+using Sia.Shader.Compiler;
+using Sia.Shader.Compiler.Spirv;
+using Sia.Shader.Compiler.Translation;
+using Sia.Shader.Compiler.Translation.Valid;
+using Sia.Shader.Compiler.Wgsl;
+using Sia.Spirv.Offline;
 
 namespace Sia.Spirv.Tool;
 
@@ -31,10 +33,23 @@ internal static class SpirvCommandLine
                 }
                 else {
                     var output = GetRequired(values, "output");
-                    if (!Path.GetExtension(output).Equals(spirv ? ".wgsl" : ".spv", StringComparison.OrdinalIgnoreCase))
-                        throw new ArgumentException("Output must use the other supported shader format.");
-                    if (spirv) File.WriteAllText(output, ShaderTranslator.SpirvToWgsl(File.ReadAllBytes(input), SpirvCompilationTarget.Default));
-                    else File.WriteAllBytes(output, ShaderTranslator.WgslToSpirv(File.ReadAllText(input), SpirvCompilationTarget.Default));
+                    var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                    if (Path.GetFullPath(input).Equals(Path.GetFullPath(output), comparison))
+                        throw new ArgumentException("Input and output must be different files.");
+                    var extension = Path.GetExtension(output);
+                    if (extension.Equals(".wgsl", StringComparison.OrdinalIgnoreCase)) {
+                        File.WriteAllText(output, spirv
+                            ? ShaderTranslator.SpirvToWgsl(File.ReadAllBytes(input), ShaderTarget.Default)
+                            : ShaderTranslator.WgslToWgsl(File.ReadAllText(input), ShaderTarget.Default));
+                    }
+                    else if (extension.Equals(".spv", StringComparison.OrdinalIgnoreCase)) {
+                        File.WriteAllBytes(output, spirv
+                            ? ShaderTranslator.SpirvToSpirv(File.ReadAllBytes(input), ShaderTarget.Default)
+                            : ShaderTranslator.WgslToSpirv(File.ReadAllText(input), ShaderTarget.Default));
+                    }
+                    else {
+                        throw new ArgumentException("Output must be a .spv or .wgsl file.");
+                    }
                 }
                 return 0;
             }
@@ -53,15 +68,17 @@ internal static class SpirvCommandLine
             if (targetProfileFile is not null && variantsFile is not null) {
                 throw new ArgumentException("Options '--target-profile-json' and '--variants-json' cannot be combined.");
             }
-            string environment = values.GetValueOrDefault("target") ?? SpirvCompilationTarget.Default.Environment;
+            string environment = values.GetValueOrDefault("target") ?? SpirvTarget.Default.Environment;
             var request = new SpirvFileCompilationRequest(assemblyPath, outputPath) {
                 ToolchainDirectory = values.GetValueOrDefault("toolchain"),
-                Target = SpirvCompilationTarget.Default with {
-                    Environment = environment,
-                    Version = environment == "vulkan1.3" ? 0x00010600u : SpirvCompilationTarget.Default.Version,
+                Target = ShaderTarget.Default with {
+                    Spirv = new() {
+                        Environment = environment,
+                        Version = environment == "vulkan1.3" ? 0x00010600u : SpirvTarget.Default.Version
+                    },
                     KernelAbi = ParseKernelAbi(values.GetValueOrDefault("abi") ?? "webgpu"),
                     ResourceLimits = targetProfileFile is null
-                        ? SpirvTargetProfile.Default : SpirvTargetProfile.Load(targetProfileFile)
+                        ? ShaderResourceLimits.Default : ShaderResourceLimits.Load(targetProfileFile)
                 },
                 EmitWgsl = values.ContainsKey("emit-wgsl"),
                 OptimizationLevel = int.Parse(
@@ -70,7 +87,7 @@ internal static class SpirvCommandLine
                 LlvmPasses = passes,
                 EmitLlvmIr = !values.ContainsKey("no-llvm-ir")
             };
-            var compiler = new SpirvCompiler();
+            var compiler = new SpirvOfflineCompiler();
             var artifacts = variantsFile is null
                 ? compiler.CompileAssembly(request)
                 : compiler.CompileVariants(request, SpirvVariantConfiguration.Load(variantsFile).Targets);
@@ -88,7 +105,7 @@ internal static class SpirvCommandLine
             }
             return 0;
         }
-        catch (SpirvCompilationException exception) when (exception.Diagnostics.Count != 0) {
+        catch (ShaderCompilationException exception) when (exception.Diagnostics.Count != 0) {
             foreach (var diagnostic in exception.Diagnostics) {
                 var offset = diagnostic.IlOffset is int value ? $" IL_{value:x4}" : string.Empty;
                 Console.Error.WriteLine(
@@ -103,7 +120,7 @@ internal static class SpirvCommandLine
             InvalidDataException or
             IOException or
             ShaderException or
-            SpirvCompilationException) {
+            ShaderCompilationException) {
             Console.Error.WriteLine(exception.Message);
             return 1;
         }
@@ -140,9 +157,9 @@ internal static class SpirvCommandLine
         return value;
     }
 
-    private static SpirvKernelAbi ParseKernelAbi(string value) => value switch {
-        "vulkan" => SpirvKernelAbi.Vulkan,
-        "webgpu" => SpirvKernelAbi.WebGpu,
+    private static KernelAbi ParseKernelAbi(string value) => value switch {
+        "vulkan" => KernelAbi.Vulkan,
+        "webgpu" => KernelAbi.WebGpu,
         _ => throw new ArgumentException(
             $"SPIR-V kernel ABI '{value}' is not supported. Use 'vulkan' or 'webgpu'.")
     };

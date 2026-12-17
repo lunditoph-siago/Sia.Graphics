@@ -1,10 +1,10 @@
-using Sia.Spirv;
+using Sia.Shader;
 
 namespace Smoke.Modules;
 
 internal static class SimulationKernels
 {
-    [SpirvKernel(64)]
+    [ComputeShader(64)]
     public static void Integrate(
         StorageBuffer<float> positions,
         StorageBuffer<float> velocities,

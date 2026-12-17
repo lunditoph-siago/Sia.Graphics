@@ -1,10 +1,10 @@
-using Sia.Spirv;
+using Sia.Shader;
 
 namespace Smoke.Modules;
 
 internal static class RasterShaders
 {
-    [SpirvVertexShader]
+    [VertexShader]
     public static void FullscreenVertex()
     {
         var vertexIndex = Gpu.VertexIndex;
@@ -21,7 +21,7 @@ internal static class RasterShaders
         Gpu.SetOutput(0, x * 0.5f + 0.5f, y * 0.5f + 0.5f, 0.0f, 1.0f);
     }
 
-    [SpirvFragmentShader]
+    [FragmentShader]
     public static void SolidFragment()
     {
         var u = Gpu.GetInput(0, 0);

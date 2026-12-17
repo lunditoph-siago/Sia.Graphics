@@ -17,8 +17,8 @@ $requiredToolNames = @(
   "spirv-link", "spirv-opt", "spirv-val")
 $requiredLicenses = @("LLVM.txt", "SPIRV-Tools.txt", "SPIRV-Headers.txt")
 $requiredSdkTools = @(
-  "Sia.Spirv.Core.dll", "Sia.Spirv.Runtime.dll", "Sia.Spirv.Compiler.dll", "Sia.Spirv.Tool.dll", "Sia.Spirv.Tool.deps.json",
-  "Sia.Spirv.Tool.runtimeconfig.json")
+  "Sia.Shader.dll", "Sia.Shader.Compiler.dll", "Sia.Spirv.Runtime.dll", "Sia.Spirv.Offline.dll",
+  "Sia.Spirv.Tool.dll", "Sia.Spirv.Tool.deps.json", "Sia.Spirv.Tool.runtimeconfig.json")
 
 function Get-Package([string]$packageId) {
   $path = Join-Path $PackageDirectory "$packageId.$PackageVersion.nupkg"
@@ -28,15 +28,36 @@ function Get-Package([string]$packageId) {
   return $path
 }
 
-$compilerPackage = [IO.Compression.ZipFile]::OpenRead((Get-Package "Sia.Spirv.Compiler"))
-try {
-  if ($null -eq $compilerPackage.GetEntry("lib/net11.0/Sia.Spirv.Compiler.dll")) {
-    throw "The compiler package does not contain 'lib/net11.0/Sia.Spirv.Compiler.dll'."
+function Assert-ManagedPackage([string]$packageId, [string]$framework, [string[]]$dependencies = @()) {
+  $package = [IO.Compression.ZipFile]::OpenRead((Get-Package $packageId))
+  try {
+    $assembly = "lib/$framework/$packageId.dll"
+    if ($null -eq $package.GetEntry($assembly)) {
+      throw "The $packageId package does not contain '$assembly'."
+    }
+    $stream = $package.GetEntry("$packageId.nuspec").Open()
+    try {
+      $spec = [xml]::new()
+      $spec.Load($stream)
+    }
+    finally {
+      $stream.Dispose()
+    }
+    $actual = @($spec.SelectNodes("//*[local-name()='dependency']/@id") |
+      ForEach-Object { $_.Value } | Where-Object { $_ -like "Sia.*" } | Sort-Object -Unique)
+    if (($actual -join ", ") -ne ($dependencies -join ", ")) {
+      throw "Expected $packageId to depend on [$($dependencies -join ', ')], found [$($actual -join ', ')]."
+    }
+  }
+  finally {
+    $package.Dispose()
   }
 }
-finally {
-  $compilerPackage.Dispose()
-}
+
+Assert-ManagedPackage "Sia.Shader" "net10.0"
+Assert-ManagedPackage "Sia.Shader.Compiler" "net11.0" @("Sia.Shader")
+Assert-ManagedPackage "Sia.Spirv.Runtime" "net10.0"
+Assert-ManagedPackage "Sia.Spirv.Offline" "net11.0" @("Sia.Shader.Compiler", "Sia.Spirv.Runtime")
 
 $sdkPackage = [IO.Compression.ZipFile]::OpenRead((Get-Package "Sia.Spirv.Sdk"))
 try {

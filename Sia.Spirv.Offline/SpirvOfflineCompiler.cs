@@ -1,0 +1,30 @@
+using Sia.Shader.Compiler;
+
+namespace Sia.Spirv.Offline;
+
+public sealed class SpirvOfflineCompiler
+{
+    public IReadOnlyList<SpirvArtifact> CompileAssembly(SpirvFileCompilationRequest request)
+    {
+        var artifacts = OfflineShaderCompiler.Compile(request, null, LlvmShaderBackend.Open);
+        ShaderArtifactStore.WriteArtifactList(request.OutputDirectory, artifacts);
+        return artifacts;
+    }
+
+    public IReadOnlyList<SpirvArtifact> CompileVariants(
+        SpirvFileCompilationRequest request,
+        IReadOnlyDictionary<string, ShaderResourceLimits> targets)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Target);
+        request.Target.Validate(offline: true, wgsl: request.EmitWgsl);
+        SpirvVariantConfiguration.ValidateTargets(targets);
+        var artifacts = new List<SpirvArtifact>();
+        foreach (var (name, profile) in targets.OrderBy(static target => target.Key, StringComparer.Ordinal)) {
+            artifacts.AddRange(OfflineShaderCompiler.Compile(
+                request with { Target = request.Target with { ResourceLimits = profile } }, name, LlvmShaderBackend.Open));
+        }
+        ShaderArtifactStore.WriteArtifactList(request.OutputDirectory, artifacts);
+        return artifacts;
+    }
+}

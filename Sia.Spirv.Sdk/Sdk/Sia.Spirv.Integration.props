@@ -5,8 +5,8 @@
     <SpirvOptimizationLevel Condition="'$(SpirvOptimizationLevel)' == ''">2</SpirvOptimizationLevel>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="Sia.Spirv.Core">
-      <HintPath>$(MSBuildThisFileDirectory)..\tools\net11.0\Sia.Spirv.Core.dll</HintPath>
+    <Reference Include="Sia.Shader">
+      <HintPath>$(MSBuildThisFileDirectory)..\tools\net11.0\Sia.Shader.dll</HintPath>
     </Reference>
   </ItemGroup>
 </Project>

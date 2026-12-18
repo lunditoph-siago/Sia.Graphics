@@ -38,6 +38,9 @@ public static partial class SpirvWriter
                 var blocks = graph.Blocks.ToDictionary(b => b.Id);
                 var predecessors = ControlFlowAnalysis.Predecessors(graph);
                 var phis = new List<(int Index, int Block, int Parameter)>();
+                var exits = owner.OutputVersion <= 0x10300 && prepared.Loops.Count > 0
+                    ? FindSharedLoopExits(prepared, predecessors) : null;
+                Dictionary<(ControlFlowEdge Edge, int Value), uint>? exitCopies = null;
                 foreach (int blockId in prepared.BlockOrder) {
                     Label(labels[blockId]);
                     if (prepared.StructuralTargets.Contains(blockId)) {
@@ -127,6 +130,11 @@ public static partial class SpirvWriter
                         }
                         if (result is { } value) Bind(value, emitted);
                     }
+                    if (exits is not null && exits.TryGetValue(blockId, out var copies)) {
+                        exitCopies ??= [];
+                        foreach (var (edge, arg) in copies)
+                            exitCopies[(edge, arg.Id)] = Result(Op.CopyObject, arg.Type, Id(arg));
+                    }
                     if (prepared.Loops.TryGetValue(blockId, out var loop)) Add(Op.LoopMerge, labels[loop.Merge], labels[loop.Continuing], 0);
                     else if (prepared.SelectionMerges.TryGetValue(blockId, out int merge)) Add(Op.SelectionMerge, labels[merge], 0);
                     switch (block.Terminator) {
@@ -154,7 +162,10 @@ public static partial class SpirvWriter
                     var parameter = blocks[blockId].Parameters[parameterIndex];
                     var operands = new List<uint> { owner.Type(parameter.Type), Id(parameter) };
                     foreach (var incoming in predecessors[blockId].DistinctBy(p => p.Block.Id)) {
-                        operands.Add(Id(incoming.Edge.Arguments[parameterIndex])); operands.Add(labels[incoming.Block.Id]);
+                        var arg = incoming.Edge.Arguments[parameterIndex];
+                        operands.Add(exitCopies is not null && exitCopies.TryGetValue((incoming.Edge, arg.Id), out var copy)
+                            ? copy : Id(arg));
+                        operands.Add(labels[incoming.Block.Id]);
                     }
                     foreach (var incoming in prepared.StructuralBackedges.Where(p => p.Value == blockId)) {
                         operands.Add(owner.Null(parameter.Type)); operands.Add(labels[incoming.Key]);
@@ -164,6 +175,39 @@ public static partial class SpirvWriter
                 owner.bodies.AddRange(header);
                 owner.bodies.Add(code[0]); owner.bodies.AddRange(variables); owner.bodies.AddRange(code.Skip(1));
                 owner.bodies.Add(I(Op.FunctionEnd)); scopes.Pop();
+            }
+
+            private static Dictionary<int, List<(ControlFlowEdge Edge, SsaValue Value)>> FindSharedLoopExits(
+                SpirvFunctionControlFlow prepared,
+                Dictionary<int, List<(ControlFlowBlock Block, ControlFlowEdge Edge)>> predecessors)
+            {
+                var aliases = new Dictionary<int, int>();
+                foreach (var instruction in prepared.Graph.Blocks.SelectMany(b => b.Instructions))
+                    if (instruction is { Result: { } result, Operation: ValueOperation.Let let })
+                        aliases.Add(result.Id, let.Value.Id);
+
+                int SourceId(SsaValue value)
+                {
+                    var id = value.Id;
+                    while (aliases.TryGetValue(id, out var source)) id = source;
+                    return id;
+                }
+
+                var exits = new Dictionary<int, List<(ControlFlowEdge, SsaValue)>>();
+                foreach (var (header, loop) in prepared.Loops) {
+                    if (!predecessors.TryGetValue(loop.Merge, out var incoming)) continue;
+                    var carried = predecessors[header].Where(p => p.Block.Id == loop.Continuing)
+                        .SelectMany(p => p.Edge.Arguments).Select(SourceId).ToHashSet();
+                    if (carried.Count == 0) continue;
+                    foreach (var (block, edge) in incoming) {
+                        foreach (var arg in edge.Arguments.DistinctBy(v => v.Id)) {
+                            if (!carried.Contains(SourceId(arg))) continue;
+                            if (!exits.TryGetValue(block.Id, out var copies)) exits.Add(block.Id, copies = []);
+                            copies.Add((edge, arg));
+                        }
+                    }
+                }
+                return exits;
             }
         }
     }

@@ -11,6 +11,14 @@ namespace Sia.Shader.Compiler;
 
 public sealed class ShaderCompiler
 {
+    public ComputeShaderCompilation CompileCompute(ShaderCompilationRequest request)
+    {
+        var module = Prepare(request, null, out var kernel, out var layout);
+        if (kernel.Stage != ShaderStage.Compute)
+            throw new ArgumentException("Expected a compute entry point.", nameof(request));
+        return new(StructuredModuleLowering.Run(module), request.Target, kernel, layout);
+    }
+
     public string CompileWgsl(ShaderCompilationRequest request)
     {
         var module = Prepare(request);
@@ -40,6 +48,10 @@ public sealed class ShaderCompiler
     }
 
     private static CanonicalModule Prepare(ShaderCompilationRequest request, ShaderKernel? kernel = null)
+        => Prepare(request, kernel, out _, out _);
+
+    private static CanonicalModule Prepare(ShaderCompilationRequest request, ShaderKernel? kernel,
+        out ShaderKernel resolved, out KernelAbiLayout layout)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Target);
@@ -51,8 +63,10 @@ public sealed class ShaderCompiler
                 ?? throw new ArgumentException("Token does not identify a shader entry point in the supplied assembly.", nameof(request.MetadataToken));
         }
         request.Target.ValidateStage(kernel.Stage);
-        var (plan, layout) = new ShaderLegalizationPlanner().ResolveWithLayout(
+        var (plan, abi) = new ShaderLegalizationPlanner().ResolveWithLayout(
             kernel, request.Target.ResourceLimits, request.Target.KernelAbi);
-        return RuntimeShaderLowering.Prepare(request.AssemblyImage, request.IntrinsicImage, plan.Kernel, layout);
+        resolved = plan.Kernel;
+        layout = abi;
+        return RuntimeShaderLowering.Prepare(request.AssemblyImage, request.IntrinsicImage, resolved, layout);
     }
 }

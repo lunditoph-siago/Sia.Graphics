@@ -66,6 +66,81 @@ public sealed class WgpuRenderGraphBindings
         _handlers[pass] = handler;
     }
 
+    public void SetComputeHandlers(
+        ComputePlan plan,
+        Func<ComputeKernel, WgpuComputeKernel> resolve,
+        Func<int, (uint X, uint Y, uint Z)> workgroups)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(resolve);
+        ArgumentNullException.ThrowIfNull(workgroups);
+        if (plan.Graph != Plan.Graph)
+            throw new ArgumentException("Compute plan belongs to another graph.", nameof(plan));
+        plan.ValidateBufferAlignment(sizeof(uint));
+
+        var handlers = new WgpuRenderGraphPassHandler[plan.Commands.Count];
+        for (var i = 0; i < handlers.Length; ++i) {
+            var command = plan.Commands[i];
+            var pass = command.Pass;
+            switch (command.Kind) {
+                case ComputeCommandKind.Clear:
+                    handlers[i] = ClearBuffers;
+                    break;
+                case ComputeCommandKind.Copy:
+                    handlers[i] = CopyBuffer;
+                    break;
+                case ComputeCommandKind.Dispatch:
+                case ComputeCommandKind.DispatchIndirect:
+                    var kernel = resolve(command.Kernel!) ??
+                        throw new InvalidOperationException($"Missing pipeline for '{pass.Name}'.");
+                    handlers[i] = kernel.CreateHandler(command, workgroups);
+                    break;
+                default:
+                    throw new NotSupportedException($"Unsupported compute command {command.Kind}.");
+            }
+        }
+        for (var i = 0; i < handlers.Length; ++i)
+            SetPassHandler(plan.Commands[i].Pass.Handle, handlers[i]);
+    }
+
+    private static void ClearBuffers(WgpuRenderGraphPassContext context)
+    {
+        foreach (var target in context.Pass.Buffers)
+            Wgpu.ClearBuffer(context.CommandEncoder, context.GetBuffer(target.Buffer),
+                target.Range.Offset, target.Range.Size);
+    }
+
+    private static void CopyBuffer(WgpuRenderGraphPassContext context)
+    {
+        var source = context.Pass.Buffers[0];
+        var target = context.Pass.Buffers[1];
+        var from = context.GetBuffer(source.Buffer);
+        var to = context.GetBuffer(target.Buffer);
+        var size = source.Range.Size;
+        if (from != to) {
+            Wgpu.CopyBufferToBuffer(context.CommandEncoder, from, source.Range.Offset, to, target.Range.Offset, size);
+            return;
+        }
+        if (source.Buffer != target.Buffer)
+            throw new InvalidOperationException("Distinct copy resources cannot alias the same WebGPU buffer.");
+
+        var device = context.Execution.Device;
+        var pool = context.Execution.ResourcePool;
+        var descriptor = new RenderGraphBufferDescriptor("Copy scratch", size);
+        const WGPUBufferUsage usage = WGPUBufferUsage.CopySrc | WGPUBufferUsage.CopyDst;
+        var temporary = pool is null
+            ? WgpuRenderGraphExecutor.CreateBuffer(device, descriptor, usage)
+            : pool.RentBuffer(device, descriptor, usage);
+        try {
+            Wgpu.CopyBufferToBuffer(context.CommandEncoder, from, source.Range.Offset, temporary, 0, size);
+            Wgpu.CopyBufferToBuffer(context.CommandEncoder, temporary, 0, to, target.Range.Offset, size);
+        }
+        finally {
+            if (pool is null) Wgpu.Release(ref temporary);
+            else pool.ReturnBuffer(descriptor, usage, temporary);
+        }
+    }
+
     internal bool TryGetBuffer(
         RenderGraphBufferHandle buffer,
         out WgpuHandle<WGPUBuffer> handle,

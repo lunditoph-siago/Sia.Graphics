@@ -4,49 +4,38 @@ namespace Sia.WebGPU;
 
 public sealed class WgpuRenderGraphPassContext
 {
-    private IReadOnlyDictionary<RenderGraphBufferHandle, WgpuHandle<WGPUBuffer>> _buffers;
-    private IReadOnlyDictionary<RenderGraphTextureHandle, WgpuHandle<WGPUTexture>> _textures;
     private WgpuRenderGraphViewCache _viewCache;
-    private List<WgpuHandle<WGPUTextureView>> _transientViews;
     private WgpuRenderGraphGroupRenderPassState _groupRenderPass;
 
     internal WgpuRenderGraphPassContext(
+        WgpuRenderGraphExecutionScratch execution,
         WgpuRenderGraphPlan plan,
         CompiledRenderGraphPass pass,
         WgpuHandle<WGPUCommandEncoder> commandEncoder,
-        IReadOnlyDictionary<RenderGraphBufferHandle, WgpuHandle<WGPUBuffer>> buffers,
-        IReadOnlyDictionary<RenderGraphTextureHandle, WgpuHandle<WGPUTexture>> textures,
         WgpuRenderGraphViewCache viewCache,
-        List<WgpuHandle<WGPUTextureView>> transientViews,
         WgpuRenderGraphGroupRenderPassState groupRenderPass)
     {
+        Execution = execution;
         Plan = plan;
         Pass = pass;
         CommandEncoder = commandEncoder;
-        _buffers = buffers;
-        _textures = textures;
         _viewCache = viewCache;
-        _transientViews = transientViews;
         _groupRenderPass = groupRenderPass;
     }
+
+    internal WgpuRenderGraphExecutionScratch Execution { get; }
 
     internal void Reset(
         WgpuRenderGraphPlan plan,
         CompiledRenderGraphPass pass,
         WgpuHandle<WGPUCommandEncoder> commandEncoder,
-        IReadOnlyDictionary<RenderGraphBufferHandle, WgpuHandle<WGPUBuffer>> buffers,
-        IReadOnlyDictionary<RenderGraphTextureHandle, WgpuHandle<WGPUTexture>> textures,
         WgpuRenderGraphViewCache viewCache,
-        List<WgpuHandle<WGPUTextureView>> transientViews,
         WgpuRenderGraphGroupRenderPassState groupRenderPass)
     {
         Plan = plan;
         Pass = pass;
         CommandEncoder = commandEncoder;
-        _buffers = buffers;
-        _textures = textures;
         _viewCache = viewCache;
-        _transientViews = transientViews;
         _groupRenderPass = groupRenderPass;
     }
 
@@ -64,7 +53,7 @@ public sealed class WgpuRenderGraphPassContext
                 nameof(buffer));
         }
 
-        return _buffers[buffer];
+        return Execution._buffers[buffer];
     }
 
     public WgpuHandle<WGPUTexture> GetTexture(RenderGraphTextureHandle texture)
@@ -75,7 +64,7 @@ public sealed class WgpuRenderGraphPassContext
                 nameof(texture));
         }
 
-        return _textures[texture];
+        return Execution._textures[texture];
     }
 
     public WgpuHandle<WGPUTextureView> GetTextureView(
@@ -137,7 +126,7 @@ public sealed class WgpuRenderGraphPassContext
                 nameof(subresources));
         }
 
-        var textureHandle = _textures[texture];
+        var textureHandle = Execution._textures[texture];
         var texturePlan = FindTexturePlan(texture);
         var descriptor = WGPUTextureViewDescriptor.Default;
         descriptor.Format = texturePlan.Format;
@@ -163,7 +152,7 @@ public sealed class WgpuRenderGraphPassContext
                 throw new InvalidOperationException(
                     $"WebGPU could not create a view for texture '{resource.Descriptor.Name}'.");
             }
-            _transientViews.Add(view);
+            Execution._transientViews.Add(view);
             return view;
         }
 

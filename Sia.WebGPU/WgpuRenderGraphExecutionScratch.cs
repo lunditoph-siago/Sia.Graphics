@@ -30,13 +30,23 @@ public sealed class WgpuRenderGraphExecutionScratch
         _groupStateCursor = 0;
     }
 
-    internal void BeginExecution()
+    internal WgpuHandle<WGPUDevice> Device { get; private set; }
+    internal WgpuRenderGraphResourcePool? ResourcePool { get; private set; }
+
+    internal void BeginExecution(WgpuHandle<WGPUDevice> device, WgpuRenderGraphResourcePool? resourcePool)
     {
         Clear();
+        Device = device;
+        ResourcePool = resourcePool;
         _executing = true;
     }
 
-    internal void EndExecution() => _executing = false;
+    internal void EndExecution()
+    {
+        Device = default;
+        ResourcePool = null;
+        _executing = false;
+    }
 
     internal WgpuRenderGraphGroupRenderPassState RentGroupState()
     {
@@ -61,12 +71,12 @@ public sealed class WgpuRenderGraphExecutionScratch
     {
         if (_passContextCursor < _passContexts.Count) {
             var context = _passContexts[_passContextCursor++];
-            context.Reset(plan, pass, commandEncoder, _buffers, _textures, viewCache, _transientViews, groupRenderPass);
+            context.Reset(plan, pass, commandEncoder, viewCache, groupRenderPass);
             return context;
         }
 
         var created = new WgpuRenderGraphPassContext(
-            plan, pass, commandEncoder, _buffers, _textures, viewCache, _transientViews, groupRenderPass);
+            this, plan, pass, commandEncoder, viewCache, groupRenderPass);
         _passContexts.Add(created);
         _passContextCursor++;
         return created;

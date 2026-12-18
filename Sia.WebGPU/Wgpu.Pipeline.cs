@@ -135,6 +135,12 @@ public static unsafe partial class Wgpu
         }
     }
 
+    public static WgpuHandle<WGPUBindGroupLayout> GetBindGroupLayout(
+        WgpuHandle<WGPUComputePipeline> pipeline,
+        uint index) =>
+        WgpuHandle<WGPUBindGroupLayout>.FromPointer(
+            WgpuUnsafe.wgpuComputePipelineGetBindGroupLayout(GetPointer(pipeline), index));
+
     public static WgpuHandle<WGPUComputePipeline> CreateComputePipeline(
         WgpuHandle<WGPUDevice> device,
         in WGPUComputePipelineDescriptor descriptor)

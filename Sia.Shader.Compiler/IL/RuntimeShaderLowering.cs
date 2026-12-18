@@ -22,7 +22,7 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
     private readonly HashSet<int> activeHelpers = [];
     private readonly Dictionary<IntrinsicKind, Expression> builtins = [];
     private readonly Dictionary<string, ShaderType.Structure> structures = [];
-    private readonly Dictionary<(uint Location, bool Flat), Expression> outputs = [];
+    private readonly Dictionary<(uint? Location, bool Flat), Expression.Reference> outputs = [];
     private readonly Dictionary<(uint Location, bool Flat), Expression> inputs = [];
     private ShaderFunction entry = null!;
     private int next;

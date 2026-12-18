@@ -47,4 +47,19 @@ public sealed class ComputePlan
     public ComputePlanId Id { get; } = new(Interlocked.Increment(ref s_NextId));
     public CompiledRenderGraph Graph { get; }
     public IReadOnlyList<ComputeCommand> Commands { get; }
+
+    public void ValidateBufferAlignment(uint alignment)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(alignment);
+        foreach (var buffer in Graph.Buffers) {
+            if (buffer.Lifetime.IsUsed && buffer.Descriptor.Size % alignment != 0)
+                throw new NotSupportedException($"Buffer '{buffer.Descriptor.Name}' requires {alignment}-byte alignment.");
+        }
+        foreach (var command in Commands) {
+            foreach (var access in command.Pass.Buffers) {
+                if (access.Range.Offset % alignment != 0 || access.Range.Size % alignment != 0)
+                    throw new NotSupportedException($"Pass '{command.Pass.Name}' requires {alignment}-byte aligned ranges.");
+            }
+        }
+    }
 }

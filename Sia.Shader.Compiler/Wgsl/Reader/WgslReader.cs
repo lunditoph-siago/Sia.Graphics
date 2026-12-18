@@ -61,11 +61,12 @@ public static partial class WgslReader
                     else if (attribute.Name == "payload") function.TaskPayload = MeshGlobalName(attribute);
                     else if (attribute.Name == "workgroup_size") {
                         if (attribute.Arguments.Count is < 1 or > 3) throw Error("workgroup_size needs one to three arguments.", attribute.Span);
-                        var workgroup = new Expression[] { Expression.U32(1), Expression.U32(1), Expression.U32(1) };
-                        for (int i = 0; i < attribute.Arguments.Count; i++) {
-                            var size = Eval(attribute.Arguments[i], new());
-                            workgroup[i] = Materialize(size, DefaultType(size.Type));
-                        }
+                        var sizes = attribute.Arguments.Select(argument => Eval(argument, new())).ToArray();
+                        var type = sizes.Any(size => size.Type == ShaderType.U32) ? ShaderType.U32 : ShaderType.I32;
+                        var workgroup = new Expression[3];
+                        for (int i = 0; i < workgroup.Length; i++)
+                            workgroup[i] = i < sizes.Length ? Materialize(sizes[i], type)
+                                : type == ShaderType.U32 ? Expression.U32(1) : Expression.I32(1);
                         function.WorkgroupSize = workgroup;
                     }
                     else if (attribute.Name == "early_depth_test") {

@@ -34,6 +34,13 @@ public static unsafe partial class Wgpu
         }
     }
 
+    public static void ClearBuffer(
+        WgpuHandle<WGPUCommandEncoder> commandEncoder,
+        WgpuHandle<WGPUBuffer> buffer,
+        ulong offset,
+        ulong size) =>
+        WgpuUnsafe.wgpuCommandEncoderClearBuffer(GetPointer(commandEncoder), GetPointer(buffer), offset, size);
+
     public static void CopyBufferToBuffer(
         WgpuHandle<WGPUCommandEncoder> commandEncoder,
         WgpuHandle<WGPUBuffer> source,

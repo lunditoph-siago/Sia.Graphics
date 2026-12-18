@@ -83,22 +83,22 @@ internal sealed partial class RuntimeShaderLowering
             if (!inputs.TryGetValue((location, flat), out var input)) {
                 var type = new ShaderType.Vector(4, ShaderType.F32);
                 string parameter = Name("input");
-                entry.Arguments.Add(new(parameter, type, new(location, Interpolation: flat ? "flat" : null)));
+                entry.Arguments.Add(new(parameter, type, IntrinsicBinding(location, flat)));
                 input = new Expression.Reference(parameter, type); inputs.Add((location, flat), input);
             }
             Push(new Expression.Access(input, Expression.U32(component), ShaderType.F32)); return;
         }
         if (call.Intrinsic is IntrinsicKind.SetOutput or IntrinsicKind.SetFlatOutput or IntrinsicKind.SetPosition) {
-            bool position = call.Intrinsic == IntrinsicKind.SetPosition;
-            uint location = position ? uint.MaxValue : ConstantIndex(values[0], at);
-            bool flat = call.Intrinsic == IntrinsicKind.SetFlatOutput;
+            uint? location = call.Intrinsic == IntrinsicKind.SetPosition ? null : ConstantIndex(values[0], at);
+            var flat = call.Intrinsic == IntrinsicKind.SetFlatOutput;
             if (!outputs.TryGetValue((location, flat), out var target)) {
                 var type = new ShaderType.Vector(4, ShaderType.F32);
                 target = Place(Name("output"), type);
                 outputs.Add((location, flat), target);
-                entry.Body.Statements.Insert(0, new Statement.Declare(((Expression.Reference)target).Name, type, null));
+                entry.Body.Statements.Insert(0, new Statement.Declare(target.Name, type, null));
             }
-            Store(target, new Expression.Construct(ValueType(target), values.Skip(position ? 0 : 1).ToArray()), body); return;
+            Store(target, new Expression.Construct(ValueType(target), location.HasValue ? values[1..] : values), body);
+            return;
         }
         if (call.Intrinsic == IntrinsicKind.Discard) { body.Statements.Add(new Statement.Kill()); return; }
         if (call.Intrinsic is IntrinsicKind.Texture2DLoad or IntrinsicKind.Texture2DArrayLoad or IntrinsicKind.Texture2DSampleLevel or IntrinsicKind.Texture2DArraySampleLevel) {

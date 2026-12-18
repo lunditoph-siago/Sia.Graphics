@@ -145,8 +145,7 @@ internal sealed partial class RuntimeShaderLowering
         }
         if (left.Type == ShaderType.Bool) {
             symbol = op switch {
-                "and" => "&&",
-                "or" => "||",
+                "and" or "or" => symbol,
                 "xor" => "!=",
                 _ => throw Error(offset, "Invalid Boolean arithmetic.")
             };
@@ -175,11 +174,20 @@ internal sealed partial class RuntimeShaderLowering
     private static Expression Truth(Expression value) => value.Type == ShaderType.Bool ? value : new Expression.Binary("!=", value, Zero(value.Type), ShaderType.Bool);
     private static Expression Compare(string symbol, Expression left, Expression right, bool unsigned)
     {
-        ShaderType type = left.Type == ShaderType.F32 || right.Type == ShaderType.F32 ? ShaderType.F32 : unsigned ? ShaderType.U32 : left.Type;
-        left = Convert(left, type, type != ShaderType.F32); right = Convert(right, type, type != ShaderType.F32);
-        Expression result = new Expression.Binary(symbol, left, right, ShaderType.Bool);
-        if (unsigned && type == ShaderType.F32) result = new Expression.Binary("||", result,
-            new Expression.Binary("||", new Expression.Call("isNan", [left], ShaderType.Bool, CallBinding.Builtin), new Expression.Call("isNan", [right], ShaderType.Bool, CallBinding.Builtin), ShaderType.Bool), ShaderType.Bool);
-        return result;
+        bool floating = left.Type == ShaderType.F32 || right.Type == ShaderType.F32;
+        var type = floating ? ShaderType.F32 : unsigned ? ShaderType.U32 : left.Type;
+        left = Convert(left, type, !floating);
+        right = Convert(right, type, !floating);
+        if (!floating || !unsigned || symbol == "!=")
+            return new Expression.Binary(symbol, left, right, ShaderType.Bool);
+
+        var ordered = symbol switch {
+            "<" => ">=",
+            "<=" => ">",
+            ">" => "<=",
+            ">=" => "<",
+            _ => throw new InvalidOperationException($"Unexpected unordered comparison {symbol}.")
+        };
+        return new Expression.Unary("!", new Expression.Binary(ordered, left, right, ShaderType.Bool), ShaderType.Bool);
     }
 }

@@ -731,11 +731,9 @@ public static partial class SpirvReader
             Op.ULessThanEqual or Op.SLessThanEqual or Op.FOrdLessThanEqual or Op.FUnordLessThanEqual => "<=",
             Op.UGreaterThan or Op.SGreaterThan or Op.FOrdGreaterThan or Op.FUnordGreaterThan => ">",
             Op.UGreaterThanEqual or Op.SGreaterThanEqual or Op.FOrdGreaterThanEqual or Op.FUnordGreaterThanEqual => ">=",
-            Op.BitwiseAnd => "&",
-            Op.BitwiseOr => "|",
+            Op.BitwiseAnd or Op.LogicalAnd => "&",
+            Op.BitwiseOr or Op.LogicalOr => "|",
             Op.BitwiseXor => "^",
-            Op.LogicalAnd => "&&",
-            Op.LogicalOr => "||",
             Op.ShiftLeftLogical => "<<",
             Op.ShiftRightLogical or Op.ShiftRightArithmetic => ">>",
             _ => null

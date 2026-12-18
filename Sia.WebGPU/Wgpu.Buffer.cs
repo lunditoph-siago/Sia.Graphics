@@ -71,7 +71,7 @@ public static unsafe partial class Wgpu
         }
     }
 
-    private static Task<bool> BeginBufferMap(
+    internal static Task<bool> BeginBufferMap(
         WgpuHandle<WGPUBuffer> buffer,
         ulong offset,
         ulong size)

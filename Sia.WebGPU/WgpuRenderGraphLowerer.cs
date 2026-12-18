@@ -4,15 +4,19 @@ namespace Sia.WebGPU;
 
 public static class WgpuRenderGraphLowerer
 {
-    public static WgpuRenderGraphPlan Lower(CompiledRenderGraph graph)
+    public static WgpuRenderGraphPlan Lower(CompiledRenderGraph graph) =>
+        Lower(graph, readbackExports: false);
+
+    internal static WgpuRenderGraphPlan Lower(CompiledRenderGraph graph, bool readbackExports)
     {
         ArgumentNullException.ThrowIfNull(graph);
 
         var buffers = graph.Buffers.Select(resource => {
             ValidateBufferUsage(resource);
-            return new WgpuRenderGraphBufferPlan(
-                resource,
-                Lower(resource.Usage));
+            var usage = Lower(resource.Usage);
+            if (readbackExports && resource.IsExported && !resource.IsImported)
+                usage |= WGPUBufferUsage.CopySrc;
+            return new WgpuRenderGraphBufferPlan(resource, usage);
         }).ToArray();
         var textures = graph.Textures.Select(resource => {
             ValidateTextureUsage(resource);

@@ -1,0 +1,246 @@
+using Sia.RenderGraph;
+
+namespace Sia.WebGPU;
+
+public sealed class WgpuComputeDevice : IDisposable
+{
+    private sealed class DeviceGate(WgpuHandle<WGPUDevice> device)
+    {
+        private static readonly Dictionary<WgpuHandle<WGPUDevice>, DeviceGate> Gates = [];
+        private int _owners;
+
+        public static DeviceGate Acquire(WgpuHandle<WGPUDevice> device)
+        {
+            lock (Gates) {
+                if (!Gates.TryGetValue(device, out var gate)) Gates.Add(device, gate = new(device));
+                ++gate._owners;
+                return gate;
+            }
+        }
+
+        public void Release()
+        {
+            lock (Gates) {
+                if (--_owners == 0) Gates.Remove(device);
+            }
+        }
+    }
+
+    private sealed class Slot
+    {
+        public readonly Dictionary<RenderGraphBufferHandle, WgpuHandle<WGPUBuffer>> Readbacks = [];
+        public bool Busy;
+    }
+
+    private const WGPUBufferUsage StagingUsage = WGPUBufferUsage.MapRead | WGPUBufferUsage.CopyDst;
+    private readonly DeviceGate _gate;
+    private readonly ComputePlan _plan;
+    private readonly Slot[] _slots;
+    private readonly WgpuRenderGraphBindings _bindings;
+    private readonly WgpuRenderGraphExecutionScratch _scratch = new();
+    private readonly WgpuRenderGraphResourcePool _pool = new();
+    private readonly WgpuRenderGraphViewCache _views = new();
+    private readonly Dictionary<ComputeKernel, WgpuComputeKernel> _kernels = [];
+    private readonly Dictionary<RenderGraphBufferHandle, (WgpuHandle<WGPUBuffer> Buffer, WGPUBufferUsage Usage)> _imports = [];
+    private WgpuHandle<WGPUInstance> _instance;
+    private WgpuHandle<WGPUDevice> _device;
+    private WgpuHandle<WGPUQueue> _queue;
+    private ComputeBatch? _encoding;
+    private bool _disposed;
+
+    private WgpuComputeDevice(DeviceGate gate, WgpuHandle<WGPUDevice> device, ComputePlan plan, int maxInFlight)
+    {
+        _gate = gate;
+        _plan = plan;
+        _bindings = new(WgpuRenderGraphLowerer.Lower(plan.Graph, readbackExports: true));
+        _slots = new Slot[maxInFlight];
+        for (var i = 0; i < _slots.Length; ++i) _slots[i] = new();
+    }
+
+    public static unsafe WgpuComputeDevice Create(
+        WgpuHandle<WGPUDevice> device,
+        WgpuHandle<WGPUQueue> queue,
+        ComputePlan plan,
+        Func<ComputeKernel, WgpuComputeKernel> createKernel,
+        int maxInFlight,
+        IReadOnlyDictionary<RenderGraphBufferHandle, WgpuHandle<WGPUBuffer>>? imports = null,
+        WgpuHandle<WGPUInstance> instance = default)
+    {
+        if (device.IsNull) throw new ArgumentException("The WebGPU device is null.", nameof(device));
+        if (queue.IsNull) throw new ArgumentException("The WebGPU queue is null.", nameof(queue));
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(createKernel);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxInFlight);
+        var gate = DeviceGate.Acquire(device);
+        lock (gate) {
+            WgpuComputeDevice? result = null;
+            try {
+                result = new(gate, device, plan, maxInFlight);
+                WgpuUnsafe.wgpuDeviceAddRef(device.Pointer);
+                result._device = device;
+                WgpuUnsafe.wgpuQueueAddRef(queue.Pointer);
+                result._queue = queue;
+                if (!instance.IsNull && !OperatingSystem.IsBrowser()) {
+                    WgpuUnsafe.wgpuInstanceAddRef(instance.Pointer);
+                    result._instance = instance;
+                }
+                result.CreateHandlers(createKernel);
+                result.BindImports(imports);
+                return result;
+            }
+            catch {
+                if (result is null) gate.Release();
+                else result.Dispose();
+                throw;
+            }
+        }
+    }
+
+    private void CreateHandlers(Func<ComputeKernel, WgpuComputeKernel> createKernel)
+    {
+        _bindings.SetComputeHandlers(_plan, kernel => {
+            if (!_kernels.TryGetValue(kernel, out var pipeline)) {
+                pipeline = createKernel(kernel) ??
+                    throw new InvalidOperationException($"Missing pipeline for '{kernel.Name}'.");
+                _kernels.Add(kernel, pipeline);
+            }
+            return pipeline;
+        }, index => _encoding!.GetWorkgroups(index));
+    }
+
+    private unsafe void BindImports(
+        IReadOnlyDictionary<RenderGraphBufferHandle, WgpuHandle<WGPUBuffer>>? imports)
+    {
+        if (imports is not null) {
+            var unique = new HashSet<WgpuHandle<WGPUBuffer>>();
+            foreach (var (key, handle) in imports) {
+                if (!unique.Add(handle))
+                    throw new ArgumentException("Distinct graph resources cannot alias a WebGPU buffer.", nameof(imports));
+                _bindings.Bind(key, handle);
+            }
+        }
+        foreach (var item in _bindings.Plan.Buffers) {
+            var resource = item.Resource;
+            if (!resource.IsImported || !resource.Lifetime.IsUsed) continue;
+            var usage = item.Usage;
+            if (_bindings.TryGetBuffer(resource.Handle, out var buffer, out _)) {
+                usage = WgpuRenderGraphExecutor.ValidateImported(resource, usage, buffer);
+                WgpuUnsafe.wgpuBufferAddRef(buffer.Pointer);
+            }
+            else {
+                usage |= WGPUBufferUsage.CopySrc | WGPUBufferUsage.CopyDst;
+                buffer = WgpuRenderGraphExecutor.CreateBuffer(_device, resource.Descriptor, usage);
+                _bindings.Bind(resource.Handle, buffer);
+            }
+            _imports.Add(resource.Handle, (buffer, usage));
+            _bindings.MarkValidated(resource.Handle);
+        }
+    }
+
+    public Task SubmitAsync(int slot, ComputeBatch batch)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        batch.ValidateSubmission(_plan);
+        if ((uint)slot >= (uint)_slots.Length) throw new ArgumentOutOfRangeException(nameof(slot));
+        lock (_gate) {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var current = _slots[slot];
+            if (current.Busy) throw new InvalidOperationException("The WebGPU slot is already in flight.");
+            current.Busy = true;
+            return ExecuteAsync(current, batch);
+        }
+    }
+
+    private async Task ExecuteAsync(Slot slot, ComputeBatch batch)
+    {
+        try {
+            EncodeAndSubmit(slot, batch);
+            var completion = Wgpu.OnSubmittedWorkDoneAsync(_queue);
+            if (slot.Readbacks.Count > 0) {
+                var tasks = new Task[slot.Readbacks.Count + 1];
+                tasks[0] = completion;
+                var i = 1;
+                foreach (var (key, buffer) in slot.Readbacks)
+                    tasks[i++] = ReadAsync(buffer, batch.Readbacks[key]);
+                completion = Task.WhenAll(tasks);
+            }
+            if (!_instance.IsNull) {
+                while (!completion.IsCompleted) {
+                    lock (_gate) Wgpu.ProcessEvents(_instance);
+                    if (!completion.IsCompleted) await Task.Delay(1);
+                }
+            }
+            await completion;
+        }
+        finally {
+            lock (_gate) {
+                foreach (var (key, buffer) in slot.Readbacks)
+                    _pool.ReturnBuffer(_plan.Graph.GetBuffer(key).Descriptor, StagingUsage, buffer);
+                slot.Readbacks.Clear();
+                slot.Busy = false;
+                if (_disposed && !_slots.Any(s => s.Busy)) ReleaseResources();
+            }
+        }
+    }
+
+    private void EncodeAndSubmit(Slot slot, ComputeBatch batch)
+    {
+        foreach (var key in batch.Uploads.Keys) {
+            if ((_imports[key].Usage & WGPUBufferUsage.CopyDst) == 0)
+                throw new InvalidOperationException("Uploading to a WebGPU buffer requires CopyDst usage.");
+        }
+        foreach (var key in batch.Readbacks.Keys) {
+            if (_imports.TryGetValue(key, out var imported) && (imported.Usage & WGPUBufferUsage.CopySrc) == 0)
+                throw new InvalidOperationException("Reading back a WebGPU buffer requires CopySrc usage.");
+            var descriptor = _plan.Graph.GetBuffer(key).Descriptor;
+            slot.Readbacks.Add(key, _pool.RentBuffer(_device, descriptor, StagingUsage));
+        }
+        foreach (var (key, source) in batch.Uploads)
+            Wgpu.WriteBuffer(_queue, _imports[key].Buffer, 0, source.Span);
+        _encoding = batch;
+        try {
+            WgpuRenderGraphExecutor.ExecuteCore(_bindings.Plan, _device, _queue, _bindings, _views,
+                _scratch, _pool, captureExports: false, out _, slot.Readbacks);
+        }
+        finally {
+            _encoding = null;
+        }
+    }
+
+    private async Task ReadAsync(WgpuHandle<WGPUBuffer> buffer, Memory<byte> destination)
+    {
+        await Wgpu.BeginBufferMap(buffer, 0, (ulong)destination.Length);
+        lock (_gate) {
+            try {
+                Wgpu.GetMappedRangeReadOnly<byte>(buffer, 0, destination.Length).CopyTo(destination.Span);
+            }
+            finally {
+                Wgpu.UnmapBuffer(buffer);
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate) {
+            if (_disposed) return;
+            _disposed = true;
+            if (!_slots.Any(s => s.Busy)) ReleaseResources();
+        }
+    }
+
+    private void ReleaseResources()
+    {
+        foreach (var kernel in _kernels.Values) kernel.Dispose();
+        foreach (var (buffer, _) in _imports.Values) {
+            var handle = buffer;
+            Wgpu.Release(ref handle);
+        }
+        _pool.Dispose();
+        _views.Dispose();
+        Wgpu.Release(ref _queue);
+        Wgpu.Release(ref _device);
+        Wgpu.Release(ref _instance);
+        _gate.Release();
+    }
+}

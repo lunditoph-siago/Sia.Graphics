@@ -23,7 +23,7 @@ internal sealed partial class RuntimeShaderLowering
 
         var arguments = BindEntryParameters(kernel, layout);
         Function(entry, kernel.MetadataToken, arguments, kernel.ControlFlowGraph);
-        LowerLegacyOutputs(kernel.ReturnLayout);
+        BindOutputIntrinsics();
     }
 
     private Value[] BindEntryParameters(ShaderKernel kernel, KernelAbiLayout layout)
@@ -152,26 +152,25 @@ internal sealed partial class RuntimeShaderLowering
         return new(new Expression.Member(reference, "data", Pointer(reference, array)), Place: true);
     }
 
-    private void LowerLegacyOutputs(StageIoLayout? returnLayout)
+    private void BindOutputIntrinsics()
     {
-        if (outputs.Count == 0) {
-            return;
-        }
-        if (returnLayout is not null) {
-            throw Error(0, "Explicit stage results cannot be combined with legacy GPU output intrinsics.");
+        if (outputs.Count == 0) return;
+        if (entry.ReturnType is not ShaderType.Void) {
+            throw Error(0, "Explicit stage results cannot be combined with GPU output intrinsics.");
         }
 
-        var members = outputs.Select(static pair => new StructMember(
-            $"output{pair.Key.Location}",
-            ValueType(pair.Value),
-            Binding: pair.Key.Location == uint.MaxValue
-                ? new(Builtin: "position")
-                : new(pair.Key.Location, Interpolation: pair.Key.Flat ? "flat" : null))).ToArray();
+        var members = new StructMember[outputs.Count];
+        var values = new Expression[outputs.Count];
+        var index = 0;
+        foreach (var ((location, flat), target) in outputs) {
+            var name = location.HasValue ? $"output{location}" : "position";
+            members[index] = new(name, ValueType(target), Binding: IntrinsicBinding(location, flat));
+            values[index++] = new Expression.Load(target);
+        }
         var type = new ShaderType.Structure("SiaOutput", members);
         module.Structures.Add(type);
         entry.ReturnType = type;
-        entryResult = new Expression.Construct(type, outputs.Values.Select(static value =>
-            (Expression)new Expression.Load(value)).ToArray());
+        entryResult = new Expression.Construct(type, values);
     }
 
     private static ShaderType HandleType(KernelParameterKind kind)
@@ -212,9 +211,21 @@ internal sealed partial class RuntimeShaderLowering
     }
 
     private static StructMember StageIoMember(StageIoField field)
-        => new(field.Name, Type(field.Type), Binding: new(
-            field.Location,
-            field.Kind switch {
+        => new(field.Name, Type(field.Type), Binding: StageIoBinding(
+            field.Kind, field.Location, field.Interpolation, field.Sampling));
+
+    private static IoBinding IntrinsicBinding(uint? location, bool flat)
+        => StageIoBinding(location.HasValue ? StageIoKind.Location : StageIoKind.Position,
+            location, flat ? InterpolationMode.Flat : null, null);
+
+    private static IoBinding StageIoBinding(
+        StageIoKind kind,
+        uint? location,
+        InterpolationMode? interpolation,
+        InterpolationSampling? sampling)
+        => new(
+            location,
+            kind switch {
                 StageIoKind.Position or StageIoKind.FragmentPosition => "position",
                 StageIoKind.VertexIndex => "vertex_index",
                 StageIoKind.InstanceIndex => "instance_index",
@@ -222,15 +233,15 @@ internal sealed partial class RuntimeShaderLowering
                 StageIoKind.FragmentDepth => "frag_depth",
                 _ => null
             },
-            field.Interpolation switch {
+            interpolation switch {
                 InterpolationMode.Flat => "flat",
                 InterpolationMode.Linear => "linear",
                 InterpolationMode.Perspective => "perspective",
                 _ => null
             },
-            field.Interpolation == InterpolationMode.Flat ? null : field.Sampling switch {
+            interpolation == InterpolationMode.Flat ? null : sampling switch {
                 InterpolationSampling.Centroid => "centroid",
                 InterpolationSampling.Center => "center",
                 _ => null
-            }));
+            });
 }

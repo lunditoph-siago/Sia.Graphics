@@ -103,7 +103,7 @@ public static class WgpuRenderGraphExecutor
             out physicalRenderPassCount);
     }
 
-    private static WgpuRenderGraphExports? ExecuteCore(
+    internal static WgpuRenderGraphExports? ExecuteCore(
         WgpuRenderGraphPlan plan,
         WgpuHandle<WGPUDevice> device,
         WgpuHandle<WGPUQueue> queue,
@@ -112,7 +112,8 @@ public static class WgpuRenderGraphExecutor
         WgpuRenderGraphExecutionScratch scratch,
         WgpuRenderGraphResourcePool? resourcePool,
         bool captureExports,
-        out int physicalRenderPassCount)
+        out int physicalRenderPassCount,
+        IReadOnlyDictionary<RenderGraphBufferHandle, WgpuHandle<WGPUBuffer>>? readbacks = null)
     {
         physicalRenderPassCount = 0;
         ArgumentNullException.ThrowIfNull(plan);
@@ -135,7 +136,7 @@ public static class WgpuRenderGraphExecutor
                 throw new InvalidOperationException($"Render graph pass '{pass.Name}' has no execution handler.");
             }
         }
-        scratch.BeginExecution();
+        scratch.BeginExecution(device, resourcePool);
         var buffers = scratch._buffers;
         var textures = scratch._textures;
         var ownedBuffers = scratch._ownedBuffers;
@@ -180,6 +181,13 @@ public static class WgpuRenderGraphExecutor
                     finally {
                         groupRenderPass.End();
                         physicalRenderPassCount += groupRenderPass.RenderPassCount;
+                    }
+                }
+
+                if (readbacks is { Count: > 0 }) {
+                    foreach (var (source, destination) in readbacks) {
+                        Wgpu.CopyBufferToBuffer(commandEncoder, buffers[source], 0, destination, 0,
+                            plan.Graph.GetBuffer(source).Descriptor.Size);
                     }
                 }
 
@@ -307,7 +315,7 @@ public static class WgpuRenderGraphExecutor
         }
     }
 
-    private static void ValidateImported(
+    internal static WGPUBufferUsage ValidateImported(
         CompiledRenderGraphBuffer resource,
         WGPUBufferUsage usage,
         WgpuHandle<WGPUBuffer> handle)
@@ -318,9 +326,10 @@ public static class WgpuRenderGraphExecutor
             throw new InvalidOperationException(
                 $"Imported buffer '{resource.Descriptor.Name}' does not match the compiled render graph descriptor.");
         }
+        return actual.Usage;
     }
 
-    private static WgpuHandle<WGPUBuffer> CreateBuffer(
+    internal static WgpuHandle<WGPUBuffer> CreateBuffer(
         WgpuHandle<WGPUDevice> device,
         in RenderGraphBufferDescriptor resource,
         WGPUBufferUsage usage)

@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using Sia.Shader.Compiler.Metadata;
@@ -25,6 +27,9 @@ internal sealed partial class RuntimeShaderLowering
     private void Function(ShaderFunction function, int token, Value[] arguments, CilControlFlowGraph? inputGraph = null, Expression? returnOverride = null)
     {
         var method = metadata.GetMethodDefinition((MethodDefinitionHandle)MetadataTokens.EntityHandle(token));
+        var runtimeAsync = (method.ImplAttributes & MethodImplAttributes.Async) != 0;
+        if (runtimeAsync && function.Stage != ShaderStage.Compute)
+            throw Error(0, "Only compute entry points can be async.");
         var nativeBody = pe.GetMethodBody(method.RelativeVirtualAddress);
         if (nativeBody.ExceptionRegions.Length != 0) throw Error(0, "Exception regions are not supported.");
         var bytes = nativeBody.GetILBytes() ?? throw Error(0, "Method has no CIL.");
@@ -78,7 +83,13 @@ internal sealed partial class RuntimeShaderLowering
                 return new(target, edgeValues.Select((v, i) => Convert(v, parameters[i].Expression.Type, true)).ToArray());
             }
             CilTerminator? terminator = null;
-            foreach (var instruction in native.Instructions) {
+            for (var index = 0; index < native.Instructions.Count; index++) {
+                var instruction = native.Instructions[index];
+                if (runtimeAsync && instruction.OpCode == OpCodes.Call && TryAwaitBarrier(native, index, output)) {
+                    index++;
+                    hasAwait = true;
+                    continue;
+                }
                 string op = instruction.OpCode.Name!; int at = instruction.Offset;
                 if (op is "br" or "br.s") {
                     var edge = Edge(byOffset[instruction.Operand.GetInt32(at)].Id);

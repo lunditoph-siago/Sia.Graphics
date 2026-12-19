@@ -21,6 +21,14 @@ public static partial class Gpu
     public static void Barrier() =>
         throw CreatePlatformException();
 
+    [Intrinsic(IntrinsicKind.BarrierAsync)]
+    public static ValueTask BarrierAsync() =>
+        throw CreatePlatformException();
+
+    [Intrinsic(IntrinsicKind.StorageBarrierAsync)]
+    public static ValueTask StorageBarrierAsync() =>
+        throw CreatePlatformException();
+
     private static PlatformNotSupportedException CreatePlatformException() =>
         new("GPU intrinsics can only be used from a compiled compute shader.");
 }

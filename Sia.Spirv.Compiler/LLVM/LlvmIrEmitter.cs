@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
+using System.Reflection;
 using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
@@ -39,6 +40,8 @@ public sealed class LlvmIrEmitter
         var reader = peReader.GetMetadataReader();
         var methodHandle = (MethodDefinitionHandle)MetadataTokens.EntityHandle(kernel.MetadataToken);
         var method = reader.GetMethodDefinition(methodHandle);
+        if ((method.ImplAttributes & MethodImplAttributes.Async) != 0)
+            throw new NotSupportedException("Async kernels require the dynamic shader compiler.");
         var methodBody = peReader.GetMethodBody(method.RelativeVirtualAddress);
         using var intrinsics = IntrinsicCatalog.Open(assemblyPath);
         var resolver = new CilCallResolver(reader, intrinsics);

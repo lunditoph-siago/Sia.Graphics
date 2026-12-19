@@ -25,6 +25,7 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
     private readonly Dictionary<(uint? Location, bool Flat), Expression.Reference> outputs = [];
     private readonly Dictionary<(uint Location, bool Flat), Expression> inputs = [];
     private ShaderFunction entry = null!;
+    private bool hasAwait;
     private int next;
     private sealed record Value(Expression Expression, bool Place = false, bool ArgumentSlot = false);
     private static InvalidDataException Error(int offset, string message) =>
@@ -79,6 +80,8 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
             ControlFlowAnalysis.EntryFunctions(lowering.module, graphs));
         CallEffectPropagation.Run(canonical);
         ModuleValidator.Validate(canonical, native: true);
+        if (lowering.hasAwait)
+            UniformityAnalysis.Validate(canonical.Declarations, canonical.Functions);
         return canonical;
     }
 

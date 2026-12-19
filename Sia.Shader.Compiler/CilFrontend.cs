@@ -52,7 +52,8 @@ public sealed class CilFrontend
                     reader,
                     method,
                     out var stage,
-                    out var workgroupSize)) {
+                    out var workgroupSize,
+                    out var hasStateMachine)) {
                     continue;
                 }
 
@@ -64,6 +65,7 @@ public sealed class CilFrontend
                     qualifiedName,
                     stage,
                     workgroupSize,
+                    hasStateMachine,
                     diagnostics)) {
                     continue;
                 }
@@ -83,7 +85,7 @@ public sealed class CilFrontend
                     }
 
                     var parameters = DecodeParameters(reader, method, stage);
-                    var returnLayout = DecodeReturnLayout(reader, method, stage);
+                    var returnLayout = stage == ShaderStage.Compute ? null : DecodeReturnLayout(reader, method, stage);
                     ShaderLegalityAnalyzer.Analyze(
                         qualifiedName,
                         view,
@@ -116,13 +118,19 @@ public sealed class CilFrontend
         MetadataReader reader,
         MethodDefinition method,
         out ShaderStage stage,
-        out WorkgroupSize workgroupSize)
+        out WorkgroupSize workgroupSize,
+        out bool hasStateMachine)
     {
         ShaderStage? declaredStage = null;
+        hasStateMachine = false;
         workgroupSize = new WorkgroupSize(1, 1, 1);
         foreach (var attributeHandle in method.GetCustomAttributes()) {
             var attribute = reader.GetCustomAttribute(attributeHandle);
             var attributeName = MetadataNames.GetAttributeTypeName(reader, attribute);
+            if (attributeName == "System.Runtime.CompilerServices.AsyncStateMachineAttribute") {
+                hasStateMachine = true;
+                continue;
+            }
             ShaderStage currentStage;
             if (attributeName == MetadataNames.ComputeShaderAttributeName) {
                 currentStage = ShaderStage.Compute;
@@ -163,18 +171,26 @@ public sealed class CilFrontend
         string qualifiedName,
         ShaderStage stage,
         WorkgroupSize workgroupSize,
+        bool hasStateMachine,
         ICollection<CompilationDiagnostic> diagnostics)
     {
         var valid = true;
-        var signature = method.DecodeSignature(SignatureTypeProvider.Instance, genericContext: null);
-        if ((method.Attributes & MethodAttributes.Static) == 0 ||
-            stage == ShaderStage.Compute && !signature.ReturnType.IsVoid) {
+        var runtimeAsync = (method.ImplAttributes & MethodImplAttributes.Async) != 0;
+        var validReturn = runtimeAsync
+            ? stage == ShaderStage.Compute && method.DecodeSignature(new KernelTypeProvider(), null).ReturnType is {
+                Name: "System.Threading.Tasks.Task" or "System.Threading.Tasks.ValueTask", IsByReference: false
+            }
+            : stage != ShaderStage.Compute || method.DecodeSignature(SignatureTypeProvider.Instance, null).ReturnType.IsVoid;
+        if (hasStateMachine || (method.Attributes & MethodAttributes.Static) == 0 || !validReturn) {
             diagnostics.Add(new CompilationDiagnostic(
                 CompilationDiagnosticIds.InvalidKernelSignature,
                 CompilationDiagnosticSeverity.Error,
-                stage == ShaderStage.Compute
-                    ? "A compute shader must be a static method returning void."
-                    : "A raster shader must be a static method.",
+                stage switch {
+                    ShaderStage.Compute when hasStateMachine =>
+                        "Async state machines are unsupported. Use async Task or ValueTask with runtime-async=on.",
+                    ShaderStage.Compute => "A compute shader must be static and return void or use runtime async with Task or ValueTask.",
+                    _ => "A raster shader must be a synchronous static method."
+                },
                 qualifiedName));
             valid = false;
         }
@@ -314,9 +330,6 @@ public sealed class CilFrontend
         var returnType = method.DecodeSignature(new KernelTypeProvider(), genericContext: null).ReturnType;
         if (returnType.Name == "System.Void") {
             return null;
-        }
-        if (stage == ShaderStage.Compute) {
-            throw new InvalidDataException("Compute shaders cannot return stage outputs.");
         }
         if (!TryDecodeStageIoLayout(reader, returnType.Name, stage, false, out var layout)) {
             throw new InvalidDataException(

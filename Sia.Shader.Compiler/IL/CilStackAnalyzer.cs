@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
@@ -72,7 +73,9 @@ internal sealed class CilStackAnalyzer(
         CilInstruction instruction)
     {
         if (instruction.OpCode == OpCodes.Ret) {
-            return GetCurrentMethodSignature().ReturnType.IsVoid ? 0 : 1;
+            var method = reader.GetMethodDefinition(methodHandle);
+            if ((method.ImplAttributes & MethodImplAttributes.Async) != 0) return 0;
+            return method.DecodeSignature(SignatureTypeProvider.Instance, null).ReturnType.IsVoid ? 0 : 1;
         }
         if (instruction.OpCode == OpCodes.Call || instruction.OpCode == OpCodes.Callvirt) {
             var call = view.ResolveCall(block, instructionIndex);
@@ -112,10 +115,6 @@ internal sealed class CilStackAnalyzer(
         throw new InvalidDataException(
             $"Unsupported variable-push opcode {instruction.OpCode.Name} at IL_{instruction.Offset:x4}.");
     }
-
-    private MethodSignature<SignatureType> GetCurrentMethodSignature() =>
-        reader.GetMethodDefinition(methodHandle)
-            .DecodeSignature(SignatureTypeProvider.Instance, genericContext: null);
 
     private MethodSignature<SignatureType> GetMethodSignature(int token)
     {

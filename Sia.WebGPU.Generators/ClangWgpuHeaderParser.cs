@@ -18,13 +18,12 @@ internal static class ClangWgpuHeaderParser
             .Select(CreateHandle)
             .OrderBy(static handle => handle.Name)
             .ToArray();
-        var flagEnums = children
-            .Where(IsFlagTypedef)
-            .Select(child => CreateFlagEnum(child, children));
+        var constants = children
+            .Where(static child => child.Kind == CXCursorKind.CXCursor_VarDecl && IsWgpuName(GetSpelling(child)))
+            .ToLookup(static child => WgpuTypeTranslator.NormalizeCType(GetSpelling(child.Type)));
         var enums = children
-            .Where(IsEnumDeclaration)
-            .Select(CreateEnum)
-            .Concat(flagEnums)
+            .Where(static child => IsEnumDeclaration(child) || IsFlagTypedef(child))
+            .Select(child => CreateEnum(child, constants))
             .OrderBy(static value => value.Name)
             .ToArray();
         var structs = children
@@ -54,34 +53,29 @@ internal static class ClangWgpuHeaderParser
             WgpuMacroParser.ParseInitializers(source));
     }
 
-    private static WgpuEnum CreateEnum(CXCursor cursor)
+    private static WgpuEnum CreateEnum(CXCursor cursor, ILookup<string, CXCursor> constants)
     {
         var nativeName = GetSpelling(cursor);
+        var isFlags = cursor.Kind == CXCursorKind.CXCursor_TypedefDecl;
+        var prefix = nativeName + "_";
+        var members = cursor.Children()
+            .Where(static child => child.Kind == CXCursorKind.CXCursor_EnumConstantDecl)
+            .Select(child => new WgpuEnumValue(
+                WgpuNameTransforms.NormalizeEnumValueName(GetSpelling(child), prefix),
+                child.EnumConstantDeclValue.ToString()));
+
+        // Flag typedefs and native extensions of existing enums both use typed constants.
+        var typedConstants = constants[nativeName]
+            .Where(child => GetSpelling(child).StartsWith(prefix, StringComparison.Ordinal))
+            .Select(child => new WgpuEnumValue(
+                WgpuNameTransforms.NormalizeEnumValueName(GetSpelling(child), prefix),
+                GetUnsignedValue(child).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
         return new WgpuEnum(
             WgpuNameTransforms.NormalizeEnumName(nativeName),
-            "int",
-            false,
-            cursor.Children()
-                .Where(static child => child.Kind == CXCursorKind.CXCursor_EnumConstantDecl)
-                .Select(child => new WgpuEnumValue(
-                    WgpuNameTransforms.NormalizeEnumValueName(GetSpelling(child), nativeName + "_"),
-                    child.EnumConstantDeclValue.ToString()))
-                .ToArray());
-    }
-
-    private static WgpuEnum CreateFlagEnum(CXCursor cursor, CXCursor[] allChildren)
-    {
-        var name = GetSpelling(cursor);
-        return new WgpuEnum(
-            name,
-            "ulong",
-            true,
-            allChildren
-                .Where(child => IsStaticConstValueOfType(child, name))
-                .Select(child => new WgpuEnumValue(
-                    WgpuNameTransforms.NormalizeEnumValueName(GetSpelling(child), name + "_"),
-                    GetUnsignedValue(child).ToString(System.Globalization.CultureInfo.InvariantCulture)))
-                .ToArray());
+            isFlags ? "ulong" : "int",
+            isFlags,
+            members.Concat(typedConstants).ToArray());
     }
 
     private static WgpuHandle CreateHandle(CXCursor cursor) =>
@@ -150,11 +144,6 @@ internal static class ClangWgpuHeaderParser
         IsWgpuName(GetSpelling(cursor)) &&
         WgpuTypeTranslator.NormalizeCType(GetSpelling(cursor.TypedefDeclUnderlyingType)) == "WGPUFlags";
 
-    private static bool IsStaticConstValueOfType(CXCursor cursor, string typeName) =>
-        cursor.Kind == CXCursorKind.CXCursor_VarDecl &&
-        WgpuTypeTranslator.NormalizeCType(GetSpelling(cursor.Type)) == typeName &&
-        GetSpelling(cursor).StartsWith(typeName + "_", StringComparison.Ordinal);
-
     private static bool IsCallbackTypedef(CXCursor cursor) =>
         cursor.Kind == CXCursorKind.CXCursor_TypedefDecl &&
         GetSpelling(cursor).StartsWith("WGPU", StringComparison.Ordinal) &&
@@ -164,9 +153,13 @@ internal static class ClangWgpuHeaderParser
     private static bool IsSupportedCallbackName(string name) =>
         !name.StartsWith("WGPUProc", StringComparison.Ordinal) || name == "WGPUProc";
 
-    private static bool IsFunctionDeclaration(CXCursor cursor) =>
-        cursor.Kind == CXCursorKind.CXCursor_FunctionDecl &&
-        GetSpelling(cursor).StartsWith("wgpu", StringComparison.Ordinal);
+    private static bool IsFunctionDeclaration(CXCursor cursor)
+    {
+        if (cursor.Kind != CXCursorKind.CXCursor_FunctionDecl) return false;
+
+        var name = GetSpelling(cursor);
+        return name.StartsWith("wgpu", StringComparison.Ordinal) || WgpuNames.IsInteropFunction(name);
+    }
 
     private static WgpuFunction CreateFunction(CXCursor cursor) =>
         new(

@@ -37,3 +37,31 @@ jobs:
 
       - name: Run tests
         run: dotnet test Sia.Graphics.slnx --configuration Release --blame-hang --blame-hang-timeout 5m
+
+  d3d12-exports:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.x
+
+      - name: Build native WebGPU library
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: dotnet build Sia.WebGPU.Native/Sia.WebGPU.Native.csproj -c Release -r win-x64
+
+      - name: Verify D3D12 entry points
+        shell: pwsh
+        run: |
+          $path = Resolve-Path 'artifacts/webgpu-runtimes/win-x64/native/wgpu_native.dll'
+          $library = [System.Runtime.InteropServices.NativeLibrary]::Load($path.Path)
+          try {
+            foreach ($name in 'siaWgpuGetD3D12Device', 'siaWgpuImportD3D12Resource') {
+              [void][System.Runtime.InteropServices.NativeLibrary]::GetExport($library, $name)
+            }
+          }
+          finally {
+            [System.Runtime.InteropServices.NativeLibrary]::Free($library)
+          }

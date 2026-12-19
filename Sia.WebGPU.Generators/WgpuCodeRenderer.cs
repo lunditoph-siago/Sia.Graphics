@@ -141,9 +141,12 @@ internal sealed class WgpuCodeRenderer
         $"public unsafe delegate {_types.Translate(callback.ReturnType)} " +
         $"{callback.Name}({RenderParameters(callback.Parameters)});";
 
-    private string RenderFunctionDeclaration(WgpuFunction function) =>
-        $"public static extern unsafe {_types.Translate(function.ReturnType)} " +
-        $"{function.Name}({RenderParameters(function.Parameters)});";
+    private string RenderFunctionDeclaration(WgpuFunction function)
+    {
+        var visibility = WgpuNames.IsInteropFunction(function.Name) ? "internal" : "public";
+        return $"{visibility} static extern unsafe {_types.Translate(function.ReturnType)} " +
+            $"{function.Name}({RenderParameters(function.Parameters)});";
+    }
 
     private string RenderParameters(IEnumerable<WgpuParameter> parameters) =>
         string.Join(

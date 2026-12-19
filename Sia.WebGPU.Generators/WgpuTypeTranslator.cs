@@ -22,6 +22,8 @@ internal sealed class WgpuTypeTranslator
     public string Translate(string type)
     {
         var normalizedType = NormalizeCType(type);
+        if (normalizedType is "ID3D12Device*" or "ID3D12Resource*") return "nint";
+
         var pointerDepth = CountPointerDepth(normalizedType);
         var baseType = normalizedType.TrimEnd('*');
 

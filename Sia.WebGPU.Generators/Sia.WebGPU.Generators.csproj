@@ -51,5 +51,6 @@
     <EmbeddedResource Include="$(NuGetPackageRoot)clangsharp.interop\16.0.0\lib\netstandard2.0\ClangSharp.Interop.dll"
                       LogicalName="Sia.WebGPU.Generators.ClangSharp.Interop.dll" />
     <EmbeddedResource Include="Resources\webgpu.h" LogicalName="Sia.WebGPU.Generators.webgpu.h" />
+    <EmbeddedResource Include="Resources\dawn.h" LogicalName="Sia.WebGPU.Generators.dawn.h" />
   </ItemGroup>
 </Project>

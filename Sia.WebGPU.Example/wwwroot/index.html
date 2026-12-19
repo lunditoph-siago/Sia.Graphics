@@ -183,9 +183,10 @@
         </div>
         <div id="bar">
             <div id="profiles">
-                <div class="profile-group" role="group" aria-label="Shader format">
-                    <button type="button" data-shader="wgsl">WGSL</button>
-                    <button type="button" data-shader="spirv">SPV</button>
+                <div class="profile-group" role="group" aria-label="Shader translation">
+                    <button type="button" data-shader="csharp" title="C# IL → WGSL">C# IL</button>
+                    <button type="button" data-shader="spirv" title="C# IL → SPIR-V → WGSL">SPIR-V</button>
+                    <button type="button" data-shader="wgsl" title="Handwritten WGSL">WGSL</button>
                 </div>
                 <div class="profile-group" role="group" aria-label="Canvas presentation">
                     <button type="button" data-canvas="offscreen">OFFSCREEN</button>

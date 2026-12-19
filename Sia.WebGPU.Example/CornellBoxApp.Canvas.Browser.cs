@@ -58,6 +58,7 @@ internal sealed partial class CornellBoxApp
                 case 7: _windowWorld!.Send(window, new InputEvents.KeyRepeated((Key)code, 0, mods)); break;
                 case 8: _windowWorld!.Send(window, new InputEvents.KeyReleased((Key)code, 0, mods)); break;
                 case 9: _windowWorld!.Send(window, new InputEvents.TextEntered((uint)code)); break;
+                case 10: RequestShaders(ReadShaderBackend()); break;
             }
         }
     }

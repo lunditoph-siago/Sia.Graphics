@@ -4,17 +4,20 @@ import { createUi } from "./ui.js";
 
 const ui = createUi();
 
-async function loadBinaryBase64(path) {
+async function loadBinary(path) {
     const response = await fetch(path);
     if (!response.ok) {
         throw new Error(`Unable to load "${path}": ${response.status} ${response.statusText}`);
     }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    let binary = "";
-    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-    }
-    return btoa(binary);
+    return new Uint8Array(await response.arrayBuffer());
+}
+
+async function loadShaderInputs() {
+    const [assembly, intrinsics] = await Promise.all([
+        loadBinary("shaders/Sia.WebGPU.Example.Browser.bin"),
+        loadBinary("shaders/Sia.Shader.bin"),
+    ]);
+    return { assembly, intrinsics };
 }
 
 function createErrorReporter(onError) {
@@ -67,21 +70,28 @@ window.addEventListener("unhandledrejection", (e) => {
 try {
     if (!navigator.gpu)
         throw new Error("WebGPU is unavailable. Use a browser and device with WebGPU support.");
+    dotnet.withConfig({ pthreadPoolInitialSize: 12 });
     dotnet.withModuleConfig({ onDownloadResourceProgress: ui.callbacks.onProgress });
     const { runMain, Module, setModuleImports } = await dotnet.create();
 
     Module.print = console.log;
     Module.printErr = (line) => console.error("[stderr]", line);
     setModuleImports("main.js", {
-        loadBinaryBase64,
+        loadShaderInputs,
         createCanvas: () => {
             ui.callbacks.onLoading("creating renderer");
-            return createCanvas(ui.renderScale);
+            const canvas = createCanvas(ui.renderScale);
+            ui.callbacks.onShaderChange = canvas.shaderChanged;
+            return canvas;
         },
         nextCanvasFrame,
-        disposeCanvas,
+        disposeCanvas: (canvas) => {
+            ui.callbacks.onShaderChange = undefined;
+            disposeCanvas(canvas);
+        },
         canvasPresentation: () => ui.state.canvas,
         shaderFormat: () => ui.state.shader,
+        setShaderFormat: (value) => ui.callbacks.onModeChange("shader", value),
         setTitle: (title) => {
             document.title = title;
             ui.callbacks.onReady();

@@ -18,9 +18,7 @@
     <WasmBuildNative>true</WasmBuildNative>
     <WasmEnableSIMD>true</WasmEnableSIMD>
     <WasmEnableThreads>true</WasmEnableThreads>
-    <EnableSpirvCompilation>true</EnableSpirvCompilation>
-    <SpirvTargetEnvironment>vulkan1.2</SpirvTargetEnvironment>
-    <SpirvOptimizationLevel>3</SpirvOptimizationLevel>
+    <EnableSpirvCompilation>false</EnableSpirvCompilation>
   </PropertyGroup>
 
   <ItemGroup>
@@ -45,6 +43,15 @@
   <Import Project="..\Sia.Graphics\Sia.Graphics.targets" />
 
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk.WebAssembly" />
+
+  <Target Name="PublishShaderInputs" AfterTargets="Publish">
+    <ItemGroup>
+      <_ShaderInput Include="$(TargetPath);$(TargetDir)Sia.Shader.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_ShaderInput)"
+          DestinationFiles="@(_ShaderInput->'$(PublishDir)wwwroot/shaders/%(Filename).bin')"
+          SkipUnchangedFiles="true" />
+  </Target>
 
   <ItemGroup>
     <Reference Remove="Sia.Shader;Sia.Spirv.Core" />

@@ -2,7 +2,7 @@ namespace Sia.WebGPU.Example;
 
 internal static class CornellBoxShaders
 {
-    public const string Source = """
+    private const string Uniforms = """
         struct Uniforms {
             camera_position_exposure: vec4f,
             camera_target_fov: vec4f,
@@ -10,10 +10,12 @@ internal static class CornellBoxShaders
             render_settings_presentation: vec4f,
         }
 
-        struct VertexOutput {
-            @builtin(position) position: vec4f,
-            @location(0) uv: vec4f,
-        }
+        @group(0) @binding(1) var<uniform> uniforms: Uniforms;
+
+        """;
+
+    public const string Compute = Uniforms + """
+        @group(0) @binding(0) var<storage, read_write> accumulation: array<vec4f>;
 
         struct Ray {
             origin: vec3f,
@@ -27,37 +29,22 @@ internal static class CornellBoxShaders
             emission: vec4f,
         }
 
-        @group(0) @binding(0) var<uniform> uniforms: Uniforms;
-        @group(0) @binding(1) var previous_accumulation: texture_2d<f32>;
-
         const PI: f32 = 3.141592653589793;
         const EPSILON: f32 = 0.001;
         const DIFFUSE: u32 = 0u;
         const MIRROR: u32 = 1u;
 
-        @vertex
-        fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
-            var positions = array<vec2f, 3>(
-                vec2f(-1.0, -1.0),
-                vec2f(3.0, -1.0),
-                vec2f(-1.0, 3.0),
-            );
+        var<private> rng: u32;
+        var<private> closest: Hit;
 
-            var output: VertexOutput;
-            let position = positions[vertex_index];
-            output.position = vec4f(position, 0.0, 1.0);
-            output.uv = vec4f(position * 0.5 + vec2f(0.5), 0.0, 1.0);
-            return output;
-        }
-
-        fn random(state: ptr<function, u32>) -> f32 {
-            var value = *state;
+        fn random() -> f32 {
+            var value = rng;
             value = (value ^ 61u) ^ (value >> 16u);
             value = value * 9u;
             value = value ^ (value >> 4u);
             value = value * 0x27d4eb2du;
             value = value ^ (value >> 15u);
-            *state = value;
+            rng = value;
             return f32(value) * (1.0 / 4294967296.0);
         }
 
@@ -78,54 +65,53 @@ internal static class CornellBoxShaders
             albedo: vec3f,
             emission: vec3f,
             material: u32,
-            hit: ptr<function, Hit>,
         ) {
-            if (t > EPSILON && t < (*hit).position.w) {
-                (*hit).position = vec4f(ray.origin + ray.direction * t, t);
-                (*hit).normal = vec4f(normal, f32(material));
-                (*hit).albedo = vec4f(albedo, 0.0);
-                (*hit).emission = vec4f(emission, 0.0);
+            if (t > EPSILON && t < closest.position.w) {
+                closest.position = vec4f(ray.origin + ray.direction * t, t);
+                closest.normal = vec4f(normal, f32(material));
+                closest.albedo = vec4f(albedo, 0.0);
+                closest.emission = vec4f(emission, 0.0);
             }
         }
 
-        fn intersect_room(ray: Ray, hit: ptr<function, Hit>) {
-            let white = vec3f(0.76, 0.73, 0.68);
-
-            var t = (-1.0 - ray.origin.x) / ray.direction.x;
-            var point = ray.origin + ray.direction * t;
-            if (point.y >= 0.0 && point.y <= 2.0 && point.z >= -1.0 && point.z <= 1.0) {
-                commit_hit(ray, t, vec3f(1.0, 0.0, 0.0), vec3f(0.63, 0.065, 0.05), vec3f(0.0), DIFFUSE, hit);
+        fn intersect_room(ray: Ray) -> bool {
+            let first = (vec3f(-1.0, 0.0, -1.0) - ray.origin) / ray.direction;
+            let second = (vec3f(1.0, 2.0, 1.0) - ray.origin) / ray.direction;
+            let nearest = min(first, second);
+            let farthest = max(first, second);
+            let near_t = max(max(nearest.x, nearest.y), nearest.z);
+            let far_t = min(min(farthest.x, farthest.y), farthest.z);
+            if (near_t > far_t || far_t <= EPSILON) {
+                return false;
             }
 
-            t = (1.0 - ray.origin.x) / ray.direction.x;
-            point = ray.origin + ray.direction * t;
-            if (point.y >= 0.0 && point.y <= 2.0 && point.z >= -1.0 && point.z <= 1.0) {
-                commit_hit(ray, t, vec3f(-1.0, 0.0, 0.0), vec3f(0.12, 0.45, 0.15), vec3f(0.0), DIFFUSE, hit);
+            let t = select(far_t, near_t, near_t > EPSILON && near_t != second.z);
+            if (t == second.z) {
+                return true;
             }
 
-            t = (0.0 - ray.origin.y) / ray.direction.y;
-            point = ray.origin + ray.direction * t;
-            if (point.x >= -1.0 && point.x <= 1.0 && point.z >= -1.0 && point.z <= 1.0) {
-                commit_hit(ray, t, vec3f(0.0, 1.0, 0.0), white, vec3f(0.0), DIFFUSE, hit);
-            }
-
-            t = (2.0 - ray.origin.y) / ray.direction.y;
-            point = ray.origin + ray.direction * t;
-            if (point.x >= -1.0 && point.x <= 1.0 && point.z >= -1.0 && point.z <= 1.0) {
-                var albedo = white;
-                var emission = vec3f(0.0);
+            let point = ray.origin + ray.direction * t;
+            var albedo = vec3f(0.76, 0.73, 0.68);
+            var emission = vec3f(0.0);
+            var normal = vec3f(0.0, 0.0, 1.0);
+            if (t == first.x) {
+                normal = vec3f(1.0, 0.0, 0.0);
+                albedo = vec3f(0.63, 0.065, 0.05);
+            } else if (t == second.x) {
+                normal = vec3f(-1.0, 0.0, 0.0);
+                albedo = vec3f(0.12, 0.45, 0.15);
+            } else if (t == first.y) {
+                normal = vec3f(0.0, 1.0, 0.0);
+            } else if (t == second.y) {
+                normal = vec3f(0.0, -1.0, 0.0);
                 if (abs(point.x) < 0.36 && point.z > -0.42 && point.z < 0.24) {
                     albedo = vec3f(0.0);
                     emission = vec3f(18.0, 15.0, 10.5);
                 }
-                commit_hit(ray, t, vec3f(0.0, -1.0, 0.0), albedo, emission, DIFFUSE, hit);
             }
 
-            t = (-1.0 - ray.origin.z) / ray.direction.z;
-            point = ray.origin + ray.direction * t;
-            if (point.x >= -1.0 && point.x <= 1.0 && point.y >= 0.0 && point.y <= 2.0) {
-                commit_hit(ray, t, vec3f(0.0, 0.0, 1.0), white, vec3f(0.0), DIFFUSE, hit);
-            }
+            commit_hit(ray, t, normal, albedo, emission, DIFFUSE);
+            return true;
         }
 
         fn intersect_box(
@@ -134,7 +120,6 @@ internal static class CornellBoxShaders
             half_extent: vec3f,
             angle: f32,
             albedo: vec3f,
-            hit: ptr<function, Hit>,
         ) {
             let local_origin = rotate_y(ray.origin - center, -angle);
             let local_direction = rotate_y(ray.direction, -angle);
@@ -146,7 +131,7 @@ internal static class CornellBoxShaders
             let near_t = max(max(nearest.x, nearest.y), nearest.z);
             let far_t = min(min(farthest.x, farthest.y), farthest.z);
 
-            if (near_t <= EPSILON || near_t >= far_t || near_t >= (*hit).position.w) {
+            if (near_t <= EPSILON || near_t >= far_t || near_t >= closest.position.w) {
                 return;
             }
 
@@ -160,7 +145,7 @@ internal static class CornellBoxShaders
                 local_normal.z = select(1.0, -1.0, local_direction.z > 0.0);
             }
 
-            commit_hit(ray, near_t, rotate_y(local_normal, angle), albedo, vec3f(0.0), DIFFUSE, hit);
+            commit_hit(ray, near_t, rotate_y(local_normal, angle), albedo, vec3f(0.0), DIFFUSE);
         }
 
         fn intersect_sphere(
@@ -169,7 +154,6 @@ internal static class CornellBoxShaders
             radius: f32,
             albedo: vec3f,
             material: u32,
-            hit: ptr<function, Hit>,
         ) {
             let offset = ray.origin - center;
             let half_b = dot(offset, ray.direction);
@@ -180,28 +164,33 @@ internal static class CornellBoxShaders
             }
 
             let root = -half_b - sqrt(discriminant);
-            if (root > EPSILON && root < (*hit).position.w) {
+            if (root > EPSILON && root < closest.position.w) {
                 let position = ray.origin + ray.direction * root;
-                commit_hit(ray, root, normalize(position - center), albedo, vec3f(0.0), material, hit);
+                commit_hit(ray, root, normalize(position - center), albedo, vec3f(0.0), material);
             }
         }
 
         fn intersect_scene(ray: Ray) -> Hit {
-            var hit = Hit(
+            closest = Hit(
                 vec4f(0.0, 0.0, 0.0, 1e30),
                 vec4f(0.0),
                 vec4f(0.0),
                 vec4f(0.0),
             );
 
-            intersect_room(ray, &hit);
+            if (intersect_room(ray)) {
+                intersect_objects(ray);
+            }
+            return closest;
+        }
+
+        fn intersect_objects(ray: Ray) {
             intersect_box(
                 ray,
                 vec3f(-0.38, 0.34, 0.15),
                 vec3f(0.38, 0.34, 0.38),
                 -0.24,
                 vec3f(0.74, 0.70, 0.63),
-                &hit,
             );
             intersect_box(
                 ray,
@@ -209,7 +198,6 @@ internal static class CornellBoxShaders
                 vec3f(0.31, 0.69, 0.31),
                 0.30,
                 vec3f(0.70, 0.72, 0.69),
-                &hit,
             );
             intersect_sphere(
                 ray,
@@ -217,14 +205,12 @@ internal static class CornellBoxShaders
                 0.22,
                 vec3f(0.92, 0.76, 0.45),
                 MIRROR,
-                &hit,
             );
-            return hit;
         }
 
-        fn cosine_hemisphere(normal: vec3f, state: ptr<function, u32>) -> vec3f {
-            let first = random(state);
-            let second = random(state);
+        fn cosine_hemisphere(normal: vec3f) -> vec3f {
+            let first = random();
+            let second = random();
             let radius = sqrt(first);
             let angle = 2.0 * PI * second;
             let local = vec3f(radius * cos(angle), sqrt(max(0.0, 1.0 - first)), radius * sin(angle));
@@ -234,11 +220,11 @@ internal static class CornellBoxShaders
             return normalize(tangent * local.x + normal * local.y + bitangent * local.z);
         }
 
-        fn sample_direct_light(hit: Hit, state: ptr<function, u32>) -> vec3f {
+        fn sample_direct_light(hit: Hit) -> vec3f {
             let light_position = vec3f(
-                mix(-0.36, 0.36, random(state)),
+                mix(-0.36, 0.36, random()),
                 1.999,
-                mix(-0.42, 0.24, random(state)),
+                mix(-0.42, 0.24, random()),
             );
             let to_light = light_position - hit.position.xyz;
             let distance_squared = dot(to_light, to_light);
@@ -251,8 +237,9 @@ internal static class CornellBoxShaders
             }
 
             let shadow_ray = Ray(hit.position.xyz + hit.normal.xyz * EPSILON * 2.0, light_direction);
-            let blocker = intersect_scene(shadow_ray);
-            if (blocker.position.w < distance - 0.01) {
+            closest.position.w = distance - 0.01;
+            intersect_objects(shadow_ray);
+            if (closest.position.w < distance - 0.01) {
                 return vec3f(0.0);
             }
 
@@ -261,9 +248,9 @@ internal static class CornellBoxShaders
             return hit.albedo.xyz * light_emission * (surface_cosine * light_cosine * light_area / (PI * distance_squared));
         }
 
-        fn make_camera_ray(pixel: vec2u, state: ptr<function, u32>) -> Ray {
+        fn make_camera_ray(pixel: vec2u) -> Ray {
             let resolution = uniforms.resolution_frame_sample_count.xy;
-            let jitter = vec2f(random(state), random(state));
+            let jitter = vec2f(random(), random());
             let screen = ((vec2f(pixel) + jitter) / resolution) * 2.0 - vec2f(1.0);
             let camera_position = uniforms.camera_position_exposure.xyz;
             let forward = normalize(uniforms.camera_target_fov.xyz - camera_position);
@@ -279,8 +266,13 @@ internal static class CornellBoxShaders
 
             let aperture = uniforms.render_settings_presentation.y;
             let focus_distance = uniforms.render_settings_presentation.z;
-            let disk_radius = sqrt(random(state)) * aperture;
-            let disk_angle = random(state) * 2.0 * PI;
+            let radius_seed = random();
+            let angle_seed = random();
+            if (aperture <= 0.0) {
+                return Ray(camera_position, direction);
+            }
+            let disk_radius = sqrt(radius_seed) * aperture;
+            let disk_angle = angle_seed * 2.0 * PI;
             let lens_offset = right * (cos(disk_angle) * disk_radius) + up * (sin(disk_angle) * disk_radius);
             let focus_point = camera_position + direction * focus_distance;
             let origin = camera_position + lens_offset;
@@ -288,7 +280,7 @@ internal static class CornellBoxShaders
             return Ray(origin, direction);
         }
 
-        fn trace_path(initial_ray: Ray, state: ptr<function, u32>) -> vec3f {
+        fn trace_path(initial_ray: Ray) -> vec3f {
             var ray = initial_ray;
             var throughput = vec3f(1.0);
             var radiance = vec3f(0.0);
@@ -319,28 +311,36 @@ internal static class CornellBoxShaders
                     continue;
                 }
 
-                radiance += throughput * sample_direct_light(hit, state);
+                radiance += throughput * sample_direct_light(hit);
+                if (bounce + 1u >= bounce_limit) {
+                    break;
+                }
                 throughput *= hit.albedo.xyz;
                 previous_was_specular = false;
 
                 if (bounce >= 3u) {
                     let survival = clamp(max(max(throughput.r, throughput.g), throughput.b), 0.1, 0.95);
-                    if (random(state) > survival) {
+                    if (random() > survival) {
                         break;
                     }
                     throughput /= survival;
                 }
 
-                let direction = cosine_hemisphere(hit.normal.xyz, state);
+                let direction = cosine_hemisphere(hit.normal.xyz);
                 ray = Ray(hit.position.xyz + hit.normal.xyz * EPSILON * 2.0, direction);
             }
 
             return radiance;
         }
 
-        @fragment
-        fn path_main(input: VertexOutput) -> @location(0) vec4f {
-            let pixel = vec2u(input.position.xy);
+        @compute @workgroup_size(8, 8)
+        fn PathCompute(@builtin(global_invocation_id) id: vec3u) {
+            let pixel = id.xy;
+            let size = vec2u(uniforms.resolution_frame_sample_count.xy);
+            if (pixel.x >= size.x || pixel.y >= size.y) {
+                return;
+            }
+            let index = pixel.y * size.x + pixel.x;
             let frame = u32(uniforms.resolution_frame_sample_count.z);
             let sample_count = u32(uniforms.resolution_frame_sample_count.w);
             var sample_sum = vec3f(0.0);
@@ -349,18 +349,42 @@ internal static class CornellBoxShaders
                 if (sample >= sample_count) {
                     break;
                 }
-                var state = (pixel.x * 1973u + pixel.y * 9277u + frame * 26699u + sample * 17431u) | 1u;
-                let ray = make_camera_ray(pixel, &state);
-                sample_sum += trace_path(ray, &state);
+                rng = (pixel.x * 1973u + pixel.y * 9277u + frame * 26699u + sample * 17431u) | 1u;
+                let ray = make_camera_ray(pixel);
+                sample_sum += trace_path(ray);
             }
 
             let sample_average = sample_sum / f32(max(sample_count, 1u));
             var previous = vec3f(0.0);
             if (frame > 0u) {
-                previous = textureLoad(previous_accumulation, vec2i(pixel), 0).rgb;
+                previous = accumulation[index].rgb;
             }
             let accumulated = previous + (sample_average - previous) / f32(frame + 1u);
-            return vec4f(accumulated, 1.0);
+            accumulation[index] = vec4f(accumulated, 1.0);
+        }
+        """;
+
+    public const string Source = Uniforms + """
+        @group(0) @binding(0) var<storage, read> accumulation: array<vec4f>;
+
+        struct VertexOutput {
+            @builtin(position) position: vec4f,
+            @location(0) uv: vec4f,
+        }
+
+        @vertex
+        fn FullscreenVertex(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+            var positions = array<vec2f, 3>(
+                vec2f(-1.0, -1.0),
+                vec2f(3.0, -1.0),
+                vec2f(-1.0, 3.0),
+            );
+
+            var output: VertexOutput;
+            let position = positions[vertex_index];
+            output.position = vec4f(position, 0.0, 1.0);
+            output.uv = vec4f(position * 0.5 + vec2f(0.5), 0.0, 1.0);
+            return output;
         }
 
         fn aces_filmic(color: vec3f) -> vec3f {
@@ -370,9 +394,10 @@ internal static class CornellBoxShaders
         }
 
         @fragment
-        fn present_main(input: VertexOutput) -> @location(0) vec4f {
-            let pixel = vec2i(input.position.xy);
-            var color = textureLoad(previous_accumulation, pixel, 0).rgb;
+        fn PresentFragment(input: VertexOutput) -> @location(0) vec4f {
+            let pixel = vec2u(input.position.xy);
+            let width = u32(uniforms.resolution_frame_sample_count.x);
+            var color = accumulation[pixel.y * width + pixel.x].rgb;
             color = aces_filmic(color * uniforms.camera_position_exposure.w);
             if (uniforms.render_settings_presentation.w < 0.5) {
                 color = pow(color, vec3f(1.0 / 2.2));

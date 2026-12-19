@@ -13,9 +13,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsPackable>false</IsPackable>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj\**;obj_desktop\**;obj_browser\**;publish\**</DefaultItemExcludes>
-    <EnableSpirvCompilation>true</EnableSpirvCompilation>
-    <SpirvTargetEnvironment>vulkan1.2</SpirvTargetEnvironment>
-    <SpirvOptimizationLevel>3</SpirvOptimizationLevel>
+    <EnableSpirvCompilation>false</EnableSpirvCompilation>
   </PropertyGroup>
 
   <ItemGroup>

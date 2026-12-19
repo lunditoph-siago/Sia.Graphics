@@ -1,8 +1,8 @@
 using System.Reflection;
 using Sia;
 using Sia.Graphics.Text;
-using Sia.UI;
 using Sia.Reactive;
+using Sia.UI;
 using SiaReactive = Sia.Reactive.Reactive;
 using UiText = Sia.UI.Text;
 
@@ -21,6 +21,7 @@ internal sealed unsafe partial class CornellBoxApp
     private UiRenderer? _uiRenderer;
     private ReactiveMount<UiViewProps>? _uiMount;
     private bool _lockFocus = true;
+    private bool _showControls;
     private float _uiFontSize = 16f;
 
     private void InitializeUi()
@@ -66,8 +67,8 @@ internal sealed unsafe partial class CornellBoxApp
                 PositionType = PositionType.Absolute,
                 Left = Val.Px(18f),
                 Top = Val.Px(18f),
-                Width = Val.Px(430f),
-                Padding = UiRect.All(Val.Px(14f)),
+                Width = Val.Px(System.Math.Clamp(props.Viewport.Width - 36f, 160f, props.ShowControls ? 430f : 268f)),
+                Padding = UiRect.All(Val.Px(props.ShowControls ? 12f : 6f)),
                 Border = UiRect.All(Val.Px(1f)),
                 BorderRadius = BorderRadius.All(Val.Px(10f)),
                 FlexDirection = FlexDirection.Column,
@@ -78,15 +79,18 @@ internal sealed unsafe partial class CornellBoxApp
                 new BorderColor(new Color(0.24f, 0.31f, 0.43f, 1f)),
                 new ZIndex(1000)));
         var title = SiaReactive.Component(
-            RenderText,
-            new TextProps(
-                "title", 0, "Sia Graphics · UI Inspector", 22f, Color.White, assets, 34f));
+            RenderControl,
+            ControlProps.Button(props.App, ControlKind.Panel, "panel-toggle", 0,
+                props.ShowControls ? "-  Cornell Box · Hide controls" : "+  Cornell Box · Controls",
+                s_ControlColor, assets));
+        var shaderSummary = FormatShaderBackend(props.ShaderBackend);
         var status = SiaReactive.Component(
             RenderText,
             new TextProps(
                 "status", 1,
-                $"{props.SampleCount:N0} spp · {props.FramebufferWidth} × {props.FramebufferHeight}",
+                $"{props.SampleCount:N0} spp · {props.FramebufferWidth} × {props.FramebufferHeight} · {shaderSummary}",
                 14f, s_MutedTextColor, assets, null));
+        if (!props.ShowControls) return SiaReactive.Group(root, panel, title, status);
         var preview = SiaReactive.Component(
             RenderText,
             new TextProps(
@@ -130,10 +134,23 @@ internal sealed unsafe partial class CornellBoxApp
                 props.App, ControlKind.FontSize, "font-size", 8,
                 $"Font size / 字号    {props.FontSize:0}",
                 props.FontSize, 12f, 28f, 1f, assets));
+        var shader = SiaReactive.Component(
+            RenderControl,
+            ControlProps.Button(
+                props.App, ControlKind.Shader, "shader", 9,
+                props.ShaderBackend != props.RequestedBackend
+                    ? $"Preparing {FormatShaderBackend(props.RequestedBackend)}…"
+                    : props.ShaderBackend switch {
+                        ShaderBackend.CSharp => "Shader [M]    C# IL → WGSL",
+                        ShaderBackend.Spirv => "Shader [M]    C# IL → SPIR-V → WGSL",
+                        _ => "Shader [M]    Handwritten WGSL",
+                    },
+                s_AccentColor,
+                assets));
         var lockFocus = SiaReactive.Component(
             RenderControl,
             ControlProps.Button(
-                props.App, ControlKind.LockFocus, "lock-focus", 9,
+                props.App, ControlKind.LockFocus, "lock-focus", 10,
                 props.LockFocus
                     ? "[x] Dolly follows focus / 焦距跟随"
                     : "[ ] Dolly follows focus / 焦距跟随",
@@ -142,13 +159,13 @@ internal sealed unsafe partial class CornellBoxApp
         var reset = SiaReactive.Component(
             RenderControl,
             ControlProps.Button(
-                props.App, ControlKind.Reset, "reset", 10,
+                props.App, ControlKind.Reset, "reset", 11,
                 "Reset renderer / 重置渲染",
                 new Color(0.48f, 0.18f, 0.22f, 1f),
                 assets));
         return SiaReactive.Group(
             root, panel, title, status, preview,
-            exposure, samples, bounces, aperture, focus, fontSize, lockFocus, reset);
+            exposure, samples, bounces, aperture, focus, fontSize, shader, lockFocus, reset);
     }
 
     private static ReactiveNode RenderControl(in ControlProps props, ref Hooks hooks)
@@ -277,6 +294,9 @@ internal sealed unsafe partial class CornellBoxApp
     private UiViewProps CreateUiProps(Size viewport) => new(
         this,
         viewport,
+        _showControls,
+        _shaderBackend,
+        _requestedBackend,
         _frameIndex * (uint)_samplesPerFrame,
         _framebufferWidth,
         _framebufferHeight,
@@ -293,7 +313,7 @@ internal sealed unsafe partial class CornellBoxApp
         switch (kind) {
             case ControlKind.Exposure:
                 _exposure = value;
-                break;
+                return;
             case ControlKind.Samples:
                 _samplesPerFrame = (int)value;
                 break;
@@ -308,7 +328,7 @@ internal sealed unsafe partial class CornellBoxApp
                 break;
             case ControlKind.FontSize:
                 _uiFontSize = value;
-                break;
+                return;
             default:
                 return;
         }
@@ -317,6 +337,14 @@ internal sealed unsafe partial class CornellBoxApp
 
     private void ActivateUiControl(ControlKind kind)
     {
+        if (kind == ControlKind.Panel) {
+            _showControls = !_showControls;
+            return;
+        }
+        if (kind == ControlKind.Shader) {
+            CycleShaderBackend();
+            return;
+        }
         if (kind == ControlKind.LockFocus) {
             _lockFocus = !_lockFocus;
             return;
@@ -386,6 +414,9 @@ internal sealed unsafe partial class CornellBoxApp
     private readonly record struct UiViewProps(
         CornellBoxApp App,
         Size Viewport,
+        bool ShowControls,
+        ShaderBackend ShaderBackend,
+        ShaderBackend RequestedBackend,
         uint SampleCount,
         int FramebufferWidth,
         int FramebufferHeight,
@@ -448,12 +479,14 @@ internal sealed unsafe partial class CornellBoxApp
 
     private enum ControlKind
     {
+        Panel,
         Exposure,
         Samples,
         Bounces,
         Aperture,
         Focus,
         FontSize,
+        Shader,
         LockFocus,
         Reset
     }

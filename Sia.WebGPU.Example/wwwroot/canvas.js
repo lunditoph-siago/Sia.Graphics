@@ -77,6 +77,7 @@ const inputKinds = {
     repeat: 7,
     keyup: 8,
     text: 9,
+    shader: 10,
 };
 export function createCanvas(renderScale = () => 1) {
     const container = document.getElementById("canvas-host");
@@ -100,6 +101,7 @@ export function createCanvas(renderScale = () => 1) {
     const send = (kind, x = 0, y = 0, code = 0, mods = 0) => {
         if (!state.stopped) state.frame.push(inputKinds[kind], x, y, code, mods);
     };
+    state.shaderChanged = () => send("shader");
     const button = (value) => (value === 1 ? 2 : value === 2 ? 1 : value);
     const release = () => {
         for (const code of state.keys) send("keyup", 0, 0, code);

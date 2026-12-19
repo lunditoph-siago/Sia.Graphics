@@ -17,11 +17,16 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
     private const int k_InitialWidth = 1280;
     private const int k_InitialHeight = 720;
     private const int k_UniformSize = 64;
-    private bool _useSpirvShaders = false;
-    private uint UniformBinding => _useSpirvShaders ? 1u : 0u;
-    private uint TextureBinding => _useSpirvShaders ? 0u : 1u;
-    private const WGPUTextureFormat k_AccumulationFormat = WGPUTextureFormat.RGBA16Float;
-    private readonly WgpuHandle<WGPUTexture>[] _accumulationTextures = new WgpuHandle<WGPUTexture>[2];
+    private const int k_InFlight = 2;
+
+    private readonly Queue<Task> _frames = new(k_InFlight);
+    private readonly byte[][] _parameters = Enumerable.Range(0, k_InFlight)
+        .Select(static _ => new byte[k_UniformSize]).ToArray();
+    private int _parameterIndex;
+    private ulong _accumulationSize;
+    private ulong _maxPixels;
+    private WgpuHandle<WGPUBuffer> _accumulation;
+    private WgpuHandle<WGPUBindGroup> _presentationGroup;
     private readonly HashSet<Key> _downKeys = [];
     private readonly HashSet<Key> _pressedKeys = [];
 
@@ -36,14 +41,9 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
     private WgpuHandle<WGPUBuffer> _uniformBuffer;
     private WgpuHandle<WGPUBindGroupLayout> _bindGroupLayout;
     private WgpuHandle<WGPUPipelineLayout> _pipelineLayout;
-    private WgpuHandle<WGPURenderPipeline> _pathPipeline;
-    private WgpuHandle<WGPURenderPipeline> _presentationPipeline;
     private WGPUTextureFormat _surfaceFormat;
-    private WGPUCompositeAlphaMode _alphaMode;
-    private WGPUPresentMode _presentMode;
     private int _framebufferWidth;
     private int _framebufferHeight;
-    private int _readIndex;
     private uint _frameIndex;
     private WgpuRenderTarget? _target;
     private bool _disposed;
@@ -65,7 +65,7 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
 
         Console.WriteLine("Cornell Box path tracer controls:");
         Console.WriteLine("  arrows orbit | W/S dolly | -/= exposure | [/] samples");
-        Console.WriteLine("  ,/. bounces | O/P aperture | R reset | Esc close");
+        Console.WriteLine("  ,/. bounces | O/P aperture | M shader | R reset | Esc close");
 
         var clock = Stopwatch.StartNew();
         var previousTime = clock.Elapsed.TotalSeconds;
@@ -79,14 +79,14 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
 
             HandleInput(deltaTime);
             UpdateUi();
+            Wgpu.ProcessEvents(_instance);
             if (!ResizeIfNeeded()) {
                 Thread.Sleep(16);
                 continue;
             }
 
-            RenderFrame();
-            Wgpu.ProcessEvents(_instance);
-            UpdateWindowTitle(currentTime);
+            if (RenderFrame()) UpdateWindowTitle(currentTime);
+            else Thread.Sleep(1);
         }
     }
 
@@ -107,15 +107,18 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
 
         var surfaceInfo = GetSurfaceInfo(_surface, _adapter);
         _surfaceFormat = surfaceInfo.Format;
-        _alphaMode = surfaceInfo.AlphaMode;
-        _presentMode = surfaceInfo.PresentMode;
 
         _device = Wgpu.RequestDevice(_adapter);
         _queue = Wgpu.GetQueue(_device);
-        _target = WgpuRenderTarget.FromSurface(_device, _queue, _surface, _surfaceFormat, _alphaMode, _presentMode);
+        _target = WgpuRenderTarget.FromSurface(
+            _device, _queue, _surface, _surfaceFormat, surfaceInfo.AlphaMode, surfaceInfo.PresentMode);
 
         CreateUniformBuffer();
-        CreatePipelines();
+        CreatePipelineLayout();
+        InitializeShaders(
+            File.ReadAllBytes(typeof(CornellBoxApp).Assembly.Location),
+            File.ReadAllBytes(typeof(Sia.Shader.Gpu).Assembly.Location),
+            ShaderBackend.CSharp);
         InitializeUi();
         InitializeRenderGraph();
         ResizeIfNeeded(force: true);
@@ -249,6 +252,9 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
 
     private void CreateUniformBuffer()
     {
+        var limits = Wgpu.GetLimits(_device);
+        _maxPixels = System.Math.Min(limits.MaxStorageBufferBindingSize, limits.MaxBufferSize) / 16;
+        if (_maxPixels == 0) throw new NotSupportedException("The adapter does not support storage buffers.");
         var descriptor = new WGPUBufferDescriptor {
             NextInChain = null,
             Label = default,
@@ -259,38 +265,24 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
         _uniformBuffer = Wgpu.CreateBuffer(_device, in descriptor);
     }
 
-    private void CreatePipelines()
+    private void CreatePipelineLayout()
     {
         var entries = stackalloc WGPUBindGroupLayoutEntry[2];
         entries[0] = new WGPUBindGroupLayoutEntry {
-            NextInChain = null,
-            Binding = UniformBinding,
+            Binding = 0,
             Visibility = WGPUShaderStage.Fragment,
-            BindingArraySize = 0,
             Buffer = new WGPUBufferBindingLayout {
-                NextInChain = null,
-                Type = WGPUBufferBindingType.Uniform,
-                HasDynamicOffset = 0,
-                MinBindingSize = k_UniformSize,
+                Type = WGPUBufferBindingType.ReadOnlyStorage,
+                MinBindingSize = 16,
             },
-            Sampler = default,
-            Texture = default,
-            StorageTexture = default,
         };
         entries[1] = new WGPUBindGroupLayoutEntry {
-            NextInChain = null,
-            Binding = TextureBinding,
+            Binding = 1,
             Visibility = WGPUShaderStage.Fragment,
-            BindingArraySize = 0,
-            Buffer = default,
-            Sampler = default,
-            Texture = new WGPUTextureBindingLayout {
-                NextInChain = null,
-                SampleType = WGPUTextureSampleType.UnfilterableFloat,
-                ViewDimension = WGPUTextureViewDimension._2D,
-                Multisampled = 0,
+            Buffer = new WGPUBufferBindingLayout {
+                Type = WGPUBufferBindingType.Uniform,
+                MinBindingSize = k_UniformSize,
             },
-            StorageTexture = default,
         };
 
         var bindGroupLayoutDescriptor = new WGPUBindGroupLayoutDescriptor {
@@ -311,35 +303,6 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
             ImmediateSize = 0,
         };
         _pipelineLayout = Wgpu.CreatePipelineLayout(_device, in pipelineLayoutDescriptor);
-
-#if BROWSER
-        if (_useSpirvShaders) {
-            CreateSpirvPipelines(_spirvShaderAssets
-                ?? throw new InvalidOperationException("SPIR-V shader assets were not loaded."));
-            return;
-        }
-#endif
-        var shader = Wgpu.CreateWgslShaderModule(
-            _device,
-            CornellBoxShaders.Source,
-            "Cornell Box path tracer");
-        try {
-            _pathPipeline = CreateRenderPipeline(
-                shader,
-                "vs_main",
-                shader,
-                "path_main",
-                k_AccumulationFormat);
-            _presentationPipeline = CreateRenderPipeline(
-                shader,
-                "vs_main",
-                shader,
-                "present_main",
-                _surfaceFormat);
-        }
-        finally {
-            Wgpu.Release(ref shader);
-        }
     }
 
     private WgpuHandle<WGPURenderPipeline> CreateRenderPipeline(
@@ -406,14 +369,17 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
         if (size.Width <= 0 || size.Height <= 0) {
             return false;
         }
-        if (!force && size.Width == _framebufferWidth && size.Height == _framebufferHeight) {
+        var scale = System.Math.Min(1d, System.Math.Sqrt(_maxPixels / ((double)size.Width * size.Height)));
+        var width = System.Math.Max(1, (int)(size.Width * scale));
+        var height = System.Math.Max(1, (int)(size.Height * scale));
+        if (!force && width == _framebufferWidth && height == _framebufferHeight) {
             return true;
         }
 
-        ReleaseSamplingBindGroups();
+        if (!RetireFrames(drain: true)) return false;
         ReleaseAccumulationResources();
-        _framebufferWidth = size.Width;
-        _framebufferHeight = size.Height;
+        _framebufferWidth = width;
+        _framebufferHeight = height;
 
         CreateAccumulationResources();
         ResetAccumulation();
@@ -422,76 +388,50 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
 
     private void CreateAccumulationResources()
     {
-        var textureDescriptor = new WGPUTextureDescriptor {
-            NextInChain = null,
-            Label = default,
-            Usage = WGPUTextureUsage.TextureBinding | WGPUTextureUsage.RenderAttachment,
-            Dimension = WGPUTextureDimension._2D,
-            Size = new WGPUExtent3D {
-                Width = (uint)_framebufferWidth,
-                Height = (uint)_framebufferHeight,
-                DepthOrArrayLayers = 1,
-            },
-            Format = k_AccumulationFormat,
-            MipLevelCount = 1,
-            SampleCount = 1,
-            ViewFormatCount = 0,
-            ViewFormats = null,
-        };
+        _accumulationSize = checked((ulong)_framebufferWidth * (ulong)_framebufferHeight * 16);
+        var descriptor = WGPUBufferDescriptor.Default;
+        descriptor.Usage = WGPUBufferUsage.Storage;
+        descriptor.Size = _accumulationSize;
+        _accumulation = Wgpu.CreateBuffer(_device, in descriptor);
 
-        for (var index = 0; index < 2; index++) {
-            _accumulationTextures[index] = Wgpu.CreateTexture(_device, in textureDescriptor);
-        }
-    }
-
-    private WgpuHandle<WGPUBindGroup> CreateSamplingBindGroup(
-        WgpuHandle<WGPUTextureView> textureView)
-    {
         var entries = stackalloc WGPUBindGroupEntry[2];
         entries[0] = new WGPUBindGroupEntry {
-            NextInChain = null,
-            Binding = UniformBinding,
-            Buffer = Pointer(_uniformBuffer),
-            Offset = 0,
-            Size = k_UniformSize,
-            Sampler = null,
-            TextureView = null,
+            Binding = 0, Buffer = Pointer(_accumulation), Size = _accumulationSize,
         };
         entries[1] = new WGPUBindGroupEntry {
-            NextInChain = null,
-            Binding = TextureBinding,
-            Buffer = null,
-            Offset = 0,
-            Size = 0,
-            Sampler = null,
-            TextureView = Pointer(textureView),
+            Binding = 1, Buffer = Pointer(_uniformBuffer), Size = k_UniformSize,
         };
-        var descriptor = new WGPUBindGroupDescriptor {
-            NextInChain = null,
-            Label = default,
-            Layout = Pointer(_bindGroupLayout),
-            EntryCount = 2,
-            Entries = entries,
-        };
-        return Wgpu.CreateBindGroup(_device, in descriptor);
+        var group = WGPUBindGroupDescriptor.Default;
+        group.Layout = Pointer(_bindGroupLayout);
+        group.EntryCount = 2;
+        group.Entries = entries;
+        _presentationGroup = Wgpu.CreateBindGroup(_device, in group);
     }
 
-    private void RenderFrame()
+    private bool RetireFrames(bool drain)
     {
-        if (!_target!.TryAcquireFrame(_framebufferWidth, _framebufferHeight, out var output)) return;
+        while (_frames.TryPeek(out var frame) && frame.IsCompleted)
+            _frames.Dequeue().GetAwaiter().GetResult();
+        return drain ? _frames.Count == 0 : _frames.Count < k_InFlight;
+    }
+
+    private bool RenderFrame()
+    {
+        if (!UpdateShaders() || !RetireFrames(drain: false) ||
+            !_target!.TryAcquireFrame(_framebufferWidth, _framebufferHeight, out var output)) return false;
         using (output) {
-            WriteUniforms();
-            var writeIndex = 1 - _readIndex;
-            UpdateRenderGraph(output.Texture, writeIndex);
+            var frame = _activePipeline!.SubmitAsync();
+            if (frame.IsCompleted) frame.GetAwaiter().GetResult();
+            else _frames.Enqueue(frame);
+            UpdateRenderGraph(output.Texture);
             _renderGraphWorld!.ExecuteWgpuRenderGraph();
-            EndSamplingBindGroupFrame();
             output.Present();
-            _readIndex = writeIndex;
             _frameIndex++;
         }
+        return true;
     }
 
-    private void WriteUniforms()
+    private ReadOnlyMemory<byte> GetUniforms()
     {
         var target = new Vector3(0.0f, 0.96f, 0.0f);
         var horizontalDistance = MathF.Cos(_cameraPitch) * _cameraDistance;
@@ -514,7 +454,10 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
                 _focusDistance,
                 IsSrgb(_surfaceFormat) ? 1.0f : 0.0f),
         };
-        Wgpu.WriteBuffer(_queue, _uniformBuffer, 0, [uniforms]);
+        var bytes = _parameters[_parameterIndex];
+        _parameterIndex = (_parameterIndex + 1) % k_InFlight;
+        MemoryMarshal.Write(bytes, in uniforms);
+        return bytes;
     }
 
     private void HandleInput(float deltaTime)
@@ -526,6 +469,11 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
         if (UiCapturesKeyboard()) {
             _downKeys.Clear();
             _pressedKeys.Clear();
+        }
+
+        if (Pressed(Key.M)) {
+            CycleShaderBackend();
+            return;
         }
 
         var cameraChanged = false;
@@ -620,15 +568,30 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
 
         _lastTitleUpdate = currentTime;
         SetWindowTitle(
-            $"Cornell Box · {_frameIndex * (uint)_samplesPerFrame:N0} spp · "
+            $"Cornell Box · {FormatShaderBackend(_shaderBackend)} · {_frameIndex * (uint)_samplesPerFrame:N0} spp · "
                 + $"{_maxBounces} bounces · exposure {_exposure:0.0} · aperture {_aperture:0.000}");
+    }
+
+    private void DrainInFlightFrames()
+    {
+#if !BROWSER
+        while (_frames.TryPeek(out var pending)) {
+            while (!pending.IsCompleted) {
+                Wgpu.ProcessEvents(_instance);
+                Thread.Yield();
+            }
+            _frames.Dequeue().GetAwaiter().GetResult();
+        }
+#endif
     }
 
     private void ReleaseAccumulationResources()
     {
-        for (var index = 0; index < 2; index++) {
-            Wgpu.Release(ref _accumulationTextures[index]);
-        }
+        foreach (var pipeline in _pipelines.Values) pipeline.Dispose();
+        _pipelines.Clear();
+        _activePipeline = null;
+        Wgpu.Release(ref _presentationGroup);
+        Wgpu.Release(ref _accumulation);
     }
 
     public void Dispose()
@@ -637,12 +600,11 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
             return;
         }
         _disposed = true;
+        DrainInFlightFrames();
 
         ReleaseAccumulationResources();
         DisposeRenderGraph();
         DisposeUi();
-        Wgpu.Release(ref _presentationPipeline);
-        Wgpu.Release(ref _pathPipeline);
         Wgpu.Release(ref _pipelineLayout);
         Wgpu.Release(ref _bindGroupLayout);
         Wgpu.Release(ref _uniformBuffer);

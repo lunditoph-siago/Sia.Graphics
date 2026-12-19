@@ -67,6 +67,7 @@ window.addEventListener("unhandledrejection", (e) => {
 try {
     if (!navigator.gpu)
         throw new Error("WebGPU is unavailable. Use a browser and device with WebGPU support.");
+    dotnet.withConfig({ pthreadPoolInitialSize: 12 });
     dotnet.withModuleConfig({ onDownloadResourceProgress: ui.callbacks.onProgress });
     const { runMain, Module, setModuleImports } = await dotnet.create();
 

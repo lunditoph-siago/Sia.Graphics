@@ -1,20 +1,18 @@
 using Sia;
+using Sia.Graphics.Compute;
 using Sia.Graphics.Reactive;
-using Sia.UI;
 using Sia.Reactive;
 using Sia.RenderGraph;
-using Sia.WebGPU;
+using Sia.UI;
 using SiaReactive = Sia.Reactive.Reactive;
 
 namespace Sia.WebGPU.Example;
 
 internal sealed unsafe partial class CornellBoxApp
 {
-    private static readonly RenderGraphTextureKey s_AccumReadKey = new("accum-read");
-    private static readonly RenderGraphTextureKey s_AccumWriteKey = new("accum-write");
+    private static readonly RenderGraphBufferKey s_AccumulationKey = new("accumulation");
     private static readonly RenderGraphTextureKey s_SurfaceKey = new("surface");
     private static readonly RenderGraphBufferKey s_UniformsKey = new("uniforms");
-    private static readonly RenderGraphPassKey s_PathPassKey = new("path");
     private static readonly RenderGraphPassKey s_PresentPassKey = new("present");
     private static readonly RenderGraphPassKey s_UiPassKey = new("ui");
 
@@ -22,29 +20,49 @@ internal sealed unsafe partial class CornellBoxApp
     private WgpuRenderGraphRegistry? _renderGraph;
     private ReactiveMount<RenderGraphProps>? _renderGraphMount;
 
-    private WgpuReactiveRenderGraphPassHandler? _pathPassHandler;
     private WgpuReactiveRenderGraphPassHandler? _presentPassHandler;
+    private RenderGraphBufferHandle _pathUniforms;
 
-    private readonly Dictionary<WgpuHandle<WGPUTextureView>, WgpuHandle<WGPUBindGroup>>
-        _samplingBindGroups = [];
-    private readonly HashSet<WgpuHandle<WGPUTextureView>> _samplingBindGroupsUsedThisFrame = [];
+    private void PreparePathTracer()
+    {
+        var graph = new ComputeGraph();
+        var accumulation = graph.ImportBuffer(
+            new("accumulation", _accumulationSize, RenderGraphBufferUsage.Storage));
+        _pathUniforms = graph.ImportBuffer(
+            new("uniforms", k_UniformSize, RenderGraphBufferUsage.Uniform));
+        _pathDispatch = graph.Dispatch(_pathShader.Kernel, accumulation, _pathUniforms);
+        graph.Export(accumulation, RenderGraphBufferUsage.Storage);
+
+        var imports = new Dictionary<RenderGraphBufferHandle, WgpuHandle<WGPUBuffer>> {
+            [accumulation] = _accumulation,
+            [_pathUniforms] = _uniformBuffer,
+        };
+        _pathProgram = new(_device, _queue, graph.Compile(), [_pathShader], k_InFlight, imports);
+    }
+
+    private void DispatchPathTracer(ComputeBatch batch)
+    {
+        batch.Upload(_pathUniforms, GetUniforms());
+        var group = _pathShader.WorkgroupSize;
+        batch.SetWorkgroups(_pathDispatch,
+            ((uint)_framebufferWidth + group.X - 1) / group.X,
+            ((uint)_framebufferHeight + group.Y - 1) / group.Y);
+    }
 
     private void InitializeRenderGraph()
     {
         _renderGraphWorld = new World();
         _renderGraph = _renderGraphWorld.ConfigureWgpuRenderGraph(_device, _queue);
-        _pathPassHandler = ExecutePathPass;
         _presentPassHandler = ExecutePresentPass;
     }
 
-    private void UpdateRenderGraph(WgpuHandle<WGPUTexture> surfaceTexture, int writeIndex)
+    private void UpdateRenderGraph(WgpuHandle<WGPUTexture> surfaceTexture)
     {
         var props = new RenderGraphProps(
             this,
             _framebufferWidth,
             _framebufferHeight,
-            _accumulationTextures[_readIndex],
-            _accumulationTextures[writeIndex],
+            _accumulation,
             surfaceTexture);
 
         if (_renderGraphMount is not { } mount) {
@@ -60,16 +78,9 @@ internal sealed unsafe partial class CornellBoxApp
     {
         var registry = props.App._renderGraph!;
 
-        var accumulationDescriptor = new RenderGraphTextureDescriptor(
-            "accumulation",
-            (RenderGraphTextureFormat)(int)k_AccumulationFormat,
-            (uint)props.FramebufferWidth,
-            (uint)props.FramebufferHeight,
-            usage: RenderGraphTextureUsage.RenderAttachment | RenderGraphTextureUsage.TextureBinding);
-        hooks.UseImportedRenderGraphTexture(registry, s_AccumReadKey, accumulationDescriptor);
-        hooks.UseImportedRenderGraphTextureBinding(registry, s_AccumReadKey, props.ReadTexture);
-        hooks.UseImportedRenderGraphTexture(registry, s_AccumWriteKey, accumulationDescriptor);
-        hooks.UseImportedRenderGraphTextureBinding(registry, s_AccumWriteKey, props.WriteTexture);
+        hooks.UseImportedRenderGraphBuffer(registry, s_AccumulationKey,
+            new("accumulation", props.App._accumulationSize, RenderGraphBufferUsage.Storage));
+        hooks.UseImportedRenderGraphBufferBinding(registry, s_AccumulationKey, props.Accumulation);
 
         var surfaceDescriptor = new RenderGraphTextureDescriptor(
             "surface",
@@ -85,9 +96,6 @@ internal sealed unsafe partial class CornellBoxApp
             new RenderGraphBufferDescriptor("uniforms", k_UniformSize, RenderGraphBufferUsage.Uniform));
         hooks.UseImportedRenderGraphBufferBinding(registry, s_UniformsKey, props.App._uniformBuffer);
 
-        hooks.UseRenderGraphPass(registry, s_PathPassKey, "path", DeclarePathPass);
-        hooks.UseWgpuRenderGraphPassHandler(registry, s_PathPassKey, props.App._pathPassHandler!);
-
         hooks.UseRenderGraphPass(registry, s_PresentPassKey, "present", DeclarePresentPass);
         hooks.UseWgpuRenderGraphPassHandler(registry, s_PresentPassKey, props.App._presentPassHandler!);
 
@@ -101,82 +109,19 @@ internal sealed unsafe partial class CornellBoxApp
         return SiaReactive.None;
     }
 
-    private static void DeclarePathPass(RenderGraphPassDeclarationBuilder pass) => pass
-        .Read(s_UniformsKey, RenderGraphBufferUsage.Uniform)
-        .Read(s_AccumReadKey, RenderGraphTextureUsage.TextureBinding)
-        .Write(s_AccumWriteKey, RenderGraphTextureUsage.RenderAttachment);
-
     private static void DeclarePresentPass(RenderGraphPassDeclarationBuilder pass) => pass
         .Read(s_UniformsKey, RenderGraphBufferUsage.Uniform)
-        .Read(s_AccumWriteKey, RenderGraphTextureUsage.TextureBinding)
+        .Read(s_AccumulationKey, RenderGraphBufferUsage.Storage)
         .Write(s_SurfaceKey, RenderGraphTextureUsage.RenderAttachment);
-
-    private static readonly WGPUColor s_BlackClear = new() { R = 0.0, G = 0.0, B = 0.0, A = 1.0 };
-
-    private void ExecutePathPass(WgpuReactiveRenderGraphPassContext context)
-    {
-        var source = context.GetTextureView(s_AccumReadKey);
-        var renderPass = context.GetOrBeginRenderPass(
-            new WgpuReactiveRenderGraphColorAttachment(
-                s_AccumWriteKey, WGPULoadOp.Clear, ClearValue: s_BlackClear));
-        DrawFullscreenTriangle(renderPass, _pathPipeline, source);
-    }
 
     private void ExecutePresentPass(WgpuReactiveRenderGraphPassContext context)
     {
-        var source = context.GetTextureView(s_AccumWriteKey);
         var renderPass = context.GetOrBeginRenderPass(
             new WgpuReactiveRenderGraphColorAttachment(
-                s_SurfaceKey, WGPULoadOp.Clear, ClearValue: s_BlackClear, Cacheable: false));
-        DrawFullscreenTriangle(renderPass, _presentationPipeline, source);
-    }
-
-    private void DrawFullscreenTriangle(
-        WgpuHandle<WGPURenderPassEncoder> renderPass,
-        WgpuHandle<WGPURenderPipeline> pipeline,
-        WgpuHandle<WGPUTextureView> source)
-    {
-        var bindGroup = GetOrCreateSamplingBindGroup(source);
-        Wgpu.SetRenderPipeline(renderPass, pipeline);
-        Wgpu.SetBindGroup(renderPass, 0, bindGroup);
+                s_SurfaceKey, WGPULoadOp.Clear, ClearValue: new WGPUColor { A = 1.0 }, Cacheable: false));
+        Wgpu.SetRenderPipeline(renderPass, _presentationPipeline);
+        Wgpu.SetBindGroup(renderPass, 0, _presentationGroup);
         Wgpu.Draw(renderPass, 3);
-    }
-
-    private WgpuHandle<WGPUBindGroup> GetOrCreateSamplingBindGroup(
-        WgpuHandle<WGPUTextureView> source)
-    {
-        _samplingBindGroupsUsedThisFrame.Add(source);
-        if (_samplingBindGroups.TryGetValue(source, out var bindGroup)) {
-            return bindGroup;
-        }
-
-        bindGroup = CreateSamplingBindGroup(source);
-        _samplingBindGroups.Add(source, bindGroup);
-        return bindGroup;
-    }
-
-    private void EndSamplingBindGroupFrame()
-    {
-        if (_samplingBindGroupsUsedThisFrame.Count < _samplingBindGroups.Count) {
-            foreach (var key in _samplingBindGroups.Keys
-                .Except(_samplingBindGroupsUsedThisFrame).ToArray()) {
-                var bindGroup = _samplingBindGroups[key];
-                Wgpu.Release(ref bindGroup);
-                _samplingBindGroups.Remove(key);
-            }
-        }
-
-        _samplingBindGroupsUsedThisFrame.Clear();
-    }
-
-    private void ReleaseSamplingBindGroups()
-    {
-        foreach (var key in _samplingBindGroups.Keys.ToArray()) {
-            var bindGroup = _samplingBindGroups[key];
-            Wgpu.Release(ref bindGroup);
-        }
-        _samplingBindGroups.Clear();
-        _samplingBindGroupsUsedThisFrame.Clear();
     }
 
     private void DisposeRenderGraph()
@@ -188,15 +133,12 @@ internal sealed unsafe partial class CornellBoxApp
         _renderGraphMount = null;
         _renderGraph = null;
         _renderGraphWorld = null;
-
-        ReleaseSamplingBindGroups();
     }
 
     private readonly record struct RenderGraphProps(
         CornellBoxApp App,
         int FramebufferWidth,
         int FramebufferHeight,
-        WgpuHandle<WGPUTexture> ReadTexture,
-        WgpuHandle<WGPUTexture> WriteTexture,
+        WgpuHandle<WGPUBuffer> Accumulation,
         WgpuHandle<WGPUTexture> SurfaceTexture);
 }

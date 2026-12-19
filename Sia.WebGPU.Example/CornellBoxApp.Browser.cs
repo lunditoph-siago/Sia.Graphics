@@ -7,8 +7,6 @@ namespace Sia.WebGPU.Example;
 #if BROWSER
 internal sealed partial class CornellBoxApp
 {
-    private const string k_ShaderAssetRoot = "spirv/Sia.WebGPU.Example.";
-    private SpirvShaderAssets? _spirvShaderAssets;
     private double? _previousAnimationFrameTime;
 
     public async Task RunAsync()
@@ -19,7 +17,12 @@ internal sealed partial class CornellBoxApp
         Console.WriteLine("  arrows orbit | W/S dolly | -/= exposure | [/] samples");
         Console.WriteLine("  ,/. bounces | O/P aperture | R reset | Esc close");
 
-        await RunCanvasLoopAsync();
+        try {
+            await RunCanvasLoopAsync();
+        }
+        finally {
+            await Task.WhenAll(_frames);
+        }
     }
 
     private bool RenderAnimationFrame(double timestampMilliseconds)
@@ -73,10 +76,18 @@ internal sealed partial class CornellBoxApp
         _surfaceFormat = _target.Format;
         ApplyCanvasFrame(dimensions);
 
-        _useSpirvShaders = GetShaderFormat() == "spirv";
-        if (_useSpirvShaders) _spirvShaderAssets = await LoadSpirvShaderAssetsAsync();
+        var backend = ShaderBackend.Wgsl;
+        if (GetShaderFormat() == "spirv") {
+            const string root = "spirv/Sia.WebGPU.Example.";
+            var assets = await Task.WhenAll(
+                LoadAssetAsync(root + "CornellBoxRasterShaders.FullscreenVertex.spv"),
+                LoadAssetAsync(root + "CornellBoxPathTracerShaders.PathCompute.spv"),
+                LoadAssetAsync(root + "CornellBoxPathTracerShaders.PresentFragment.spv"));
+            _spirvAssets = new(assets[0], assets[1], assets[2]);
+            backend = ShaderBackend.Spirv;
+        }
         CreateUniformBuffer();
-        CreatePipelines();
+        CreatePipelines(backend);
         InitializeUi();
         InitializeRenderGraph();
         ResizeIfNeeded(force: true);
@@ -91,48 +102,11 @@ internal sealed partial class CornellBoxApp
         return await request;
     }
 
-    private static async Task<SpirvShaderAssets> LoadSpirvShaderAssetsAsync()
-    {
-        Console.WriteLine("Loading generated C# SPIR-V shader assets.");
-        var assets = await Task.WhenAll(
-            LoadSpirvAssetAsync(
-                $"{k_ShaderAssetRoot}CornellBoxRasterShaders.FullscreenVertex.spv"),
-            LoadSpirvAssetAsync(
-                $"{k_ShaderAssetRoot}CornellBoxPathTracerShaders.PathFragment.spv"),
-            LoadSpirvAssetAsync(
-                $"{k_ShaderAssetRoot}CornellBoxPathTracerShaders.PresentFragment.spv"));
-        return new SpirvShaderAssets(assets[0], assets[1], assets[2]);
-    }
-
-    private static async Task<byte[]> LoadSpirvAssetAsync(string path) =>
+    private static async Task<byte[]> LoadAssetAsync(string path) =>
         Convert.FromBase64String(await LoadBinaryBase64(path));
 
     [JSImport("loadBinaryBase64", "main.js")]
     private static partial Task<string> LoadBinaryBase64(string path);
-
-    private sealed record SpirvShaderAssets(
-        byte[] FullscreenVertex,
-        byte[] PathFragment,
-        byte[] PresentFragment);
-
-    private void CreateSpirvPipelines(SpirvShaderAssets shaders)
-    {
-        WgpuHandle<WGPUShaderModule> vertex = default, path = default, present = default;
-        try {
-            vertex = Wgpu.CreateSpirvShaderModule(_device, shaders.FullscreenVertex, "C# fullscreen vertex");
-            path = Wgpu.CreateSpirvShaderModule(_device, shaders.PathFragment, "C# path fragment");
-            present = Wgpu.CreateSpirvShaderModule(_device, shaders.PresentFragment, "C# present fragment");
-            _pathPipeline = CreateRenderPipeline(
-                vertex, "FullscreenVertex", path, "PathFragment", k_AccumulationFormat);
-            _presentationPipeline = CreateRenderPipeline(
-                vertex, "FullscreenVertex", present, "PresentFragment", _surfaceFormat);
-        }
-        finally {
-            Wgpu.Release(ref present);
-            Wgpu.Release(ref path);
-            Wgpu.Release(ref vertex);
-        }
-    }
 
     [JSImport("shaderFormat", "main.js")]
     private static partial string GetShaderFormat();

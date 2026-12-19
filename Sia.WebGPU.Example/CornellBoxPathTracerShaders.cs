@@ -3,12 +3,6 @@ using Sia.Shader;
 
 namespace Sia.WebGPU.Example;
 
-// Faithful, hand-inlined port of the WGSL path tracer (see
-// CornellBoxShaders.Source at git 7f1ba28). Additive on purpose —
-// CornellBoxShaders still owns the placeholder wiring; swapping it in is
-// a separate example-migration pass. The compiler has no user-function
-// calls, so every WGSL helper is inlined; intersect_scene appears twice
-// (primary + shadow rays) because it can't be factored out.
 internal static class CornellBoxPathTracerShaders
 {
     private const float k_Pi = 3.14159265358979f;
@@ -16,9 +10,9 @@ internal static class CornellBoxPathTracerShaders
     private const uint k_Diffuse = 0u;
     private const uint k_Mirror = 1u;
 
-    [FragmentShader]
-    public static void PathFragment(
-        Texture2D previousAccumulation,
+    [ComputeShader(8, 8)]
+    public static void PathCompute(
+        StorageBuffer<float4> accumulation,
         float cameraX,
         float cameraY,
         float cameraZ,
@@ -33,16 +27,27 @@ internal static class CornellBoxPathTracerShaders
         float sampleCount,
         float bounceLimit,
         float aperture,
-        float focusDistance)
+        float focusDistance,
+        float gammaToggle)
     {
-        var pixelX = (uint)Gpu.GetFragmentPosition(0);
-        var pixelY = (uint)Gpu.GetFragmentPosition(1);
+        var pixelX = Gpu.GlobalInvocationId.X;
+        var pixelY = Gpu.GlobalInvocationId.Y;
+        if (pixelX >= (uint)resolutionX) return;
+        if (pixelY >= (uint)resolutionY) return;
+
+        var pixel = pixelY * (uint)resolutionX + pixelX;
         var frameIndex = (uint)frame;
         var sampleTotal = (uint)sampleCount;
         var bounceTotal = (uint)bounceLimit;
         var cameraPosition = new float3(cameraX, cameraY, cameraZ);
         var cameraTarget = new float3(targetX, targetY, targetZ);
         var resolution = new float3(resolutionX, resolutionY, 0.0f);
+
+        var forward = math.normalize(cameraTarget - cameraPosition);
+        var right = math.normalize(math.cross(forward, new float3(0.0f, 1.0f, 0.0f)));
+        var up = math.cross(right, forward);
+        var aspect = resolution.x / resolution.y;
+        var scale = math.sin(fieldOfView * 0.5f) / math.cos(fieldOfView * 0.5f);
 
         var sampleSumX = 0.0f;
         var sampleSumY = 0.0f;
@@ -73,11 +78,6 @@ internal static class CornellBoxPathTracerShaders
             var screenX = (((float)pixelX + jitterX) / resolution.x) * 2.0f - 1.0f;
             var screenY = (((float)pixelY + jitterY) / resolution.y) * 2.0f - 1.0f;
 
-            var forward = math.normalize(cameraTarget - cameraPosition);
-            var right = math.normalize(math.cross(forward, new float3(0.0f, 1.0f, 0.0f)));
-            var up = math.cross(right, forward);
-            var aspect = resolution.x / resolution.y;
-            var scale = math.sin(fieldOfView * 0.5f) / math.cos(fieldOfView * 0.5f);
             var rayDirection = math.normalize(
                 forward + right * (screenX * aspect * scale) - up * (screenY * scale));
 
@@ -87,19 +87,21 @@ internal static class CornellBoxPathTracerShaders
             state = state * 0x27d4eb2du;
             state = state ^ (state >> 15);
             var diskRadiusSeed = (float)state * (1.0f / 4294967296.0f);
-            var diskRadius = math.sqrt(diskRadiusSeed) * aperture;
 
             state = (state ^ 61u) ^ (state >> 16);
             state = state * 9u;
             state = state ^ (state >> 4);
             state = state * 0x27d4eb2du;
             state = state ^ (state >> 15);
-            var diskAngle = ((float)state * (1.0f / 4294967296.0f)) * 2.0f * k_Pi;
-
-            var lensOffset = right * (math.cos(diskAngle) * diskRadius) + up * (math.sin(diskAngle) * diskRadius);
-            var focusPoint = cameraPosition + rayDirection * focusDistance;
-            var rayOrigin = cameraPosition + lensOffset;
-            rayDirection = math.normalize(focusPoint - rayOrigin);
+            var rayOrigin = cameraPosition;
+            if (aperture > 0.0f) {
+                var diskRadius = math.sqrt(diskRadiusSeed) * aperture;
+                var diskAngle = ((float)state * (1.0f / 4294967296.0f)) * 2.0f * k_Pi;
+                var lensOffset = right * (math.cos(diskAngle) * diskRadius) + up * (math.sin(diskAngle) * diskRadius);
+                var focusPoint = cameraPosition + rayDirection * focusDistance;
+                rayOrigin = cameraPosition + lensOffset;
+                rayDirection = math.normalize(focusPoint - rayOrigin);
+            }
 
             // ---- trace_path ----
             var throughput = new float3(1.0f, 1.0f, 1.0f);
@@ -122,72 +124,39 @@ internal static class CornellBoxPathTracerShaders
                 var hitMaterial = k_Diffuse;
 
                 {
-                    var white = new float3(0.76f, 0.73f, 0.68f);
-
-                    var t = (-1.0f - rayOrigin.x) / rayDirection.x;
-                    var point = rayOrigin + rayDirection * t;
-                    if (point.y >= 0.0f && point.y <= 2.0f && point.z >= -1.0f && point.z <= 1.0f &&
-                        t > k_Epsilon && t < hitT) {
+                    var first = (new float3(-1.0f, 0.0f, -1.0f) - rayOrigin) / rayDirection;
+                    var second = (new float3(1.0f, 2.0f, 1.0f) - rayOrigin) / rayDirection;
+                    var nearest = math.min(first, second);
+                    var farthest = math.max(first, second);
+                    var nearT = math.max(math.max(nearest.x, nearest.y), nearest.z);
+                    var farT = math.min(math.min(farthest.x, farthest.y), farthest.z);
+                    if ((nearT > farT) | (farT <= k_Epsilon)) break;
+                    var t = math.select(farT, nearT, (nearT > k_Epsilon) & (nearT != second.z));
+                    if (t != second.z) {
                         hitT = t;
                         hitPosition = rayOrigin + rayDirection * t;
-                        hitNormal = new float3(1.0f, 0.0f, 0.0f);
-                        hitAlbedo = new float3(0.63f, 0.065f, 0.05f);
-                        hitEmission = new float3(0.0f, 0.0f, 0.0f);
-                        hitMaterial = k_Diffuse;
-                    }
-
-                    t = (1.0f - rayOrigin.x) / rayDirection.x;
-                    point = rayOrigin + rayDirection * t;
-                    if (point.y >= 0.0f && point.y <= 2.0f && point.z >= -1.0f && point.z <= 1.0f &&
-                        t > k_Epsilon && t < hitT) {
-                        hitT = t;
-                        hitPosition = rayOrigin + rayDirection * t;
-                        hitNormal = new float3(-1.0f, 0.0f, 0.0f);
-                        hitAlbedo = new float3(0.12f, 0.45f, 0.15f);
-                        hitEmission = new float3(0.0f, 0.0f, 0.0f);
-                        hitMaterial = k_Diffuse;
-                    }
-
-                    t = (0.0f - rayOrigin.y) / rayDirection.y;
-                    point = rayOrigin + rayDirection * t;
-                    if (point.x >= -1.0f && point.x <= 1.0f && point.z >= -1.0f && point.z <= 1.0f &&
-                        t > k_Epsilon && t < hitT) {
-                        hitT = t;
-                        hitPosition = rayOrigin + rayDirection * t;
-                        hitNormal = new float3(0.0f, 1.0f, 0.0f);
-                        hitAlbedo = white;
-                        hitEmission = new float3(0.0f, 0.0f, 0.0f);
-                        hitMaterial = k_Diffuse;
-                    }
-
-                    t = (2.0f - rayOrigin.y) / rayDirection.y;
-                    point = rayOrigin + rayDirection * t;
-                    if (point.x >= -1.0f && point.x <= 1.0f && point.z >= -1.0f && point.z <= 1.0f &&
-                        t > k_Epsilon && t < hitT) {
-                        var albedo = white;
-                        var emission = new float3(0.0f, 0.0f, 0.0f);
-                        if (math.abs(point.x) < 0.36f && point.z > -0.42f && point.z < 0.24f) {
-                            albedo = new float3(0.0f, 0.0f, 0.0f);
-                            emission = new float3(18.0f, 15.0f, 10.5f);
+                        hitAlbedo = new float3(0.76f, 0.73f, 0.68f);
+                        if (t == first.x) {
+                            hitNormal = new float3(1.0f, 0.0f, 0.0f);
+                            hitAlbedo = new float3(0.63f, 0.065f, 0.05f);
                         }
-                        hitT = t;
-                        hitPosition = rayOrigin + rayDirection * t;
-                        hitNormal = new float3(0.0f, -1.0f, 0.0f);
-                        hitAlbedo = albedo;
-                        hitEmission = emission;
-                        hitMaterial = k_Diffuse;
-                    }
-
-                    t = (-1.0f - rayOrigin.z) / rayDirection.z;
-                    point = rayOrigin + rayDirection * t;
-                    if (point.x >= -1.0f && point.x <= 1.0f && point.y >= 0.0f && point.y <= 2.0f &&
-                        t > k_Epsilon && t < hitT) {
-                        hitT = t;
-                        hitPosition = rayOrigin + rayDirection * t;
-                        hitNormal = new float3(0.0f, 0.0f, 1.0f);
-                        hitAlbedo = white;
-                        hitEmission = new float3(0.0f, 0.0f, 0.0f);
-                        hitMaterial = k_Diffuse;
+                        else if (t == second.x) {
+                            hitNormal = new float3(-1.0f, 0.0f, 0.0f);
+                            hitAlbedo = new float3(0.12f, 0.45f, 0.15f);
+                        }
+                        else if (t == first.y) {
+                            hitNormal = new float3(0.0f, 1.0f, 0.0f);
+                        }
+                        else if (t == second.y) {
+                            hitNormal = new float3(0.0f, -1.0f, 0.0f);
+                            if ((math.abs(hitPosition.x) < 0.36f) & (hitPosition.z > -0.42f) & (hitPosition.z < 0.24f)) {
+                                hitAlbedo = new float3(0.0f, 0.0f, 0.0f);
+                                hitEmission = new float3(18.0f, 15.0f, 10.5f);
+                            }
+                        }
+                        else {
+                            hitNormal = new float3(0.0f, 0.0f, 1.0f);
+                        }
                     }
                 }
 
@@ -195,7 +164,7 @@ internal static class CornellBoxPathTracerShaders
                 {
                     var angle = -0.24f;
                     var cosine = math.cos(angle);
-                    var sine = math.sin(angle);
+                    var sine = -math.sin(angle);
                     var relativeOrigin = rayOrigin - new float3(-0.38f, 0.34f, 0.15f);
                     var localOrigin = new float3(
                         cosine * relativeOrigin.x + sine * relativeOrigin.z,
@@ -214,7 +183,7 @@ internal static class CornellBoxPathTracerShaders
                     var nearT = math.max(math.max(nearest.x, nearest.y), nearest.z);
                     var farT = math.min(math.min(farthest.x, farthest.y), farthest.z);
 
-                    if (nearT > k_Epsilon && nearT < farT && nearT < hitT) {
+                    if ((nearT > k_Epsilon) & (nearT < farT) & (nearT < hitT)) {
                         var localNormalX = 0.0f;
                         var localNormalY = 0.0f;
                         var localNormalZ = 0.0f;
@@ -246,7 +215,7 @@ internal static class CornellBoxPathTracerShaders
                 {
                     var angle = 0.30f;
                     var cosine = math.cos(angle);
-                    var sine = math.sin(angle);
+                    var sine = -math.sin(angle);
                     var relativeOrigin = rayOrigin - new float3(0.39f, 0.69f, -0.29f);
                     var localOrigin = new float3(
                         cosine * relativeOrigin.x + sine * relativeOrigin.z,
@@ -265,7 +234,7 @@ internal static class CornellBoxPathTracerShaders
                     var nearT = math.max(math.max(nearest.x, nearest.y), nearest.z);
                     var farT = math.min(math.min(farthest.x, farthest.y), farthest.z);
 
-                    if (nearT > k_Epsilon && nearT < farT && nearT < hitT) {
+                    if ((nearT > k_Epsilon) & (nearT < farT) & (nearT < hitT)) {
                         var localNormalX = 0.0f;
                         var localNormalY = 0.0f;
                         var localNormalZ = 0.0f;
@@ -303,7 +272,7 @@ internal static class CornellBoxPathTracerShaders
                     var discriminant = halfB * halfB - c;
                     if (discriminant > 0.0f) {
                         var root = -halfB - math.sqrt(discriminant);
-                        if (root > k_Epsilon && root < hitT) {
+                        if ((root > k_Epsilon) & (root < hitT)) {
                             var position = rayOrigin + rayDirection * root;
                             hitT = root;
                             hitPosition = position;
@@ -369,57 +338,20 @@ internal static class CornellBoxPathTracerShaders
                         var surfaceCosine = math.max(0.0f, math.dot(hitNormal, lightDirection));
                         var lightCosine = math.max(0.0f, lightDirection.y);
 
-                        if (surfaceCosine > 0.0f && lightCosine > 0.0f) {
+                        if ((surfaceCosine > 0.0f) & (lightCosine > 0.0f)) {
                             var shadowOrigin = hitPosition + hitNormal * (k_Epsilon * 2.0f);
                             var shadowDirection = lightDirection;
 
                             // ---- intersect_scene(shadow_ray) ----
                             var blockerT = 1e30f;
                             {
-                                // A shadow ray only needs the occlusion distance,
-                                // not albedo/normal/material — never reads `white`.
-                                var t = (-1.0f - shadowOrigin.x) / shadowDirection.x;
-                                var point = shadowOrigin + shadowDirection * t;
-                                if (point.y >= 0.0f && point.y <= 2.0f && point.z >= -1.0f && point.z <= 1.0f &&
-                                    t > k_Epsilon && t < blockerT) {
-                                    blockerT = t;
-                                }
-
-                                t = (1.0f - shadowOrigin.x) / shadowDirection.x;
-                                point = shadowOrigin + shadowDirection * t;
-                                if (point.y >= 0.0f && point.y <= 2.0f && point.z >= -1.0f && point.z <= 1.0f &&
-                                    t > k_Epsilon && t < blockerT) {
-                                    blockerT = t;
-                                }
-
-                                t = (0.0f - shadowOrigin.y) / shadowDirection.y;
-                                point = shadowOrigin + shadowDirection * t;
-                                if (point.x >= -1.0f && point.x <= 1.0f && point.z >= -1.0f && point.z <= 1.0f &&
-                                    t > k_Epsilon && t < blockerT) {
-                                    blockerT = t;
-                                }
-
-                                t = (2.0f - shadowOrigin.y) / shadowDirection.y;
-                                point = shadowOrigin + shadowDirection * t;
-                                if (point.x >= -1.0f && point.x <= 1.0f && point.z >= -1.0f && point.z <= 1.0f &&
-                                    t > k_Epsilon && t < blockerT) {
-                                    blockerT = t;
-                                }
-
-                                t = (-1.0f - shadowOrigin.z) / shadowDirection.z;
-                                point = shadowOrigin + shadowDirection * t;
-                                if (point.x >= -1.0f && point.x <= 1.0f && point.y >= 0.0f && point.y <= 2.0f &&
-                                    t > k_Epsilon && t < blockerT) {
-                                    blockerT = t;
-                                }
-
                                 // Shadow-ray box test #1 (same box as the primary-ray test above).
                                 {
                                     var angle = -0.24f;
                                     var center = new float3(-0.38f, 0.34f, 0.15f);
                                     var halfExtent = new float3(0.38f, 0.34f, 0.38f);
                                     var cosine = math.cos(angle);
-                                    var sine = math.sin(angle);
+                                    var sine = -math.sin(angle);
                                     var relativeOrigin = shadowOrigin - center;
                                     var localOrigin = new float3(
                                         cosine * relativeOrigin.x + sine * relativeOrigin.z,
@@ -436,7 +368,7 @@ internal static class CornellBoxPathTracerShaders
                                     var farthest = math.max(first, second);
                                     var nearT = math.max(math.max(nearest.x, nearest.y), nearest.z);
                                     var farT = math.min(math.min(farthest.x, farthest.y), farthest.z);
-                                    if (nearT > k_Epsilon && nearT < farT && nearT < blockerT) {
+                                    if ((nearT > k_Epsilon) & (nearT < farT) & (nearT < blockerT)) {
                                         blockerT = nearT;
                                     }
                                 }
@@ -447,7 +379,7 @@ internal static class CornellBoxPathTracerShaders
                                     var center = new float3(0.39f, 0.69f, -0.29f);
                                     var halfExtent = new float3(0.31f, 0.69f, 0.31f);
                                     var cosine = math.cos(angle);
-                                    var sine = math.sin(angle);
+                                    var sine = -math.sin(angle);
                                     var relativeOrigin = shadowOrigin - center;
                                     var localOrigin = new float3(
                                         cosine * relativeOrigin.x + sine * relativeOrigin.z,
@@ -464,7 +396,7 @@ internal static class CornellBoxPathTracerShaders
                                     var farthest = math.max(first, second);
                                     var nearT = math.max(math.max(nearest.x, nearest.y), nearest.z);
                                     var farT = math.min(math.min(farthest.x, farthest.y), farthest.z);
-                                    if (nearT > k_Epsilon && nearT < farT && nearT < blockerT) {
+                                    if ((nearT > k_Epsilon) & (nearT < farT) & (nearT < blockerT)) {
                                         blockerT = nearT;
                                     }
                                 }
@@ -477,7 +409,7 @@ internal static class CornellBoxPathTracerShaders
                                 var discriminant = halfB * halfB - sphereC;
                                 if (discriminant > 0.0f) {
                                     var root = -halfB - math.sqrt(discriminant);
-                                    if (root > k_Epsilon && root < blockerT) {
+                                    if ((root > k_Epsilon) & (root < blockerT)) {
                                         blockerT = root;
                                     }
                                 }
@@ -501,7 +433,8 @@ internal static class CornellBoxPathTracerShaders
                     throughput = throughput * hitAlbedo;
                     previousWasSpecular = 0u;
 
-                    if (bounce >= 3u) {
+                    shouldBreak = bounce + 1u >= bounceTotal;
+                    if (!shouldBreak & (bounce >= 3u)) {
                         var survival = math.max(0.1f, math.min(0.95f, math.max(math.max(throughput.x, throughput.y), throughput.z)));
                         state = (state ^ 61u) ^ (state >> 16);
                         state = state * 9u;
@@ -570,21 +503,19 @@ internal static class CornellBoxPathTracerShaders
         var accumulatedY = averageY;
         var accumulatedZ = averageZ;
         if (frame > 0.0f) {
-            var previousX = previousAccumulation.Load((int)pixelX, (int)pixelY, 0);
-            var previousY = previousAccumulation.Load((int)pixelX, (int)pixelY, 1);
-            var previousZ = previousAccumulation.Load((int)pixelX, (int)pixelY, 2);
+            var previous = accumulation[pixel];
             var sampleWeight = 1.0f / (frame + 1.0f);
-            accumulatedX = previousX + (averageX - previousX) * sampleWeight;
-            accumulatedY = previousY + (averageY - previousY) * sampleWeight;
-            accumulatedZ = previousZ + (averageZ - previousZ) * sampleWeight;
+            accumulatedX = previous.x + (averageX - previous.x) * sampleWeight;
+            accumulatedY = previous.y + (averageY - previous.y) * sampleWeight;
+            accumulatedZ = previous.z + (averageZ - previous.z) * sampleWeight;
         }
 
-        Gpu.SetOutput(0, accumulatedX, accumulatedY, accumulatedZ, 1.0f);
+        accumulation[pixel] = new float4(accumulatedX, accumulatedY, accumulatedZ, 1.0f);
     }
 
     [FragmentShader]
     public static void PresentFragment(
-        Texture2D accumulation,
+        ReadOnlyStorageBuffer<float4> accumulation,
         float cameraX,
         float cameraY,
         float cameraZ,
@@ -602,15 +533,12 @@ internal static class CornellBoxPathTracerShaders
         float focusDistance,
         float gammaToggle)
     {
-        var pixelX = (int)Gpu.GetFragmentPosition(0);
-        var pixelY = (int)Gpu.GetFragmentPosition(1);
-        var red = accumulation.Load(pixelX, pixelY, 0);
-        var green = accumulation.Load(pixelX, pixelY, 1);
-        var blue = accumulation.Load(pixelX, pixelY, 2);
-
-        red *= exposure;
-        green *= exposure;
-        blue *= exposure;
+        var pixelX = (uint)Gpu.GetFragmentPosition(0);
+        var pixelY = (uint)Gpu.GetFragmentPosition(1);
+        var color = accumulation[pixelY * (uint)resolutionX + pixelX];
+        var red = color.x * exposure;
+        var green = color.y * exposure;
+        var blue = color.z * exposure;
 
         // aces_filmic
         var numeratorR = red * (2.51f * red + 0.03f);

@@ -35,7 +35,15 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Sia.Graphics\Sia.Graphics.csproj" />
+    <ProjectReference Include="..\Sia.RenderGraph\Sia.RenderGraph.csproj" />
     <ProjectReference Include="..\Sia.Shader\Sia.Shader.csproj" />
+    <ProjectReference Include="..\Sia.Shader.Compiler\Sia.Shader.Compiler.csproj" />
+    <ProjectReference Include="..\Sia.Spirv.Tool\Sia.Spirv.Tool.csproj"
+                      ReferenceOutputAssembly="false"
+                      SkipGetTargetFrameworkProperties="true"
+                      Properties="TargetFramework=net11.0"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishTrimmed;WasmBuildNative"
+                      OutputItemType="_SpirvCompilerTool" />
     <ProjectReference Include="..\Sia.WebGPU\Sia.WebGPU.csproj" />
     <PackageReference Include="Sia.UI" Version="0.0.6" />
     <PackageReference Include="Sia.Window" Version="0.0.8" />
@@ -45,6 +53,15 @@
   <Import Project="..\Sia.Graphics\Sia.Graphics.targets" />
 
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk.WebAssembly" />
+
+  <Target Name="UseLocalSpirvCompilerTool"
+          BeforeTargets="CompileSiaSpirvKernels"
+          DependsOnTargets="ResolveProjectReferences"
+          Condition="'@(_SpirvCompilerTool)' != ''">
+    <PropertyGroup>
+      <SpirvCompilerToolPath>%(_SpirvCompilerTool.FullPath)</SpirvCompilerToolPath>
+    </PropertyGroup>
+  </Target>
 
   <ItemGroup>
     <Reference Remove="Sia.Shader;Sia.Spirv.Core" />

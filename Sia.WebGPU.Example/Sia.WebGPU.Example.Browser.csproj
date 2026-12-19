@@ -18,9 +18,7 @@
     <WasmBuildNative>true</WasmBuildNative>
     <WasmEnableSIMD>true</WasmEnableSIMD>
     <WasmEnableThreads>true</WasmEnableThreads>
-    <EnableSpirvCompilation>true</EnableSpirvCompilation>
-    <SpirvTargetEnvironment>vulkan1.2</SpirvTargetEnvironment>
-    <SpirvOptimizationLevel>3</SpirvOptimizationLevel>
+    <EnableSpirvCompilation>false</EnableSpirvCompilation>
   </PropertyGroup>
 
   <ItemGroup>
@@ -35,15 +33,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Sia.Graphics\Sia.Graphics.csproj" />
-    <ProjectReference Include="..\Sia.RenderGraph\Sia.RenderGraph.csproj" />
     <ProjectReference Include="..\Sia.Shader\Sia.Shader.csproj" />
-    <ProjectReference Include="..\Sia.Shader.Compiler\Sia.Shader.Compiler.csproj" />
-    <ProjectReference Include="..\Sia.Spirv.Tool\Sia.Spirv.Tool.csproj"
-                      ReferenceOutputAssembly="false"
-                      SkipGetTargetFrameworkProperties="true"
-                      Properties="TargetFramework=net11.0"
-                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishTrimmed;WasmBuildNative"
-                      OutputItemType="_SpirvCompilerTool" />
     <ProjectReference Include="..\Sia.WebGPU\Sia.WebGPU.csproj" />
     <PackageReference Include="Sia.UI" Version="0.0.6" />
     <PackageReference Include="Sia.Window" Version="0.0.8" />
@@ -54,13 +44,13 @@
 
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk.WebAssembly" />
 
-  <Target Name="UseLocalSpirvCompilerTool"
-          BeforeTargets="CompileSiaSpirvKernels"
-          DependsOnTargets="ResolveProjectReferences"
-          Condition="'@(_SpirvCompilerTool)' != ''">
-    <PropertyGroup>
-      <SpirvCompilerToolPath>%(_SpirvCompilerTool.FullPath)</SpirvCompilerToolPath>
-    </PropertyGroup>
+  <Target Name="PublishShaderInputs" AfterTargets="Publish">
+    <ItemGroup>
+      <_ShaderInput Include="$(TargetPath);$(TargetDir)Sia.Shader.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_ShaderInput)"
+          DestinationFiles="@(_ShaderInput->'$(PublishDir)wwwroot/shaders/%(Filename).bin')"
+          SkipUnchangedFiles="true" />
   </Target>
 
   <ItemGroup>

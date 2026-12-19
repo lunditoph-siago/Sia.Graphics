@@ -83,9 +83,7 @@ internal sealed unsafe partial class CornellBoxApp
             ControlProps.Button(props.App, ControlKind.Panel, "panel-toggle", 0,
                 props.ShowControls ? "-  Cornell Box · Hide controls" : "+  Cornell Box · Controls",
                 s_ControlColor, assets));
-        var shaderSummary = props.ShowControls
-            ? $"{FormatShaderBackend(props.ShaderBackend)} ({props.ShaderCompileMs:0.0} ms)"
-            : FormatShaderBackend(props.ShaderBackend);
+        var shaderSummary = FormatShaderBackend(props.ShaderBackend);
         var status = SiaReactive.Component(
             RenderText,
             new TextProps(
@@ -136,22 +134,23 @@ internal sealed unsafe partial class CornellBoxApp
                 props.App, ControlKind.FontSize, "font-size", 8,
                 $"Font size / 字号    {props.FontSize:0}",
                 props.FontSize, 12f, 28f, 1f, assets));
-#if !BROWSER
         var shader = SiaReactive.Component(
             RenderControl,
             ControlProps.Button(
                 props.App, ControlKind.Shader, "shader", 9,
-                $"Shader / 着色器    {FormatShaderBackend(props.ShaderBackend)} ({props.ShaderCompileMs:0.0} ms)",
+                props.ShaderBackend != props.RequestedBackend
+                    ? $"Preparing {FormatShaderBackend(props.RequestedBackend)}…"
+                    : props.ShaderBackend switch {
+                        ShaderBackend.CSharp => "Shader [M]    C# IL → WGSL",
+                        ShaderBackend.Spirv => "Shader [M]    C# IL → SPIR-V → WGSL",
+                        _ => "Shader [M]    Handwritten WGSL",
+                    },
                 s_AccentColor,
                 assets));
-        const int nextOrder = 10;
-#else
-        const int nextOrder = 9;
-#endif
         var lockFocus = SiaReactive.Component(
             RenderControl,
             ControlProps.Button(
-                props.App, ControlKind.LockFocus, "lock-focus", nextOrder,
+                props.App, ControlKind.LockFocus, "lock-focus", 10,
                 props.LockFocus
                     ? "[x] Dolly follows focus / 焦距跟随"
                     : "[ ] Dolly follows focus / 焦距跟随",
@@ -160,19 +159,13 @@ internal sealed unsafe partial class CornellBoxApp
         var reset = SiaReactive.Component(
             RenderControl,
             ControlProps.Button(
-                props.App, ControlKind.Reset, "reset", nextOrder + 1,
+                props.App, ControlKind.Reset, "reset", 11,
                 "Reset renderer / 重置渲染",
                 new Color(0.48f, 0.18f, 0.22f, 1f),
                 assets));
-#if !BROWSER
         return SiaReactive.Group(
             root, panel, title, status, preview,
             exposure, samples, bounces, aperture, focus, fontSize, shader, lockFocus, reset);
-#else
-        return SiaReactive.Group(
-            root, panel, title, status, preview,
-            exposure, samples, bounces, aperture, focus, fontSize, lockFocus, reset);
-#endif
     }
 
     private static ReactiveNode RenderControl(in ControlProps props, ref Hooks hooks)
@@ -303,7 +296,7 @@ internal sealed unsafe partial class CornellBoxApp
         viewport,
         _showControls,
         _shaderBackend,
-        _shaderCompileMs,
+        _requestedBackend,
         _frameIndex * (uint)_samplesPerFrame,
         _framebufferWidth,
         _framebufferHeight,
@@ -348,12 +341,10 @@ internal sealed unsafe partial class CornellBoxApp
             _showControls = !_showControls;
             return;
         }
-#if !BROWSER
         if (kind == ControlKind.Shader) {
             CycleShaderBackend();
             return;
         }
-#endif
         if (kind == ControlKind.LockFocus) {
             _lockFocus = !_lockFocus;
             return;
@@ -425,7 +416,7 @@ internal sealed unsafe partial class CornellBoxApp
         Size Viewport,
         bool ShowControls,
         ShaderBackend ShaderBackend,
-        double ShaderCompileMs,
+        ShaderBackend RequestedBackend,
         uint SampleCount,
         int FramebufferWidth,
         int FramebufferHeight,

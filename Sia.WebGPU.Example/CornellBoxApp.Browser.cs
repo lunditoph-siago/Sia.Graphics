@@ -15,7 +15,7 @@ internal sealed partial class CornellBoxApp
 
         Console.WriteLine("Cornell Box path tracer controls:");
         Console.WriteLine("  arrows orbit | W/S dolly | -/= exposure | [/] samples");
-        Console.WriteLine("  ,/. bounces | O/P aperture | R reset | Esc close");
+        Console.WriteLine("  ,/. bounces | O/P aperture | M shader | R reset | Esc close");
 
         try {
             await RunCanvasLoopAsync();
@@ -41,11 +41,8 @@ internal sealed partial class CornellBoxApp
 
         HandleInput(deltaTime);
         UpdateUi();
-        if (ResizeIfNeeded()) {
-            RenderFrame();
-            Wgpu.ProcessEvents(_instance);
-            UpdateWindowTitle(currentTime);
-        }
+        Wgpu.ProcessEvents(_instance);
+        if (ResizeIfNeeded() && RenderFrame()) UpdateWindowTitle(currentTime);
 
         return !ShouldClose();
     }
@@ -53,6 +50,7 @@ internal sealed partial class CornellBoxApp
     private async Task InitializeAsync()
     {
         _browserCanvas = CreateBrowserCanvas();
+        var images = LoadShaderInputs();
         var initialFrame = await NextCanvasFrame(_browserCanvas);
         await Task.Yield();
         var dimensions = ParseCanvasFrame(initialFrame);
@@ -74,20 +72,14 @@ internal sealed partial class CornellBoxApp
         _target = await WgpuRenderTarget.FromCanvasAsync(_instance, _device, _queue, "canvas",
             GetCanvasPresentation() == "normal" ? WgpuCanvasPresentation.Readback : WgpuCanvasPresentation.Direct);
         _surfaceFormat = _target.Format;
+        using var inputs = await images;
+        InitializeShaders(
+            inputs.GetPropertyAsByteArray("assembly") ?? throw new InvalidDataException("Missing shader assembly."),
+            inputs.GetPropertyAsByteArray("intrinsics") ?? throw new InvalidDataException("Missing shader intrinsics."),
+            ReadShaderBackend());
         ApplyCanvasFrame(dimensions);
-
-        var backend = ShaderBackend.Wgsl;
-        if (GetShaderFormat() == "spirv") {
-            const string root = "spirv/Sia.WebGPU.Example.";
-            var assets = await Task.WhenAll(
-                LoadAssetAsync(root + "CornellBoxRasterShaders.FullscreenVertex.spv"),
-                LoadAssetAsync(root + "CornellBoxPathTracerShaders.PathCompute.spv"),
-                LoadAssetAsync(root + "CornellBoxPathTracerShaders.PresentFragment.spv"));
-            _spirvAssets = new(assets[0], assets[1], assets[2]);
-            backend = ShaderBackend.Spirv;
-        }
         CreateUniformBuffer();
-        CreatePipelines(backend);
+        CreatePipelineLayout();
         InitializeUi();
         InitializeRenderGraph();
         ResizeIfNeeded(force: true);
@@ -102,14 +94,20 @@ internal sealed partial class CornellBoxApp
         return await request;
     }
 
-    private static async Task<byte[]> LoadAssetAsync(string path) =>
-        Convert.FromBase64String(await LoadBinaryBase64(path));
-
-    [JSImport("loadBinaryBase64", "main.js")]
-    private static partial Task<string> LoadBinaryBase64(string path);
+    [JSImport("loadShaderInputs", "main.js")]
+    private static partial Task<JSObject> LoadShaderInputs();
 
     [JSImport("shaderFormat", "main.js")]
     private static partial string GetShaderFormat();
+
+    [JSImport("setShaderFormat", "main.js")]
+    private static partial void SetShaderFormat(string format);
+
+    private static ShaderBackend ReadShaderBackend() => GetShaderFormat() switch {
+        "wgsl" => ShaderBackend.Wgsl,
+        "spirv" => ShaderBackend.Spirv,
+        _ => ShaderBackend.CSharp,
+    };
 
     private async Task<WgpuHandle<WGPUAdapter>> RequestBrowserAdapterAsync()
     {

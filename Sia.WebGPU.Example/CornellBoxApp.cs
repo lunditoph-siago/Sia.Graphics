@@ -6,12 +6,8 @@ using System.Text;
 using Sia.GLFW;
 #endif
 using Sia.Graphics;
-using Sia.Graphics.Compute;
 using Sia.Graphics.Reactive;
 using Sia.Input;
-using Sia.Shader.Compiler;
-using Sia.Shader.Compiler.Spirv;
-using Sia.Shader.Compiler.Wgsl;
 using Sia.Window;
 
 namespace Sia.WebGPU.Example;
@@ -22,35 +18,11 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
     private const int k_InitialHeight = 720;
     private const int k_UniformSize = 64;
     private const int k_InFlight = 2;
-    private enum ShaderBackend
-    {
-        Wgsl,
-        CSharp,
-        Spirv,
-    }
-
-    private sealed record SpirvAssets(byte[] Vertex, byte[] Compute, byte[] Fragment);
-    private sealed record CachedBackend(
-        CompiledComputeShader Compute,
-        string? VertexWgsl,
-        string? FragmentWgsl,
-        double CompileMs);
 
     private readonly Queue<Task> _frames = new(k_InFlight);
     private readonly byte[][] _parameters = Enumerable.Range(0, k_InFlight)
         .Select(static _ => new byte[k_UniformSize]).ToArray();
-    private readonly Dictionary<ShaderBackend, CachedBackend> _cachedBackends = [];
     private int _parameterIndex;
-    private ShaderBackend _shaderBackend;
-    private double _shaderCompileMs;
-    private SpirvAssets? _spirvAssets;
-#if !BROWSER
-    private byte[]? _assemblyImage;
-    private byte[]? _intrinsicImage;
-#endif
-    private CompiledComputeShader _pathShader = null!;
-    private ComputeProgram? _pathProgram;
-    private int _pathDispatch;
     private ulong _accumulationSize;
     private ulong _maxPixels;
     private WgpuHandle<WGPUBuffer> _accumulation;
@@ -69,7 +41,6 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
     private WgpuHandle<WGPUBuffer> _uniformBuffer;
     private WgpuHandle<WGPUBindGroupLayout> _bindGroupLayout;
     private WgpuHandle<WGPUPipelineLayout> _pipelineLayout;
-    private WgpuHandle<WGPURenderPipeline> _presentationPipeline;
     private WGPUTextureFormat _surfaceFormat;
     private int _framebufferWidth;
     private int _framebufferHeight;
@@ -114,8 +85,8 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
                 continue;
             }
 
-            if (!RenderFrame()) Thread.Sleep(1);
-            UpdateWindowTitle(currentTime);
+            if (RenderFrame()) UpdateWindowTitle(currentTime);
+            else Thread.Sleep(1);
         }
     }
 
@@ -143,7 +114,11 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
             _device, _queue, _surface, _surfaceFormat, surfaceInfo.AlphaMode, surfaceInfo.PresentMode);
 
         CreateUniformBuffer();
-        CreatePipelines(ShaderBackend.CSharp);
+        CreatePipelineLayout();
+        InitializeShaders(
+            File.ReadAllBytes(typeof(CornellBoxApp).Assembly.Location),
+            File.ReadAllBytes(typeof(Sia.Shader.Gpu).Assembly.Location),
+            ShaderBackend.CSharp);
         InitializeUi();
         InitializeRenderGraph();
         ResizeIfNeeded(force: true);
@@ -290,7 +265,7 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
         _uniformBuffer = Wgpu.CreateBuffer(_device, in descriptor);
     }
 
-    private void CreatePipelines(ShaderBackend backend)
+    private void CreatePipelineLayout()
     {
         var entries = stackalloc WGPUBindGroupLayoutEntry[2];
         entries[0] = new WGPUBindGroupLayoutEntry {
@@ -328,169 +303,7 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
             ImmediateSize = 0,
         };
         _pipelineLayout = Wgpu.CreatePipelineLayout(_device, in pipelineLayoutDescriptor);
-        ApplyShaderBackend(backend);
     }
-
-    private void ApplyShaderBackend(ShaderBackend backend)
-    {
-        var (pathShader, presentationPipeline, compileMs) = BuildShaderPipelines(backend);
-
-        if (_pathProgram is { } program) {
-            program.DisposeAsync().GetAwaiter().GetResult();
-            _pathProgram = null;
-        }
-        Wgpu.Release(ref _presentationPipeline);
-
-        _pathShader = pathShader;
-        _presentationPipeline = presentationPipeline;
-        _shaderBackend = backend;
-        _shaderCompileMs = compileMs;
-    }
-
-    private (CompiledComputeShader Compute, WgpuHandle<WGPURenderPipeline> Presentation, double CompileMs)
-        BuildShaderPipelines(ShaderBackend backend)
-    {
-        var cached = GetOrCompileBackend(backend);
-        WgpuHandle<WGPUShaderModule> vertex = default, present = default;
-        try {
-            switch (backend) {
-#if !BROWSER
-                case ShaderBackend.CSharp:
-                    vertex = Wgpu.CreateWgslShaderModule(_device, cached.VertexWgsl!, "C# IL fullscreen vertex");
-                    present = Wgpu.CreateWgslShaderModule(_device, cached.FragmentWgsl!, "C# IL present fragment");
-                    return (cached.Compute, CreateRenderPipeline(
-                        vertex, "FullscreenVertex", present, "PresentFragment", _surfaceFormat), cached.CompileMs);
-#endif
-                case ShaderBackend.Spirv: {
-                    var assets = GetSpirvAssets();
-                    vertex = Wgpu.CreateSpirvShaderModule(_device, assets.Vertex, "C# fullscreen vertex");
-                    present = Wgpu.CreateSpirvShaderModule(_device, assets.Fragment, "C# present fragment");
-                    return (cached.Compute, CreateRenderPipeline(
-                        vertex, "FullscreenVertex", present, "PresentFragment", _surfaceFormat), cached.CompileMs);
-                }
-                default:
-                    vertex = Wgpu.CreateWgslShaderModule(_device, CornellBoxShaders.Source, "Cornell Box presentation");
-                    return (cached.Compute, CreateRenderPipeline(
-                        vertex, "vs_main", vertex, "PresentFragment", _surfaceFormat), cached.CompileMs);
-            }
-        }
-        finally {
-            Wgpu.Release(ref present);
-            Wgpu.Release(ref vertex);
-        }
-    }
-
-    private CachedBackend GetOrCompileBackend(ShaderBackend backend)
-    {
-        if (_cachedBackends.TryGetValue(backend, out var existing)) {
-            return existing;
-        }
-
-        CachedBackend compiled;
-        switch (backend) {
-#if !BROWSER
-            case ShaderBackend.CSharp: {
-                var assemblyImage = _assemblyImage ??= File.ReadAllBytes(typeof(CornellBoxApp).Assembly.Location);
-                var intrinsicImage = _intrinsicImage ??= File.ReadAllBytes(typeof(Sia.Shader.Gpu).Assembly.Location);
-                var startedAt = Stopwatch.GetTimestamp();
-                var compiler = new ShaderCompiler();
-                var compute = CompiledComputeShader.Compile(new ShaderCompilationRequest(
-                    assemblyImage,
-                    GetMethodToken(typeof(CornellBoxPathTracerShaders), nameof(CornellBoxPathTracerShaders.PathCompute)),
-                    intrinsicImage));
-                _ = compute.Wgsl;
-                var vertexWgsl = compiler.CompileWgsl(new ShaderCompilationRequest(
-                    assemblyImage,
-                    GetMethodToken(typeof(CornellBoxRasterShaders), nameof(CornellBoxRasterShaders.FullscreenVertex)),
-                    intrinsicImage));
-                var fragmentWgsl = compiler.CompileWgsl(new ShaderCompilationRequest(
-                    assemblyImage,
-                    GetMethodToken(typeof(CornellBoxPathTracerShaders), nameof(CornellBoxPathTracerShaders.PresentFragment)),
-                    intrinsicImage));
-                var compileMs = System.Math.Round(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, 1);
-                compiled = new CachedBackend(compute, vertexWgsl, fragmentWgsl, compileMs);
-                break;
-            }
-#endif
-            case ShaderBackend.Spirv: {
-                var assets = GetSpirvAssets();
-                var startedAt = Stopwatch.GetTimestamp();
-                var compute = CompiledComputeShader.FromModule(
-                    SpirvReader.Parse(assets.Compute), ShaderTarget.Default);
-                _ = compute.Wgsl;
-                var compileMs = System.Math.Round(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, 1);
-                compiled = new CachedBackend(compute, null, null, compileMs);
-                break;
-            }
-            default: {
-                var startedAt = Stopwatch.GetTimestamp();
-                var compute = CompiledComputeShader.FromModule(
-                    WgslReader.Parse(CornellBoxShaders.Compute), ShaderTarget.Default);
-                _ = compute.Wgsl;
-                var compileMs = System.Math.Round(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, 1);
-                compiled = new CachedBackend(compute, null, null, compileMs);
-                break;
-            }
-        }
-
-        _cachedBackends[backend] = compiled;
-        return compiled;
-    }
-
-    private SpirvAssets GetSpirvAssets()
-    {
-        if (_spirvAssets is not null) {
-            return _spirvAssets;
-        }
-#if !BROWSER
-        var directory = Path.Combine(AppContext.BaseDirectory, "spirv");
-        _spirvAssets = new SpirvAssets(
-            File.ReadAllBytes(Path.Combine(directory, "Sia.WebGPU.Example.CornellBoxRasterShaders.FullscreenVertex.spv")),
-            File.ReadAllBytes(Path.Combine(directory, "Sia.WebGPU.Example.CornellBoxPathTracerShaders.PathCompute.spv")),
-            File.ReadAllBytes(Path.Combine(directory, "Sia.WebGPU.Example.CornellBoxPathTracerShaders.PresentFragment.spv")));
-        return _spirvAssets;
-#else
-        throw new InvalidOperationException("SPIR-V shader assets were not preloaded.");
-#endif
-    }
-
-#if !BROWSER
-    private static int GetMethodToken(Type declaringType, string methodName) =>
-        (declaringType.GetMethod(methodName)
-            ?? throw new MissingMethodException(declaringType.FullName, methodName)).MetadataToken;
-
-    private bool CanUseSpirvBackend()
-    {
-        if (_spirvAssets is not null) {
-            return true;
-        }
-        var directory = Path.Combine(AppContext.BaseDirectory, "spirv");
-        return File.Exists(Path.Combine(directory, "Sia.WebGPU.Example.CornellBoxRasterShaders.FullscreenVertex.spv"))
-            && File.Exists(Path.Combine(directory, "Sia.WebGPU.Example.CornellBoxPathTracerShaders.PathCompute.spv"))
-            && File.Exists(Path.Combine(directory, "Sia.WebGPU.Example.CornellBoxPathTracerShaders.PresentFragment.spv"));
-    }
-
-    private void CycleShaderBackend()
-    {
-        var next = _shaderBackend switch {
-            ShaderBackend.CSharp => CanUseSpirvBackend() ? ShaderBackend.Spirv : ShaderBackend.Wgsl,
-            ShaderBackend.Spirv => ShaderBackend.Wgsl,
-            _ => ShaderBackend.CSharp,
-        };
-        DrainInFlightFrames();
-        ApplyShaderBackend(next);
-        if (!_accumulation.IsNull) {
-            PreparePathTracer();
-            ResetAccumulation();
-        }
-    }
-#endif
-
-    private static string FormatShaderBackend(ShaderBackend backend) => backend switch {
-        ShaderBackend.CSharp => "C# IL",
-        ShaderBackend.Spirv => "SPIR-V",
-        _ => "WGSL",
-    };
 
     private WgpuHandle<WGPURenderPipeline> CreateRenderPipeline(
         WgpuHandle<WGPUShaderModule> vertexShader,
@@ -593,7 +406,6 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
         group.EntryCount = 2;
         group.Entries = entries;
         _presentationGroup = Wgpu.CreateBindGroup(_device, in group);
-        PreparePathTracer();
     }
 
     private bool RetireFrames(bool drain)
@@ -605,10 +417,10 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
 
     private bool RenderFrame()
     {
-        if (!RetireFrames(drain: false) ||
+        if (!UpdateShaders() || !RetireFrames(drain: false) ||
             !_target!.TryAcquireFrame(_framebufferWidth, _framebufferHeight, out var output)) return false;
         using (output) {
-            var frame = _pathProgram!.SubmitAsync(DispatchPathTracer);
+            var frame = _activePipeline!.SubmitAsync();
             if (frame.IsCompleted) frame.GetAwaiter().GetResult();
             else _frames.Enqueue(frame);
             UpdateRenderGraph(output.Texture);
@@ -659,12 +471,10 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
             _pressedKeys.Clear();
         }
 
-#if !BROWSER
         if (Pressed(Key.M)) {
             CycleShaderBackend();
             return;
         }
-#endif
 
         var cameraChanged = false;
         var orbitStep = 0.8f * deltaTime;
@@ -777,10 +587,9 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
 
     private void ReleaseAccumulationResources()
     {
-        if (_pathProgram is { } program) {
-            program.DisposeAsync().GetAwaiter().GetResult();
-            _pathProgram = null;
-        }
+        foreach (var pipeline in _pipelines.Values) pipeline.Dispose();
+        _pipelines.Clear();
+        _activePipeline = null;
         Wgpu.Release(ref _presentationGroup);
         Wgpu.Release(ref _accumulation);
     }
@@ -796,7 +605,6 @@ internal sealed unsafe partial class CornellBoxApp : IDisposable
         ReleaseAccumulationResources();
         DisposeRenderGraph();
         DisposeUi();
-        Wgpu.Release(ref _presentationPipeline);
         Wgpu.Release(ref _pipelineLayout);
         Wgpu.Release(ref _bindGroupLayout);
         Wgpu.Release(ref _uniformBuffer);

@@ -1,6 +1,6 @@
 const modes = {
-    canvas: { key: "sia-webgpu-canvas", serialize: String },
-    shader: { key: "sia-webgpu-backend", serialize: (value) => `dawn-${value}` },
+    canvas: "sia-webgpu-canvas",
+    shader: "sia-webgpu-shader",
 };
 const scaleKey = "sia-webgpu-render-scale";
 const clamp = (value) => Math.min(3, Math.max(1, value));
@@ -29,16 +29,13 @@ export function createUi({ onModeChange = navigate } = {}) {
     const listen = (target, name, callback) =>
         target.addEventListener(name, callback, { signal: abort.signal });
     const parameters = new URLSearchParams(location.search);
+    const shader = parameters.get("shader") ?? localStorage.getItem(modes.shader);
     const state = {
         canvas:
-            (parameters.get("canvas") ?? localStorage.getItem(modes.canvas.key)) === "normal"
+            (parameters.get("canvas") ?? localStorage.getItem(modes.canvas)) === "normal"
                 ? "normal"
                 : "offscreen",
-        shader:
-            (parameters.get("shader") ?? localStorage.getItem(modes.shader.key)?.split("-")[1]) ===
-            "spirv"
-                ? "spirv"
-                : "wgsl",
+        shader: shader === "wgsl" || shader === "spirv" ? shader : "csharp",
         scale: readScale(localStorage.getItem(scaleKey)),
         phase: "loading",
         visible: false,
@@ -87,8 +84,14 @@ export function createUi({ onModeChange = navigate } = {}) {
     const callbacks = {
         onModeChange(mode, value) {
             if (value === state[mode]) return;
-            localStorage.setItem(modes[mode].key, modes[mode].serialize(value));
+            localStorage.setItem(modes[mode], value);
             update({ [mode]: value });
+            if (mode === "shader") {
+                const url = new URL(location.href);
+                url.searchParams.set("shader", value);
+                history.replaceState(null, "", url);
+                return;
+            }
             onModeChange(state);
         },
         onScaleChange(value) {
@@ -124,10 +127,13 @@ export function createUi({ onModeChange = navigate } = {}) {
         onResize: render,
     };
 
-    Object.entries(modes).forEach(([mode, { key, serialize }]) => {
-        localStorage.setItem(key, serialize(state[mode]));
+    Object.entries(modes).forEach(([mode, key]) => {
+        localStorage.setItem(key, state[mode]);
         document.querySelectorAll(`[data-${mode}]`).forEach((button) => {
-            listen(button, "click", () => callbacks.onModeChange(mode, button.dataset[mode]));
+            listen(button, "click", () => {
+                callbacks.onModeChange(mode, button.dataset[mode]);
+                if (mode === "shader") callbacks.onShaderChange?.();
+            });
         });
     });
     listen(view.scale, "change", () => callbacks.onScaleChange(view.scale.valueAsNumber));

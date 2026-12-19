@@ -25,6 +25,13 @@ public sealed class ComputeShaderCompilation
     public ReadOnlyMemory<byte> Spirv => _spirv.Value;
     public string Wgsl => _wgsl.Value;
 
+    public static ComputeShaderCompilation FromWgsl(string source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var module = PipelineConstantResolver.Resolve(WgslReader.Parse(source), ImmutableDictionary<string, double>.Empty);
+        return new(module, ShaderTarget.Default, null, null, source);
+    }
+
     public static ComputeShaderCompilation FromModule(Module module, ShaderTarget target,
         IReadOnlyDictionary<string, double>? constants = null)
     {
@@ -35,7 +42,8 @@ public sealed class ComputeShaderCompilation
         return new(resolved, target, null, null);
     }
 
-    internal ComputeShaderCompilation(Module module, ShaderTarget target, ShaderKernel? kernel, KernelAbiLayout? layout)
+    internal ComputeShaderCompilation(Module module, ShaderTarget target, ShaderKernel? kernel,
+        KernelAbiLayout? layout, string? source = null)
     {
         Dictionary<uint, string>? names = null;
         if (layout is not null && kernel is not null) {
@@ -73,7 +81,7 @@ public sealed class ComputeShaderCompilation
         EntryPoint = entry.Name;
         WorkgroupSize = new(Dimension(0), Dimension(1), Dimension(2));
         _spirv = new(() => SpirvWriter.Write(module, target));
-        _wgsl = new(() => WgslWriter.Write(module, target));
+        _wgsl = new(() => source ?? WgslWriter.Write(module, target));
 
         uint Dimension(int index) => entry.WorkgroupSize[index] switch {
             Expression.Literal { Value: uint size } when size != 0 => size,

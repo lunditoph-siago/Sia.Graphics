@@ -21,32 +21,53 @@ internal sealed unsafe partial class CornellBoxApp
     private ReactiveMount<RenderGraphProps>? _renderGraphMount;
 
     private WgpuReactiveRenderGraphPassHandler? _presentPassHandler;
-    private RenderGraphBufferHandle _pathUniforms;
 
-    private void PreparePathTracer()
+    private sealed class PathPipeline(
+        CornellBoxApp app, ComputeProgram program, RenderGraphBufferHandle uniforms, int dispatch,
+        uint groupsX, uint groupsY, WgpuHandle<WGPURenderPipeline> presentation) : IDisposable
+    {
+        private readonly Action<ComputeBatch> _dispatch = batch => {
+            batch.Upload(uniforms, app.GetUniforms());
+            batch.SetWorkgroups(dispatch, groupsX, groupsY);
+        };
+
+        public WgpuHandle<WGPURenderPipeline> Presentation => presentation;
+
+        public Task SubmitAsync() => program.SubmitAsync(_dispatch);
+
+        public void Dispose()
+        {
+            program.DisposeAsync().GetAwaiter().GetResult();
+            Wgpu.Release(ref presentation);
+        }
+    }
+
+    private PathPipeline CreatePathPipeline(ShaderSources sources)
     {
         var graph = new ComputeGraph();
         var accumulation = graph.ImportBuffer(
             new("accumulation", _accumulationSize, RenderGraphBufferUsage.Storage));
-        _pathUniforms = graph.ImportBuffer(
+        var uniforms = graph.ImportBuffer(
             new("uniforms", k_UniformSize, RenderGraphBufferUsage.Uniform));
-        _pathDispatch = graph.Dispatch(_pathShader.Kernel, accumulation, _pathUniforms);
+        var dispatch = graph.Dispatch(sources.Compute.Kernel, accumulation, uniforms);
         graph.Export(accumulation, RenderGraphBufferUsage.Storage);
 
         var imports = new Dictionary<RenderGraphBufferHandle, WgpuHandle<WGPUBuffer>> {
             [accumulation] = _accumulation,
-            [_pathUniforms] = _uniformBuffer,
+            [uniforms] = _uniformBuffer,
         };
-        _pathProgram = new(_device, _queue, graph.Compile(), [_pathShader], k_InFlight, imports);
-    }
-
-    private void DispatchPathTracer(ComputeBatch batch)
-    {
-        batch.Upload(_pathUniforms, GetUniforms());
-        var group = _pathShader.WorkgroupSize;
-        batch.SetWorkgroups(_pathDispatch,
-            ((uint)_framebufferWidth + group.X - 1) / group.X,
-            ((uint)_framebufferHeight + group.Y - 1) / group.Y);
+        var group = sources.Compute.WorkgroupSize;
+        var presentation = CreatePresentationPipeline(sources);
+        try {
+            var program = new ComputeProgram(_device, _queue, graph.Compile(), [sources.Compute], k_InFlight, imports);
+            return new(this, program, uniforms, dispatch,
+                ((uint)_framebufferWidth + group.X - 1) / group.X,
+                ((uint)_framebufferHeight + group.Y - 1) / group.Y, presentation);
+        }
+        catch {
+            Wgpu.Release(ref presentation);
+            throw;
+        }
     }
 
     private void InitializeRenderGraph()
@@ -119,7 +140,7 @@ internal sealed unsafe partial class CornellBoxApp
         var renderPass = context.GetOrBeginRenderPass(
             new WgpuReactiveRenderGraphColorAttachment(
                 s_SurfaceKey, WGPULoadOp.Clear, ClearValue: new WGPUColor { A = 1.0 }, Cacheable: false));
-        Wgpu.SetRenderPipeline(renderPass, _presentationPipeline);
+        Wgpu.SetRenderPipeline(renderPass, _activePipeline!.Presentation);
         Wgpu.SetBindGroup(renderPass, 0, _presentationGroup);
         Wgpu.Draw(renderPass, 3);
     }

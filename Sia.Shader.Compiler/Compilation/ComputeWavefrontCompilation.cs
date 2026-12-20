@@ -173,7 +173,8 @@ public sealed class ComputeWavefrontCompilation
         var resume = batch ? $$"""
             {{CopyFrame(true)}}
             token = {{frame}}.data[0] - 1u;
-            let steps = select(16u, {{MaxStepsPerRound}}u, sia_queue.activeCount <= capacity / 4u);
+            let steps = select(16u, {{MaxStepsPerRound}}u,
+                sia_queue.activeCount == capacity || sia_queue.activeCount <= capacity / 4u);
             let budget = select(1u, steps, extent.x == capacity);
             for (var step = 0u; step < budget && token < {{_tokens}}u; step++) {
                 {{(entries.Length == 1 ? Invoke(entries[0]) : $"if (token == 0u) {{ {Invoke(entries[0])} }} else {{ {Invoke(entries[1])} }}")}}

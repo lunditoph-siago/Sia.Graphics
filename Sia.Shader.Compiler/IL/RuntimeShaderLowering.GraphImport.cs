@@ -37,7 +37,7 @@ internal sealed partial class RuntimeShaderLowering
         ControlFlowEdge Resolve(CilEdge edge)
             => new(blocks[edge.Target].Id, edge.Arguments.Select(reader.NativeValue));
 
-        prologue.Terminator = new ControlFlowTerminator.Branch(new(blocks[0].Id));
+        prologue.Terminator = new ControlFlowTerminator.Branch(new(blocks[input.Blocks[0].Id].Id));
         foreach (var block in input.Blocks) {
             reader.NativeBegin(blocks[block.Id]);
             reader.NativeBody(block.Body);

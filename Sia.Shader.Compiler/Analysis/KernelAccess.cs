@@ -9,6 +9,9 @@ namespace Sia.Shader.Compiler.Translation.Proc;
 public static class KernelAccess
 {
     public static IReadOnlyDictionary<ResourceBinding, StorageAccess> Analyze(Module module)
+        => Analyze(module, false);
+
+    internal static IReadOnlyDictionary<ResourceBinding, StorageAccess> Analyze(Module module, bool allowUnused)
     {
         ArgumentNullException.ThrowIfNull(module);
         if (module.Functions.Where(f => f.Stage is not null).ToArray() is not [{ Stage: ShaderStage.Compute }])
@@ -59,7 +62,7 @@ public static class KernelAccess
         }
 
         foreach (var (binding, access) in result) {
-            if (access == StorageAccess.None)
+            if (!allowUnused && access == StorageAccess.None)
                 throw new NotSupportedException($"No buffer access found at {binding}.");
         }
         return result;

@@ -10,11 +10,10 @@ internal sealed partial class RuntimeShaderLowering
         Action<int, Value, Block, int> storeLocal)
     {
         string op = instruction.OpCode.Name!; int at = instruction.Offset;
-        int Index(string prefix) => op.Length > prefix.Length + 1 && int.TryParse(op[(prefix.Length + 1)..], out int index) ? index : instruction.Operand.GetInt32(at);
         Expression Pop() => Read(stack.Pop(), body);
         void Push(Expression expression) => stack.Push(Snapshot(expression, body));
         if (op.StartsWith("ldarg", StringComparison.Ordinal)) {
-            int index = Index(op.StartsWith("ldarga", StringComparison.Ordinal) ? "ldarga" : "ldarg");
+            int index = instruction.VariableIndex;
             var value = arguments[index];
             if (op.StartsWith("ldarga", StringComparison.Ordinal)) {
                 if (!value.Place && value.Expression.Type is not (ShaderType.Image or ShaderType.Sampler)) {
@@ -29,12 +28,12 @@ internal sealed partial class RuntimeShaderLowering
             return;
         }
         if (op.StartsWith("starg", StringComparison.Ordinal)) {
-            var target = arguments[Index("starg")];
+            var target = arguments[instruction.VariableIndex];
             if (!target.ArgumentSlot) throw Error(at, "Assigning resource handles or by-reference arguments is unsupported.");
             Store(target.Expression, Pop(), body); return;
         }
         if (op.StartsWith("ldloc", StringComparison.Ordinal)) {
-            int index = Index(op.StartsWith("ldloca", StringComparison.Ordinal) ? "ldloca" : "ldloc");
+            int index = instruction.VariableIndex;
             if (op.StartsWith("ldloca", StringComparison.Ordinal)) stack.Push(locals[index]);
             else {
                 var value = Snapshot(new Expression.Load(locals[index].Expression), body);
@@ -42,7 +41,7 @@ internal sealed partial class RuntimeShaderLowering
             }
             return;
         }
-        if (op.StartsWith("stloc", StringComparison.Ordinal)) { storeLocal(Index("stloc"), stack.Pop(), body, at); return; }
+        if (op.StartsWith("stloc", StringComparison.Ordinal)) { storeLocal(instruction.VariableIndex, stack.Pop(), body, at); return; }
         if (op.StartsWith("ldc.i4", StringComparison.Ordinal)) {
             int value = op == "ldc.i4.m1" ? -1 : op is "ldc.i4" or "ldc.i4.s" ? instruction.Operand.GetInt32(at) : op[^1] - '0';
             stack.Push(new(Expression.I32(value))); return;

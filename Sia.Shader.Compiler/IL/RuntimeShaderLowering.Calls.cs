@@ -15,18 +15,25 @@ internal sealed partial class RuntimeShaderLowering
         if (call.Intrinsic is not (IntrinsicKind.BarrierAsync or IntrinsicKind.StorageBarrierAsync)) {
             if (call.DeclaringType is "System.Runtime.CompilerServices.AsyncHelpers"
                 or "System.Threading.Tasks.Task" or "System.Threading.Tasks.ValueTask")
-                throw Error(instruction.Offset, "Async kernels can only await GPU barriers directly.");
+                throw Error(instruction.Offset, "Async kernels can only await GPU intrinsics directly.");
+            if (call.Intrinsic == IntrinsicKind.SuspendAsync)
+                throw Error(instruction.Offset, "Compile a suspending kernel with CompileCoroutine.");
             return false;
         }
 
-        if (call.IsInstance || call.ParameterCount != 0 || call.Signature.GenericParameterCount != 0
-            || call.Signature.ReturnType is not { Name: "System.Threading.Tasks.ValueTask", IsByReference: false }
-            || index + 1 >= block.Instructions.Count || !IsAwait(block.Instructions[index + 1]))
-            throw Error(instruction.Offset, "A GPU barrier must be awaited directly in the same basic block.");
+        ValidateAwait(block, index, call, calls);
         body.Statements.Add(new Statement.Barrier(
             Storage: call.Intrinsic == IntrinsicKind.StorageBarrierAsync,
             Workgroup: call.Intrinsic == IntrinsicKind.BarrierAsync));
         return true;
+    }
+
+    private static void ValidateAwait(CilBasicBlock block, int index, ResolvedCall call, CilCallResolver calls)
+    {
+        if (call.IsInstance || call.ParameterCount != 0 || call.Signature.GenericParameterCount != 0
+            || call.Signature.ReturnType is not { Name: "System.Threading.Tasks.ValueTask", IsByReference: false }
+            || index + 1 >= block.Instructions.Count || !IsAwait(block.Instructions[index + 1]))
+            throw Error(block.Instructions[index].Offset, "A GPU intrinsic must be awaited directly in the same basic block.");
 
         bool IsAwait(CilInstruction next) => next.OpCode == OpCodes.Call
             && calls.Resolve(next.Operand.GetInt32(next.Offset)) is {
@@ -40,8 +47,8 @@ internal sealed partial class RuntimeShaderLowering
     {
         int at = instruction.Offset;
         var call = calls.Resolve(instruction.Operand.GetInt32(at));
-        if (call.Intrinsic is IntrinsicKind.BarrierAsync or IntrinsicKind.StorageBarrierAsync)
-            throw Error(at, "An async GPU barrier requires a direct await in an async compute entry point.");
+        if (call.Intrinsic is IntrinsicKind.BarrierAsync or IntrinsicKind.StorageBarrierAsync or IntrinsicKind.SuspendAsync)
+            throw Error(at, "An async GPU intrinsic requires a direct await in an async compute entry point.");
         var args = new Value[call.ParameterCount];
         for (int a = args.Length - 1; a >= 0; a--) args[a] = stack.Pop();
         Value? receiver = call.IsInstance && instruction.OpCode.Name != "newobj" ? stack.Pop() : null;

@@ -26,12 +26,19 @@ public sealed class WgpuRenderGraphExecutionScratch
         _ownedBuffers.Clear();
         _ownedTextures.Clear();
         _transientViews.Clear();
+        ResetPasses();
+    }
+
+    internal void ResetPasses()
+    {
         _passContextCursor = 0;
         _groupStateCursor = 0;
     }
 
     internal WgpuHandle<WGPUDevice> Device { get; private set; }
     internal WgpuRenderGraphResourcePool? ResourcePool { get; private set; }
+    internal WgpuHandle<WGPUBuffer> LoopStatus;
+    internal bool FirstIteration;
 
     internal void BeginExecution(WgpuHandle<WGPUDevice> device, WgpuRenderGraphResourcePool? resourcePool)
     {
@@ -45,6 +52,8 @@ public sealed class WgpuRenderGraphExecutionScratch
     {
         Device = default;
         ResourcePool = null;
+        LoopStatus = default;
+        FirstIteration = false;
         _executing = false;
     }
 

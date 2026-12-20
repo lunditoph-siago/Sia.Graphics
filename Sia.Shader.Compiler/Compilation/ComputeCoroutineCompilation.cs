@@ -6,16 +6,16 @@ public sealed class ComputeCoroutineCompilation
     public IReadOnlyList<uint> Bindings { get; }
     public uint FrameStride { get; }
     public ulong MaxFrameSize { get; }
-    public bool RequiresIterationLimit { get; }
+    public ComputeWavefrontCompilation? Wavefront { get; }
 
-    internal ComputeCoroutineCompilation(ComputeShaderCompilation[] stages, uint frameStride, ulong maxFrameSize,
-        bool requiresIterationLimit)
+    internal ComputeCoroutineCompilation(ComputeShaderCompilation[] stages, uint frameStride,
+        ulong maxFrameSize, ComputeWavefrontCompilation? wavefront)
     {
         Stages = Array.AsReadOnly(stages);
         Bindings = Array.AsReadOnly(stages.SelectMany(static stage => stage.Bindings[..^1])
             .Select(static b => b.Binding).Distinct().Order().ToArray());
         FrameStride = frameStride;
         MaxFrameSize = maxFrameSize;
-        RequiresIterationLimit = requiresIterationLimit;
+        Wavefront = wavefront;
     }
 }

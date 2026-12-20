@@ -14,6 +14,7 @@ public readonly record struct ComputeBufferBinding(
 
 public sealed class CompiledComputeShader
 {
+    internal CompiledComputeCoroutine? Wavefront { get; init; }
     public ComputeShaderCompilation Compilation { get; }
     public ComputeKernel Kernel { get; }
     public string EntryPoint => Compilation.EntryPoint;

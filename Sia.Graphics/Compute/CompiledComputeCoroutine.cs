@@ -15,7 +15,8 @@ public sealed class CompiledComputeCoroutine
     public ComputeCoroutineCompilation Compilation { get; }
     public ReadOnlySpan<CompiledComputeShader> Stages => _stages;
     public uint FrameStride => Compilation.FrameStride;
-    public bool RequiresIterationLimit => Compilation.RequiresIterationLimit;
+    internal ComputeKernel? WavefrontKernel { get; }
+    internal ReadOnlySpan<int> Arguments(int stage) => _arguments[stage];
 
     public static CompiledComputeCoroutine Compile(ShaderCompilationRequest request)
         => new(new ShaderCompiler().CompileCoroutine(request));
@@ -30,11 +31,22 @@ public sealed class CompiledComputeCoroutine
         _stages = new CompiledComputeShader[compilation.Stages.Count];
         _arguments = new int[_stages.Length][];
         for (var i = 0; i < _stages.Length; ++i) {
-            var stage = _stages[i] = new(compilation.Stages[i]);
+            var stage = _stages[i] = new(compilation.Stages[i]) {
+                Wavefront = i == 0 && compilation.Wavefront is not null ? this : null
+            };
             var arguments = _arguments[i] = new int[stage.Bindings.Count - 1];
             for (var j = 0; j < arguments.Length; ++j)
                 arguments[j] = slots[stage.Bindings[j].Binding];
         }
+        if (compilation.Wavefront is null) return;
+        var parameters = new ComputeParameter[slots.Count + 1];
+        foreach (var group in _stages.SelectMany(static s => s.Bindings.SkipLast(1)).GroupBy(static b => b.Binding)) {
+            var first = group.First();
+            var access = group.All(b => b.Access == first.Access) ? first.Access : RenderGraphAccess.ReadWrite;
+            parameters[slots[group.Key]] = new(access, first.Usage);
+        }
+        parameters[^1] = new(RenderGraphAccess.Write);
+        WavefrontKernel = new(_stages[0].EntryPoint + "_wavefront", parameters);
     }
 
     public uint GetFrameSize(WorkgroupSize workgroups)
@@ -59,34 +71,27 @@ public sealed class CompiledComputeCoroutine
             if (binding.Buffer == frame && binding.Range.Offset < size)
                 throw new ArgumentException("Coroutine data overlaps the frame.", nameof(frame));
         }
-        return Record(graph, workgroups, new(frame, new(0, size)), stageIndex, stageIndex + 1, 1, bindings);
+        return Record(graph, workgroups, new(frame, new(0, size)), stageIndex, stageIndex + 1, bindings);
     }
 
     public ComputeCoroutineDispatch Dispatch(ComputeGraph graph, WorkgroupSize workgroups,
         params ReadOnlySpan<ComputeBinding> bindings)
     {
-        if (RequiresIterationLimit)
-            throw new InvalidOperationException("Use DispatchBounded for a coroutine with suspension in a loop.");
-        return DispatchBounded(graph, workgroups, 1, bindings);
-    }
-
-    public ComputeCoroutineDispatch DispatchBounded(ComputeGraph graph, WorkgroupSize workgroups,
-        int maxRounds, params ReadOnlySpan<ComputeBinding> bindings)
-    {
         ArgumentNullException.ThrowIfNull(graph);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxRounds);
         ValidateBindings(bindings);
         var first = graph.Count;
-        var rounds = RequiresIterationLimit ? maxRounds : 1;
-        _ = checked(first + 1 + rounds * (_stages.Length - 1));
         var size = GetFrameSize(workgroups);
+        Compilation.Wavefront?.GetQueueSize(size / FrameStride);
         var frames = _frames.GetValue(graph, static _ => new());
         if (!frames.TryGetValue((first, size), out var frame)) {
             frame = graph.CreateBuffer(new($"{_stages[0].EntryPoint}.frame", size, RenderGraphBufferUsage.Storage));
             frames.Add((first, size), frame);
         }
 
-        return Record(graph, workgroups, frame, 0, _stages.Length, rounds, bindings);
+        if (WavefrontKernel is null)
+            return Record(graph, workgroups, frame, 0, _stages.Length, bindings);
+        graph.Dispatch(WavefrontKernel, [.. bindings, frame]);
+        return new(frame, first, graph.Count, workgroups);
     }
 
     private void ValidateBindings(ReadOnlySpan<ComputeBinding> bindings)
@@ -96,19 +101,17 @@ public sealed class CompiledComputeCoroutine
     }
 
     private ComputeCoroutineDispatch Record(ComputeGraph graph, WorkgroupSize workgroups, ComputeBinding frame,
-        int start, int end, int rounds, ReadOnlySpan<ComputeBinding> bindings)
+        int start, int end, ReadOnlySpan<ComputeBinding> bindings)
     {
         var first = graph.Count;
         Span<ComputeBinding> resources = bindings.Length < 32
             ? stackalloc ComputeBinding[bindings.Length + 1] : new ComputeBinding[bindings.Length + 1];
-        for (var round = 0; round < rounds; ++round) {
-            for (var i = round == 0 ? start : 1; i < end; ++i) {
-                var arguments = _arguments[i];
-                for (var j = 0; j < arguments.Length; ++j)
-                    resources[j] = bindings[arguments[j]];
-                resources[arguments.Length] = frame;
-                graph.Dispatch(_stages[i].Kernel, resources[..(arguments.Length + 1)]);
-            }
+        for (var i = start; i < end; ++i) {
+            var arguments = _arguments[i];
+            for (var j = 0; j < arguments.Length; ++j)
+                resources[j] = bindings[arguments[j]];
+            resources[arguments.Length] = frame;
+            graph.Dispatch(_stages[i].Kernel, resources[..(arguments.Length + 1)]);
         }
         return new(frame.Buffer, first, graph.Count, workgroups);
     }

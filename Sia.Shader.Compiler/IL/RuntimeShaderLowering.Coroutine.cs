@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using Module = Sia.Shader.Compiler.Translation.IR.Module;
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Metadata;
 using Sia.Shader.Compiler.Model;
@@ -13,7 +14,7 @@ namespace Sia.Shader.Compiler.IL;
 internal sealed partial class RuntimeShaderLowering
 {
     private sealed record CoroutineStage(CoroutinePlan Plan, Continuation Scope, uint Binding,
-        Dictionary<int, ShaderType[]> Stacks);
+        Dictionary<int, ShaderType[]> Stacks, uint PrivateWords);
     private CoroutineStage? continuation;
     private uint frameStride;
 
@@ -34,28 +35,44 @@ internal sealed partial class RuntimeShaderLowering
         var plan = SplitCoroutine(kernel, calls);
         var binding = (uint)(kernel.Parameters.Count(static p => p.IsResource) + (layout.PackedParameters.HasValue ? 1 : 0));
         var stages = new ComputeShaderCompilation[plan.Stages.Length];
+        var modules = new Module[stages.Length];
         var stacks = new Dictionary<int, ShaderType[]> { [0] = [] };
         uint stride = 0;
-        for (var i = 0; i < stages.Length; i++) {
+        Module Lower(int i, uint privateWords, out ShaderKernel stage)
+        {
             var lowering = new RuntimeShaderLowering(pe, metadata, calls) {
-                continuation = new(plan, plan.Stages[i], binding, stacks)
+                continuation = new(plan, plan.Stages[i], binding, stacks, privateWords)
             };
-            var stage = kernel with { Name = $"{kernel.Name}_resume_{i}", ControlFlowGraph = plan.Graph };
+            stage = kernel with { Name = $"{kernel.Name}_resume_{i}", ControlFlowGraph = plan.Graph };
             var canonical = Prepare(lowering.ReadCanonical(stage, layout));
-            stages[i] = new(StructuredModuleLowering.Run(canonical), request.Target, stage, layout, binding);
             stride = Math.Max(stride, lowering.frameStride);
+            return StructuredModuleLowering.Run(canonical);
         }
-        return new(stages, stride, request.Target.ResourceLimits.MaxStorageBufferBindingSize, plan.Cyclic);
+        for (var i = 0; i < stages.Length; i++) {
+            modules[i] = Lower(i, 0, out var stage);
+            stages[i] = new(modules[i], request.Target, stage, layout, binding);
+        }
+        uint privateWords = 0;
+        if (plan.CanBatch && stages.Skip(1).All(s => s.Bindings.SequenceEqual(stages[1].Bindings)) &&
+            stages[1].Bindings.SkipLast(1).All(b => b.Space == AddressSpace.Uniform || b.Access == StorageAccess.Write) &&
+            modules.Skip(1).All(m => m.Functions.Count == 1 && m.Constants.Count == 0)) {
+            privateWords = stride / sizeof(uint);
+            for (var i = 1; i < stages.Length; i++) modules[i] = Lower(i, privateWords, out _);
+        }
+        var wavefront = plan.Dynamic ? new ComputeWavefrontCompilation(stages, modules, request.Target, privateWords) : null;
+        return new(stages, stride, request.Target.ResourceLimits.MaxStorageBufferBindingSize, wavefront);
     }
 
     private CoroutineFrame BindFrame(CoroutineStage stage, Value[] arguments, Value[] locals)
     {
         var access = stage.Plan.NeedsToken || stage.Scope.Targets.Count != 0 ? StorageAccess.ReadWrite : StorageAccess.Read;
-        var array = new ShaderType.Array(ShaderType.U32, null);
+        var local = stage.PrivateWords != 0;
+        var space = local ? AddressSpace.Private : AddressSpace.Storage;
+        var array = new ShaderType.Array(ShaderType.U32, local ? stage.PrivateWords : null);
         var type = new ShaderType.Structure("SiaCoroutineFrame", [new("data", array)]);
         module.Structures.Add(type);
-        module.Globals.Add(new("sia_frame", type, AddressSpace.Storage, access, new(0, stage.Binding)));
-        var buffer = new Expression.Reference("sia_frame", new ShaderType.Pointer(type, AddressSpace.Storage, access));
+        module.Globals.Add(new("sia_frame", type, space, access, local ? null : new(0, stage.Binding)));
+        var buffer = new Expression.Reference("sia_frame", new ShaderType.Pointer(type, space, access));
         var data = new Expression.Member(buffer, "data", Pointer(buffer, array));
 
         var vector = new ShaderType.Vector(3, ShaderType.U32);
@@ -114,14 +131,18 @@ internal sealed partial class RuntimeShaderLowering
             blocks.Add(new(-1, new(), new CilTerminator.Jump(new(Entry, values))));
         }
 
-        private Expression Word(uint offset) => new Expression.Access(data,
-            offset == 0 ? index : Add(index, Multiply(count, Expression.U32(offset))), Pointer(data, ShaderType.U32));
+        private Expression Word(uint offset)
+        {
+            var address = stage.PrivateWords != 0 ? Expression.U32(offset)
+                : offset == 0 ? index : Add(index, Multiply(count, Expression.U32(offset)));
+            return new Expression.Access(data, address, Pointer(data, ShaderType.U32));
+        }
 
         public void Restore(Block body)
         {
             if (Entry == 0) return;
             if (stage.Plan.NeedsToken) {
-                var inactive = new Expression.Binary("!=", new Expression.Load(Word(0)), Expression.U32((uint)Entry), ShaderType.Bool);
+                var inactive = new Expression.Binary("!=", new Expression.Load(Word(0)), Expression.U32(stage.Plan.Token(Entry)), ShaderType.Bool);
                 body.Statements.Add(new Statement.If(inactive, new() { Statements = { new Statement.Return() } }, new()));
             }
             foreach (var variable in stage.Plan.Live[Entry]) {
@@ -153,7 +174,7 @@ internal sealed partial class RuntimeShaderLowering
             }
             else if (stack.Count != 0) throw Error(at, "A coroutine return requires an empty evaluation stack.");
             if (stage.Plan.NeedsToken)
-                owner.Store(Word(0), Expression.U32(suspended ? (uint)next : uint.MaxValue), body);
+                owner.Store(Word(0), Expression.U32(suspended ? stage.Plan.Token(next) : uint.MaxValue), body);
         }
 
         private Expression Load(ShaderType type, uint offset)

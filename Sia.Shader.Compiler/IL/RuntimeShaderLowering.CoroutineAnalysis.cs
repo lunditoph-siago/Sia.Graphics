@@ -12,8 +12,15 @@ internal sealed partial class RuntimeShaderLowering
         Dictionary<int, int> Resumes,
         HashSet<int>[] Live,
         Continuation[] Stages,
-        bool Cyclic,
-        bool NeedsToken);
+        bool Dynamic,
+        bool CanBatch,
+        bool NeedsToken)
+    {
+        private readonly Dictionary<int, uint> tokens = Stages.Select((stage, i) => (stage.Entry, Token: (uint)i))
+            .ToDictionary(static s => s.Entry, static s => s.Token);
+
+        public uint Token(int entry) => tokens[entry];
+    }
 
     private static CoroutinePlan SplitCoroutine(ShaderKernel kernel, CilCallResolver calls)
     {
@@ -86,12 +93,25 @@ internal sealed partial class RuntimeShaderLowering
         }
         var cyclic = order.Count != scopes.Count;
         if (cyclic) order.AddRange(scopes.Values.Where(s => indegree[s.Entry] != 0));
-        var token = cyclic || order.Any(s => s.Targets.Count switch {
-            0 => false,
-            1 => s.CanReturn || !live[s.Targets.Single()].Overlaps(s.Writes),
-            _ => true
-        });
-        return new(graph, resumes, live, order.ToArray(), cyclic, token);
+        var dynamic = cyclic || order.Any(s => s.Targets.Count > 1 || s.CanReturn && s.Targets.Count != 0);
+        var token = dynamic || order.Any(s => s.Targets.Count == 1 && !live[s.Targets.Single()].Overlaps(s.Writes));
+        var canBatch = cyclic && order.Count <= 3 && !WritesBeforeSuspension(graph, resumes);
+        return new(graph, resumes, live, order.ToArray(), dynamic, canBatch, token);
+    }
+
+    private static bool WritesBeforeSuspension(CilControlFlowGraph graph, Dictionary<int, int> resumes)
+    {
+        var pending = new Stack<int>(graph.Blocks.Where(b => b.Instructions.Any(op =>
+            op.OpCode.Name!.StartsWith("stind", StringComparison.Ordinal) ||
+            op.OpCode == OpCodes.Stobj || op.OpCode == OpCodes.Stfld)).Select(b => b.Id));
+        var visited = new HashSet<int>();
+        while (pending.TryPop(out var id)) {
+            if (!visited.Add(id)) continue;
+            var block = graph.Blocks[id];
+            if (resumes.ContainsKey(block.Instructions[^1].Offset)) return true;
+            foreach (var successor in block.Successors) pending.Push(successor);
+        }
+        return false;
     }
 
     private static HashSet<int>[] AnalyzeLiveness(CilControlFlowGraph graph, Dictionary<int, int> resumes,

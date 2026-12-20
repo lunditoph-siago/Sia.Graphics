@@ -24,28 +24,41 @@ public sealed class ComputeProgram : IAsyncDisposable
         WgpuHandle<WGPUInstance> instance = default)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        _queue = new(maxInFlight);
         Plan = plan;
         var available = new Dictionary<ComputeKernel, CompiledComputeShader>(shaders.Length);
         foreach (var shader in shaders) {
             ArgumentNullException.ThrowIfNull(shader);
             available[shader.Kernel] = shader;
+            if (shader.Wavefront?.WavefrontKernel is { } wavefront)
+                available[wavefront] = shader;
         }
         foreach (var command in plan.Commands) {
             if (command.Kernel is not { } kernel) continue;
             if (!available.TryGetValue(kernel, out var shader))
                 throw new ArgumentException($"Missing shader for '{kernel.Name}'.", nameof(shaders));
-            for (var i = 0; i < shader.Bindings.Count; ++i) {
-                var binding = shader.Bindings[i];
-                if (command.Pass.Buffers[i].Range.Size < binding.MinimumSize)
+            if (shader.Wavefront is { } coroutine && kernel == coroutine.WavefrontKernel) {
+                for (var stage = 0; stage < coroutine.Stages.Length; ++stage) {
+                    var arguments = coroutine.Arguments(stage);
+                    for (var i = 0; i < arguments.Length; i++)
+                        Validate(coroutine.Stages[stage].Bindings[i], arguments[i]);
+                }
+            }
+            else for (var i = 0; i < shader.Bindings.Count; ++i) Validate(shader.Bindings[i], i);
+
+            void Validate(ComputeBufferBinding binding, int index)
+            {
+                if (command.Pass.Buffers[index].Range.Size < binding.MinimumSize)
                     throw new ArgumentException($"Binding '{kernel.Name}.{binding.Name}' requires at least " +
                         $"{binding.MinimumSize} bytes.", nameof(plan));
             }
         }
         _device = WgpuComputeDevice.Create(device, queue, plan, kernel => {
             var shader = available[kernel];
+            if (shader.Wavefront is { } coroutine && kernel == coroutine.WavefrontKernel)
+                return new WgpuComputeKernel(device, new WavefrontScheduler(device, coroutine));
             return new WgpuComputeKernel(device, shader.Wgsl, null, [.. shader.Bindings.Select(static b => b.Binding)]);
         }, maxInFlight, imports, instance);
+        _queue = new(_device.HasLoops ? 1 : maxInFlight);
     }
 
     public async Task SubmitAsync(
@@ -59,7 +72,7 @@ public sealed class ComputeProgram : IAsyncDisposable
         }
         try {
             var batch = ComputeBatch.Create(Plan, configure);
-            await _queue.SubmitAsync(Plan, (_, slot) => _device.SubmitAsync(slot, batch), cancellationToken);
+            await _queue.SubmitAsync(Plan, (_, slot) => _device.SubmitAsync(slot, batch, cancellationToken), cancellationToken);
         }
         finally {
             lock (_gate) {

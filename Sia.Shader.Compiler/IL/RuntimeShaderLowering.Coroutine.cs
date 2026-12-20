@@ -55,7 +55,8 @@ internal sealed partial class RuntimeShaderLowering
         uint privateWords = 0;
         if (plan.CanBatch && stages.Skip(1).All(s => s.Bindings.SequenceEqual(stages[1].Bindings)) &&
             stages[1].Bindings.SkipLast(1).All(b => b.Space == AddressSpace.Uniform || b.Access == StorageAccess.Write) &&
-            modules.Skip(1).All(m => m.Functions.Count == 1 && m.Constants.Count == 0)) {
+            modules.Skip(1).All(m => m.Functions.Count == 1 && m.Constants.Count == 0) &&
+            new RuntimeShaderLowering(pe, metadata, calls).HasDisjointWrites(kernel, layout, plan)) {
             privateWords = stride / sizeof(uint);
             for (var i = 1; i < stages.Length; i++) modules[i] = Lower(i, privateWords, out _);
         }
@@ -141,7 +142,7 @@ internal sealed partial class RuntimeShaderLowering
         public void Restore(Block body)
         {
             if (Entry == 0) return;
-            if (stage.Plan.NeedsToken) {
+            if (stage.PrivateWords == 0 && stage.Plan.NeedsToken) {
                 var inactive = new Expression.Binary("!=", new Expression.Load(Word(0)), Expression.U32(stage.Plan.Token(Entry)), ShaderType.Bool);
                 body.Statements.Add(new Statement.If(inactive, new() { Statements = { new Statement.Return() } }, new()));
             }

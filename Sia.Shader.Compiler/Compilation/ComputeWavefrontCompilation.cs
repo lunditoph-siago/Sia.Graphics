@@ -1,4 +1,5 @@
 using Sia.Shader.Compiler.Translation;
+using Sia.Shader.Compiler.Translation.Analysis;
 using Sia.Shader.Compiler.Translation.IR;
 using Sia.Shader.Compiler.Wgsl;
 
@@ -11,12 +12,13 @@ public sealed class ComputeWavefrontCompilation
     private readonly uint _privateWords;
     private readonly ShaderTarget _target;
 
-    public uint HeaderSize => checked((uint)(7 + 3 * _tokens) * sizeof(uint));
-    public uint ArgumentSize => checked((uint)(4 + 3 * _tokens) * sizeof(uint));
+    private int Buckets => _privateWords == 0 ? _tokens : 1;
+    public uint HeaderSize => checked((uint)(7 + 3 * Buckets) * sizeof(uint));
+    public uint ArgumentSize => checked((uint)(4 + 3 * Buckets) * sizeof(uint));
     public string Prepare { get; }
     public string? Gather { get; }
-    public int StepsPerRound => _privateWords == 0 ? 1 : 16;
-    public int PipelineCount => _privateWords == 0 ? _tokens + 1 : 2;
+    public int MaxStepsPerRound => _privateWords == 0 ? 1 : 128;
+    public int PipelineCount => Buckets + 1;
 
     internal ComputeWavefrontCompilation(IReadOnlyList<ComputeShaderCompilation> stages, Module[] modules,
         ShaderTarget target, uint privateWords)
@@ -26,7 +28,7 @@ public sealed class ComputeWavefrontCompilation
         _privateWords = privateWords;
         _sources = new(() => Compile(stages, modules));
         Prepare = EmitPrepare();
-        if (_tokens > 2) Gather = EmitGather();
+        if (Buckets > 2) Gather = EmitGather();
     }
 
     public string GetStage(int index)
@@ -45,6 +47,8 @@ public sealed class ComputeWavefrontCompilation
             if (stage.Bindings.Count(b => b.Space == AddressSpace.Storage) >= limits.GetStorageBufferLimit(ShaderStage.Compute))
                 throw new NotSupportedException("The wavefront queue exceeds the target storage buffer count.");
             backend.ValidateInput(inputs[i], _target);
+            if (i != 0 && ShaderEffectAnalysis.Compute(inputs[i]).Values.Any(e => (e & ShaderEffects.Convergent) != 0))
+                throw new NotSupportedException("A compacted continuation cannot synchronize its original workgroup.");
             modules[i] = backend.Prepare(CanonicalShaderPipeline.Prepare(inputs[i]), _target);
             backend.ValidatePrepared(modules[i], _target);
         }
@@ -73,9 +77,9 @@ public sealed class ComputeWavefrontCompilation
             activeCount: u32,
             scanCount: u32,
             bank: u32,
-            pending: array<atomic<u32>, {{_tokens}}>,
-            lengths: array<u32, {{_tokens}}>,
-            offsets: array<u32, {{_tokens}}>,
+            pending: array<atomic<u32>, {{Buckets}}>,
+            lengths: array<u32, {{Buckets}}>,
+            offsets: array<u32, {{Buckets}}>,
             items: array<u32>,
         }
         @group(0) @binding({{binding}}) var<storage, read_write> sia_queue: SiaWavefront;
@@ -95,18 +99,17 @@ public sealed class ComputeWavefrontCompilation
         @compute @workgroup_size(1)
         fn prepare() {
             var total = 0u;
-            for (var t = 0u; t < {{_tokens}}u; t++) {
+            for (var t = 0u; t < {{Buckets}}u; t++) {
                 let n = atomicExchange(&sia_queue.pending[t], 0u);
                 sia_queue.lengths[t] = n;
                 sia_queue.offsets[t] = total;
                 total += n;
-                {{(_privateWords == 0 ? "dispatch_args(4u + 3u * t, n);" : "")}}
+                dispatch_args(4u + 3u * t, n);
             }
-            {{(_privateWords != 0 ? "dispatch_args(4u, total);" : "")}}
             sia_queue.scanCount = sia_queue.activeCount;
             sia_queue.activeCount = total;
             sia_args[0] = total;
-            {{(_tokens <= 2 ? "sia_queue.bank = sia_queue.capacity - sia_queue.bank;" :
+            {{(Buckets <= 2 ? "sia_queue.bank = sia_queue.capacity - sia_queue.bank;" :
                 "dispatch_args(1u, select(0u, sia_queue.scanCount, total > 0u));")}}
         }
         """;
@@ -154,20 +157,31 @@ public sealed class ComputeWavefrontCompilation
             _ => throw new NotSupportedException($"Unsupported wavefront builtin '{a.Binding?.Builtin}'.")
         };
         string Invoke(ShaderFunction f) => $"{f.Name}({string.Join(", ", f.Arguments.Select(Argument))});";
-        var resume = batch ? $$"""
-            for (var field = 0u; field < {{_privateWords}}u; field++) {
-                {{frame}}.data[field] = sia_frames[field * capacity + id];
+        string CopyFrame(bool restore)
+        {
+            string Copy(string field)
+            {
+                var local = $"{frame}.data[{field}]";
+                var storage = $"sia_frames[{field} * capacity + id]";
+                return restore ? $"{local} = {storage};" : $"{storage} = {local};";
             }
+            var start = restore ? 0 : 1;
+            if (_privateWords > 16)
+                return $"for (var i = {start}u; i < {_privateWords}u; i++) {{ {Copy("i")} }}";
+            return string.Join("\n", Enumerable.Range(start, (int)_privateWords - start).Select(i => Copy($"{i}u")));
+        }
+        var resume = batch ? $$"""
+            {{CopyFrame(true)}}
             token = {{frame}}.data[0] - 1u;
-            for (var step = 0u; step < {{StepsPerRound}}u && token < {{_tokens}}u; step++) {
-                {{string.Join("\n", entries.Select((f, i) => $"if (token == {i}u) {{ {Invoke(f)} }}"))}}
+            let steps = select(16u, {{MaxStepsPerRound}}u, sia_queue.activeCount <= capacity / 4u);
+            let budget = select(1u, steps, extent.x == capacity);
+            for (var step = 0u; step < budget && token < {{_tokens}}u; step++) {
+                {{(entries.Length == 1 ? Invoke(entries[0]) : $"if (token == 0u) {{ {Invoke(entries[0])} }} else {{ {Invoke(entries[1])} }}")}}
                 token = {{frame}}.data[0] - 1u;
             }
             sia_frames[id] = {{frame}}.data[0];
             if (token < {{_tokens}}u) {
-                for (var field = 1u; field < {{_privateWords}}u; field++) {
-                    sia_frames[field * capacity + id] = {{frame}}.data[field];
-                }
+                {{CopyFrame(false)}}
             }
             """ : $"{Invoke(entry)}\ntoken = {frame}.data[id] - 1u;";
         var groupSize = index == 0 ? $"{local.X}, {local.Y}, {local.Z}" : "128";
@@ -193,20 +207,23 @@ public sealed class ComputeWavefrontCompilation
             let extent = domain * {{size}};
             let capacity = sia_queue.capacity;
             let lane = gid.x + gid.y * groups.x * 128u;
-            let valid = lane < {{(batch ? "sia_queue.activeCount" : $"sia_queue.lengths[{index - 1}]")}};
+            let valid = lane < sia_queue.lengths[{{index - 1}}];
             let pos = sia_queue.offsets[{{index - 1}}] + lane;
             var id = 0u;
             var token = 0xffffffffu;
             if (valid) {
                 id = sia_queue.items[{{InputIndex(index)}}];
-                let row = id / extent.x;
-                let logical = vec3<u32>(id % extent.x, row % extent.y, row / extent.y);
+                var logical = vec3<u32>(id, 0u, 0u);
+                if (extent.x != capacity) {
+                    let row = id / extent.x;
+                    logical = vec3<u32>(id % extent.x, row % extent.y, row / extent.y);
+                }
                 {{resume}}
             }
             """;
-        var scatter = _tokens <= 2 ? $$"""
+        var scatter = Buckets <= 2 ? $$"""
             if (alive) {
-                let dst = {{(_tokens == 1 ? "rank" : "select(rank, capacity - 1u - rank, token == 1u)")}};
+                let dst = {{(Buckets == 1 ? "rank" : "select(rank, capacity - 1u - rank, token == 1u)")}};
                 sia_queue.items[capacity - sia_queue.bank + dst] = id;
             }
             """ : """
@@ -216,25 +233,26 @@ public sealed class ComputeWavefrontCompilation
             }
             """;
         return body + Queue(binding + 1) + $$"""
-            var<workgroup> sia_histogram: array<atomic<u32>, {{_tokens}}>;
+            var<workgroup> sia_histogram: array<atomic<u32>, {{Buckets}}>;
 
             @compute @workgroup_size({{groupSize}})
             fn sia_wavefront(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
                 {{init}}
                 let alive = token < {{_tokens}}u;
+                let bucket = {{(Buckets == 1 ? "0u" : "token")}};
                 var rank = 0xffffffffu;
                 if (alive) {
-                    rank = atomicAdd(&sia_histogram[token], 1u);
+                    rank = atomicAdd(&sia_histogram[bucket], 1u);
                 }
                 workgroupBarrier();
                 if (rank == 0u) {
-                    let count = atomicLoad(&sia_histogram[token]);
-                    let base = atomicAdd(&sia_queue.pending[token], count);
-                    atomicStore(&sia_histogram[token], base);
+                    let count = atomicLoad(&sia_histogram[bucket]);
+                    let base = atomicAdd(&sia_queue.pending[bucket], count);
+                    atomicStore(&sia_histogram[bucket], base);
                 }
                 workgroupBarrier();
                 if (alive) {
-                    rank += atomicLoad(&sia_histogram[token]);
+                    rank += atomicLoad(&sia_histogram[bucket]);
                 }
                 {{scatter}}
             }
@@ -243,9 +261,7 @@ public sealed class ComputeWavefrontCompilation
 
     private string InputIndex(int index)
     {
-        if (_tokens > 2) return "pos";
-        if (_tokens == 2 && _privateWords > 0)
-            return "sia_queue.bank + select(lane, capacity - 1u - (lane - sia_queue.lengths[0]), lane >= sia_queue.lengths[0])";
+        if (Buckets > 2) return "pos";
         return index == 1 ? "sia_queue.bank + lane" : "sia_queue.bank + capacity - 1u - lane";
     }
 }

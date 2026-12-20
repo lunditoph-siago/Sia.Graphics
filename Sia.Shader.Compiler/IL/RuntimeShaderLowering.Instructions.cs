@@ -127,6 +127,9 @@ internal sealed partial class RuntimeShaderLowering
         if (op.EndsWith(".un", StringComparison.Ordinal)) {
             left = Convert(left, ShaderType.U32, bitcast: true);
         }
+        else if (op == "shr" && left.Type == ShaderType.U32) {
+            left = Convert(left, ShaderType.I32, bitcast: true);
+        }
         if (op is "shl" or "shr" or "shr.un") {
             var shift = new Expression.Binary("&", Convert(right, ShaderType.U32, bitcast: true),
                 Expression.U32(31), ShaderType.U32);

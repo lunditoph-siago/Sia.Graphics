@@ -1,4 +1,5 @@
 using System.Reflection.Emit;
+using Sia.Shader.Compiler.Metadata;
 using Sia.Shader.Compiler.Model;
 
 namespace Sia.Shader.Compiler.IL;
@@ -18,6 +19,8 @@ internal sealed partial class RuntimeShaderLowering
     {
         private readonly Dictionary<int, uint> tokens = Stages.Select((stage, i) => (stage.Entry, Token: (uint)i))
             .ToDictionary(static s => s.Entry, static s => s.Token);
+
+        public Dictionary<int, uint> InvocationAxes { get; } = [];
 
         public uint Token(int entry) => tokens[entry];
     }
@@ -97,6 +100,51 @@ internal sealed partial class RuntimeShaderLowering
         var token = dynamic || order.Any(s => s.Targets.Count == 1 && !live[s.Targets.Single()].Overlaps(s.Writes));
         var canBatch = cyclic && order.Count <= 3 && !WritesBeforeSuspension(graph, resumes);
         return new(graph, resumes, live, order.ToArray(), dynamic, canBatch, token);
+    }
+
+    private static uint RematerializeInvocationAxes(CoroutinePlan plan, CilCallResolver calls)
+    {
+        var graph = plan.Graph;
+        var axes = plan.InvocationAxes;
+        var entry = graph.Blocks[0].Instructions;
+        for (var i = 0; i + 4 < entry.Count; i++) {
+            var id = entry[i];
+            var slot = entry[i + 1];
+            var receiver = entry[i + 2];
+            var component = entry[i + 3];
+            var store = entry[i + 4];
+            if (id.OpCode != OpCodes.Call || !slot.OpCode.Name!.StartsWith("stloc", StringComparison.Ordinal) ||
+                (receiver.OpCode != OpCodes.Ldloca && receiver.OpCode != OpCodes.Ldloca_S) ||
+                slot.VariableIndex != receiver.VariableIndex || component.OpCode != OpCodes.Call ||
+                !store.OpCode.Name!.StartsWith("stloc", StringComparison.Ordinal) ||
+                calls.Resolve(id.Operand.GetInt32(id.Offset))?.Intrinsic != IntrinsicKind.GlobalInvocationId ||
+                calls.Resolve(component.Operand.GetInt32(component.Offset)) is not {
+                    DeclaringType: MetadataNames.UInt3Name, Name: "get_X" or "get_Y" or "get_Z"
+                } getter) continue;
+            if (plan.Stages.Skip(1).Any(s => plan.Live[s.Entry].Contains(store.VariableIndex)))
+                axes[store.VariableIndex] = getter.Name switch { "get_X" => 0u, "get_Y" => 1u, _ => 2u };
+        }
+        if (axes.Count != 0) {
+            var writes = graph.Blocks.SelectMany(static b => b.Instructions).Where(static op =>
+                    op.OpCode.Name!.StartsWith("stloc", StringComparison.Ordinal) ||
+                    op.OpCode == OpCodes.Ldloca || op.OpCode == OpCodes.Ldloca_S);
+            foreach (var (index, count) in writes.CountBy(static op => op.VariableIndex))
+                if (count != 1) axes.Remove(index);
+            foreach (var scope in plan.Stages) plan.Live[scope.Entry].ExceptWith(axes.Keys);
+        }
+        return (uint)axes.Count;
+    }
+
+    private static bool IsAcyclic(CilControlFlowGraph graph)
+    {
+        var indegree = new int[graph.Blocks.Count];
+        foreach (var block in graph.Blocks)
+            foreach (var target in block.Successors) indegree[target]++;
+        var queue = new Queue<int>(graph.Blocks.Where(b => indegree[b.Id] == 0).Select(static b => b.Id));
+        while (queue.TryDequeue(out var id))
+            foreach (var target in graph.Blocks[id].Successors)
+                if (--indegree[target] == 0) queue.Enqueue(target);
+        return indegree.All(static n => n == 0);
     }
 
     private static bool WritesBeforeSuspension(CilControlFlowGraph graph, Dictionary<int, int> resumes)

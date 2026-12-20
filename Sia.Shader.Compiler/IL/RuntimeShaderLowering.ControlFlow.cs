@@ -66,7 +66,7 @@ internal sealed partial class RuntimeShaderLowering
         var incoming = new Dictionary<int, Value[]> { [start] = [] };
         var queue = new Queue<int>(); queue.Enqueue(start);
         var blocks = new List<CilBlockBody>();
-        frame?.RestoreStack(incoming, blocks);
+        frame?.RestoreStack(incoming, blocks, queue);
         while (queue.TryDequeue(out int id)) {
             var native = graph.Blocks[id]; var output = new Block(); var stack = new Stack<Value>(incoming[id]);
             Expression[]? edgeValues = null;
@@ -114,6 +114,10 @@ internal sealed partial class RuntimeShaderLowering
                     break;
                 }
                 if (op == "ret") {
+                    if (frame?.Resume(at) is { } resume) {
+                        terminator = resume;
+                        break;
+                    }
                     frame?.Save(at, stack, output);
                     var value = returnOverride ?? (function.ReturnType is ShaderType.Void ? null : Convert(Read(stack.Pop(), output), function.ReturnType, true));
                     terminator = new CilTerminator.Return(value);
@@ -129,6 +133,7 @@ internal sealed partial class RuntimeShaderLowering
             }
             blocks.Add(new(id, output, terminator));
         }
+        frame?.EndLoop(incoming, blocks);
         foreach (var local in localValues) {
             var slot = (Expression.Reference)local.Expression;
             var type = ValueType(slot);

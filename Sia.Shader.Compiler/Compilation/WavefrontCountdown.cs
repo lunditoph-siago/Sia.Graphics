@@ -5,8 +5,9 @@ namespace Sia.Shader.Compiler;
 internal static class WavefrontCountdown
 {
     private const uint Width = 4;
+    public const uint ShortBudget = 32;
 
-    public static Block Expand(Block source)
+    public static Block Expand(Block source, bool entry = false)
     {
         if (source.Statements.OfType<Statement.Loop>().ToArray() is not [var loop] ||
             loop.BreakIf is not null || loop.Body.Statements is not [.., Statement.If guard] ||
@@ -74,11 +75,22 @@ internal static class WavefrontCountdown
                 result.Statements.Add(statement);
                 continue;
             }
-            result.Statements.Add(new Statement.Declare(limit.Name, ShaderType.U32, new Expression.Binary("-", count, n, ShaderType.U32), false));
-            result.Statements.Add(new Statement.Declare(done.Name, ShaderType.Bool, Expression.Bool(true)));
-            result.Statements.Add(new Statement.Loop(fast, new()));
+            var expanded = result;
+            if (entry) {
+                var bounded = new Expression.Binary("<=", count, budget, ShaderType.Bool);
+                var small = new Expression.Binary("<=", budget, Expression.U32(ShortBudget), ShaderType.Bool);
+                var body = new Block();
+                body.Statements.AddRange(loop.Body.Statements.SkipLast(1));
+                body.Statements.Add(guard with { Condition = test.Right });
+                var direct = new Block { Statements = { loop with { Body = body } } };
+                expanded = new();
+                result.Statements.Add(new Statement.If(new Expression.Binary("&", small, bounded, ShaderType.Bool), direct, expanded));
+            }
+            expanded.Statements.Add(new Statement.Declare(limit.Name, ShaderType.U32, new Expression.Binary("-", count, n, ShaderType.U32), false));
+            expanded.Statements.Add(new Statement.Declare(done.Name, ShaderType.Bool, Expression.Bool(true)));
+            expanded.Statements.Add(new Statement.Loop(fast, new()));
             var rest = new Block { Statements = { loop with { Body = tail } } };
-            result.Statements.Add(new Statement.If(new Expression.Unary("!", new Expression.Load(done), ShaderType.Bool), rest, new()));
+            expanded.Statements.Add(new Statement.If(new Expression.Unary("!", new Expression.Load(done), ShaderType.Bool), rest, new()));
         }
         return result;
     }

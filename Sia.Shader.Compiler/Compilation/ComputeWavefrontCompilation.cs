@@ -5,13 +5,19 @@ using Sia.Shader.Compiler.Wgsl;
 
 namespace Sia.Shader.Compiler;
 
+internal readonly record struct WavefrontEntryRange(uint Capacity, uint MaxOffset);
+
 public sealed class ComputeWavefrontCompilation
 {
     private readonly Lazy<string[]> _sources;
     private readonly int _tokens;
     private readonly uint _privateWords;
+    private readonly uint _liveWord;
+    private readonly bool _compactEntry;
+    private readonly WavefrontEntryRange _entryRange;
     private readonly ShaderTarget _target;
 
+    private bool Packed => _privateWords == 3 && _liveWord != 0;
     private int Buckets => _privateWords == 0 ? _tokens : 1;
     public uint HeaderSize => checked((uint)(7 + 3 * Buckets) * sizeof(uint));
     public uint ArgumentSize => checked((uint)(4 + 3 * Buckets) * sizeof(uint));
@@ -21,11 +27,16 @@ public sealed class ComputeWavefrontCompilation
     public int PipelineCount => Buckets + 1;
 
     internal ComputeWavefrontCompilation(IReadOnlyList<ComputeShaderCompilation> stages, Module[] modules,
-        ShaderTarget target, uint privateWords, bool fused)
+        ShaderTarget target, uint privateWords, bool fused, uint liveWord, uint frameStride, WavefrontEntryRange entryRange)
     {
         _tokens = stages.Count - 1;
         _target = target;
         _privateWords = privateWords;
+        _liveWord = fused && privateWords <= 16 ? liveWord : 0;
+        if (fused && _liveWord != 0 && stages[0].Bindings is [{ Space: AddressSpace.Storage } first, _] &&
+            (first.Access & StorageAccess.Write) != 0 && stages[1].Bindings is [var output, _] && first.Binding == output.Binding)
+            _entryRange = entryRange;
+        _compactEntry = _entryRange.Capacity != 0 && Packed && frameStride >= 4 * sizeof(uint);
         _sources = new(() => Compile(stages, modules, fused));
         Prepare = EmitPrepare();
         if (Buckets > 2) Gather = EmitGather();
@@ -88,10 +99,12 @@ public sealed class ComputeWavefrontCompilation
 
     private string EmitPrepare()
     {
-        var counts = _privateWords != 0 ? """
+        var dense = _entryRange.Capacity == 0 ? "total >= capacity - capacity / 4u"
+            : "total == capacity || (sia_queue.lengths[0] == capacity && total >= capacity - capacity / 4u)";
+        var counts = _privateWords != 0 ? $$"""
             let total = atomicExchange(&sia_queue.pending[0], 0u);
             let capacity = sia_queue.capacity;
-            let span = select(total, capacity, total >= capacity - capacity / 4u);
+            let span = select(total, capacity, {{dense}});
             sia_queue.lengths[0] = span;
             dispatch_args(4u, span);
             """ : $$"""
@@ -142,24 +155,87 @@ public sealed class ComputeWavefrontCompilation
         }
         """;
 
+    private static string? EntryBuffer(Module entry, Module resume)
+    {
+        if (resume.Constants.Count != 0 || resume.Functions.Count != 1 ||
+            entry.Globals.Where(g => g.Space == AddressSpace.Storage).ToArray() is not [var buffer] ||
+            buffer.Type is not ShaderType.Structure { Members: [{ Name: "data", Type: ShaderType.Array { Length: null } }] } ||
+            !resume.Globals.Any(g => g.Name == "sia_budget" && g.Space == AddressSpace.Private && g.Type == ShaderType.U32))
+            return null;
+        foreach (var type in resume.Structures)
+            if (!entry.Structures.Any(t => t.Name == type.Name && t.Members.SequenceEqual(type.Members))) return null;
+        foreach (var global in resume.Globals) {
+            if (global.Name == "sia_budget") continue;
+            if (!entry.Globals.Any(g => g.Name == global.Name && g.Binding == global.Binding && g.Space == global.Space &&
+                g.Type is ShaderType.Structure a && global.Type is ShaderType.Structure b && a.Name == b.Name)) return null;
+        }
+        return buffer.Name;
+    }
+
+    private string EmitFirstSlice(string buffer, string frame, uint width, string invoke)
+    {
+        return $$"""
+            let live = {{frame}}.data[0] - 1u < {{_tokens}}u;
+            let heavy = {{frame}}.data[{{_liveWord}}u] > {{WavefrontCountdown.ShortBudget}}u;
+            let safe = live && extent.x == capacity && capacity <= {{_entryRange.Capacity}}u &&
+                capacity + {{_entryRange.MaxOffset}}u <= arrayLength(&{{buffer}}.data);
+            if (live && heavy) { atomicAdd(&sia_long, 1u); }
+            if (safe && !heavy) {
+                sia_budget = {{WavefrontCountdown.ShortBudget}}u;
+                {{invoke}}
+            }
+            workgroupBarrier();
+            if (safe && heavy && atomicLoad(&sia_long) >= {{width - width / 4}}u) {
+                sia_budget = {{MaxStepsPerRound}}u;
+                {{invoke}}
+            }
+            """;
+    }
+
+    private string CopyFrame(string frame, bool restore)
+    {
+        string Copy(string field, string plane)
+        {
+            var local = $"{frame}.data[{field}]";
+            var storage = $"sia_frames[{plane} * capacity + id]";
+            return restore ? $"{local} = {storage};" : $"{storage} = {local};";
+        }
+        if (_privateWords > 16)
+            return $"for (var i = 1u; i < {_privateWords}u; i++) {{ {Copy("i", "i")} }}";
+        return string.Join("\n", Enumerable.Range(1, (int)_privateWords - 1)
+            .Where(i => i != _liveWord).Select((i, j) => Copy($"{i}u", $"{j + 1}u")));
+    }
+
     private string EmitStage(Module[] modules, ComputeShaderCompilation stage, int index, bool fused)
     {
         var module = modules[index];
         var entry = module.Functions.Single(f => f.Stage == ShaderStage.Compute);
         var localFrame = _privateWords != 0;
         var batch = index > 0 && localFrame;
+        var buffer = index == 0 && _entryRange.Capacity != 0 ? EntryBuffer(module, modules[1]) : null;
+        var start = buffer is not null;
         var entries = batch && !fused ? modules.Skip(1).Select(m => m.Functions.Single()).ToArray() : [entry];
         var functions = module.Functions.Where(f => f != entry).ToList();
-        foreach (var source in entries) {
-            var function = new ShaderFunction(source.Name) { Body = fused ? WavefrontCountdown.Expand(source.Body) : source.Body };
+        void AddFunction(ShaderFunction source, bool expand)
+        {
+            var function = new ShaderFunction(source.Name) { Body = expand ? WavefrontCountdown.Expand(source.Body, start) : source.Body };
             function.Arguments.AddRange(source.Arguments.Select(a => a with { Binding = null }));
             functions.Add(function);
         }
-        var body = WgslWriter.Emit(module.WithFunctions(functions));
+        foreach (var source in entries) AddFunction(source, fused);
+        if (start) AddFunction(modules[1].Functions.Single(), true);
+        var combined = module.WithFunctions(functions);
+        if (start) {
+            combined.Globals.Add(modules[1].Globals.Single(g => g.Name == "sia_budget"));
+            combined.Enables.UnionWith(modules[1].Enables);
+        }
+        var body = WgslWriter.Emit(combined);
+        var element = Packed ? "vec2<u32>" : "u32";
         var binding = stage.Bindings[^1].Binding;
         var frame = module.Globals.Single(g => localFrame ? g.Name == "sia_frame" : g.Binding?.Binding == binding).Name;
         if (localFrame)
-            body += $"@group(0) @binding({binding}) var<storage, read_write> sia_frames: array<u32>;\n";
+            body += $"@group(0) @binding({binding}) var<storage, read_write> sia_frames: array<{element}>;\n";
+        if (start) body += "var<workgroup> sia_long: atomic<u32>;\n";
         var local = stage.WorkgroupSize;
         var size = $"vec3<u32>({local.X}u, {local.Y}u, {local.Z}u)";
         string Argument(FunctionArgument a) => a.Binding?.Builtin switch {
@@ -170,22 +246,15 @@ public sealed class ComputeWavefrontCompilation
             _ => throw new NotSupportedException($"Unsupported wavefront builtin '{a.Binding?.Builtin}'.")
         };
         string Invoke(ShaderFunction f) => $"{f.Name}({string.Join(", ", f.Arguments.Select(Argument))});";
-        string CopyFrame(bool restore)
-        {
-            string Copy(string field)
-            {
-                var local = $"{frame}.data[{field}]";
-                var storage = $"sia_frames[{field} * capacity + id]";
-                return restore ? $"{local} = {storage};" : $"{storage} = {local};";
-            }
-            if (_privateWords > 16)
-                return $"for (var i = 1u; i < {_privateWords}u; i++) {{ {Copy("i")} }}";
-            return string.Join("\n", Enumerable.Range(1, (int)_privateWords - 1).Select(i => Copy($"{i}u")));
-        }
-        var save = localFrame ? $$"""
-            sia_frames[id] = {{frame}}.data[0];
+        var state = $"{frame}.data[{_liveWord}u]";
+        if (_liveWord != 0 && !start) state = $"select(0u, {state}, token < {_tokens}u)";
+        var payload = Packed ? $"{frame}.data[{3 - _liveWord}u]" : "";
+        var destination = start && _compactEntry ? "capacity + rank" : "id";
+        var save = Packed ? $"sia_frames[{destination}] = vec2<u32>({state}, {payload});"
+            : start ? $"sia_frames[id] = {state};\n{CopyFrame(frame, false)}" : localFrame ? $$"""
+            sia_frames[id] = {{state}};
             if (token < {{_tokens}}u) {
-                {{CopyFrame(false)}}
+                {{CopyFrame(frame, false)}}
             }
             """ : "";
         var advance = fused ? $$"""
@@ -198,11 +267,16 @@ public sealed class ComputeWavefrontCompilation
                 token = {{frame}}.data[0] - 1u;
             }
             """;
+        var restore = Packed ? $$"""
+            let payload = sia_frames[{{(_compactEntry ? "select(id, capacity + lane, first)" : "id")}}];
+            let state = payload.x;
+            """ : "let state = sia_frames[id];";
         var resume = batch ? $$"""
-            token = sia_frames[id] - 1u;
-            if (token < {{_tokens}}u) {
-                {{frame}}.data[0] = token + 1u;
-                {{CopyFrame(true)}}
+            {{restore}}
+            if ({{(_liveWord == 0 ? $"state - 1u < {_tokens}u" : "state != 0u")}}) {
+                {{(_liveWord == 0 ? "token = state - 1u;" : "")}}
+                {{frame}}.data[{{_liveWord}}u] = state;
+                {{(Packed ? $"{payload} = payload.y;" : CopyFrame(frame, true))}}
                 let steps = select(16u, {{MaxStepsPerRound}}u,
                     sia_queue.activeCount == capacity || sia_queue.activeCount <= capacity / 4u);
                 let budget = select(1u, steps, extent.x == capacity);
@@ -212,6 +286,8 @@ public sealed class ComputeWavefrontCompilation
             """ : $"{Invoke(entry)}\ntoken = {frame}.data[id] - 1u;";
         var groups = index == 0 ? ", @builtin(num_workgroups) groups: vec3<u32>" : "";
         var groupSize = index == 0 ? $"{local.X}, {local.Y}, {local.Z}" : "128";
+        var prefix = buffer is null ? "" : EmitFirstSlice(buffer, frame, local.X * local.Y * local.Z,
+            Invoke(modules[1].Functions.Single()));
         var init = index == 0 ? $$"""
             let domain = groups;
             let extent = domain * {{size}};
@@ -225,11 +301,12 @@ public sealed class ComputeWavefrontCompilation
                 sia_queue.groupsX = groups.x;
                 sia_queue.groupsY = groups.y;
                 sia_queue.groupsZ = groups.z;
-                sia_queue.activeCount = capacity;
+                sia_queue.activeCount = {{(start && _compactEntry ? "0u" : "capacity")}};
             }
             {{Invoke(entry)}}
+            {{prefix}}
             let token = {{frame}}.data[{{(localFrame ? "0" : "id")}}] - 1u;
-            {{save}}
+            {{(start ? "" : save)}}
             """ : $$"""
             let domain = vec3<u32>(sia_queue.groupsX, sia_queue.groupsY, sia_queue.groupsZ);
             let extent = domain * {{size}};
@@ -240,9 +317,10 @@ public sealed class ComputeWavefrontCompilation
             var id = 0u;
             var token = 0xffffffffu;
             if (valid) {
-                {{(batch ? """
+                {{(batch ? $$"""
                 id = lane;
-                if (sia_queue.lengths[0] != capacity) {
+                {{(_compactEntry ? "let first = sia_queue.scanCount == 0u;" : "")}}
+                if ({{(_compactEntry ? "first || " : "")}}sia_queue.lengths[0] != capacity) {
                     id = sia_queue.items[sia_queue.bank + lane];
                 }
                 """ : $"id = sia_queue.items[{InputIndex(index)}];")}}
@@ -252,6 +330,17 @@ public sealed class ComputeWavefrontCompilation
                     logical = vec3<u32>(id % extent.x, row % extent.y, row / extent.y);
                 }
                 {{resume}}
+            }
+            """;
+        if (start) return body + Queue(binding + 1) + $$"""
+            @compute @workgroup_size({{groupSize}})
+            fn sia_wavefront(@builtin(global_invocation_id) gid: vec3<u32>{{groups}}) {
+                {{init}}
+                if (token < {{_tokens}}u) {
+                    let rank = atomicAdd(&sia_queue.pending[0], 1u);
+                    {{save}}
+                    sia_queue.items[capacity + rank] = id;
+                }
             }
             """;
         if (Buckets == 1) return body + Queue(binding + 1) + $$"""

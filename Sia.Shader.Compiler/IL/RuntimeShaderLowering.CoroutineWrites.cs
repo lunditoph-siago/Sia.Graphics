@@ -8,8 +8,10 @@ namespace Sia.Shader.Compiler.IL;
 
 internal sealed partial class RuntimeShaderLowering
 {
-    private bool HasDisjointWrites(ShaderKernel kernel, KernelAbiLayout layout, CoroutinePlan plan)
+    private bool HasDisjointWrites(ShaderKernel kernel, KernelAbiLayout layout, CoroutinePlan plan,
+        out WavefrontEntryRange entryRange)
     {
+        entryRange = default;
         var blocks = plan.Graph.Blocks.Select(block =>
             plan.Resumes.TryGetValue(block.Instructions[^1].Offset, out var next)
                 ? block with { Instructions = block.Instructions.SkipLast(1).ToArray(), Successors = [next] }
@@ -35,15 +37,39 @@ internal sealed partial class RuntimeShaderLowering
                 continue;
             if (instruction.Operation is not ValueOperation.Store store) return false;
             if (store.Pointer.Type is ShaderType.Pointer { Space: AddressSpace.Function }) continue;
-            if (store.Pointer.Type is not ShaderType.Pointer { Space: AddressSpace.Storage } ||
-                Resolve(store.Pointer) is not ValueOperation.Access element ||
-                Resolve(element.Base) is not ValueOperation.Member { Name: "data" } member ||
-                Resolve(member.Base) is not ValueOperation.Symbol buffer ||
-                Offset(element.Index) is not { } offset) return false;
-            if (offsets.TryGetValue(buffer.Name, out var previous) && previous != offset) return false;
-            offsets[buffer.Name] = offset;
+            if (Address(store.Pointer) is not { } address) return false;
+            if (offsets.TryGetValue(address.Buffer, out var previous) && previous != address.Offset) return false;
+            offsets[address.Buffer] = address.Offset;
+        }
+        if (offsets.Count == 1) {
+            var (buffer, output) = offsets.Single();
+            entryRange = EntryRange(buffer, output);
         }
         return offsets.Count != 0;
+
+        (string Buffer, uint Offset)? Address(SsaValue pointer) =>
+            pointer.Type is ShaderType.Pointer { Space: AddressSpace.Storage } &&
+            Resolve(pointer) is ValueOperation.Access element &&
+            Resolve(element.Base) is ValueOperation.Member { Name: "data" } member &&
+            Resolve(member.Base) is ValueOperation.Symbol buffer &&
+            Offset(element.Index) is { } offset ? (buffer.Name, offset) : null;
+
+        WavefrontEntryRange EntryRange(string buffer, uint output)
+        {
+            var capacity = uint.MaxValue;
+            var maxOffset = output;
+            foreach (var instruction in instructions) {
+                if ((instruction.Effects & ~(ShaderEffects.ReadMemory | ShaderEffects.WriteMemory)) != 0) return default;
+                if ((instruction.Effects & ShaderEffects.ReadMemory) == 0) continue;
+                if (instruction.Operation is not ValueOperation.Load load) return default;
+                if (load.Pointer.Type is ShaderType.Pointer { Space: AddressSpace.Function or AddressSpace.Uniform }) continue;
+                if (Address(load.Pointer) is not { } input || input.Buffer != buffer) return default;
+                maxOffset = Math.Max(maxOffset, input.Offset);
+                if (input.Offset != output)
+                    capacity = Math.Min(capacity, Math.Max(input.Offset, output) - Math.Min(input.Offset, output));
+            }
+            return new(Math.Min(capacity, uint.MaxValue - maxOffset), maxOffset);
+        }
 
         ValueOperation? Resolve(SsaValue value)
         {

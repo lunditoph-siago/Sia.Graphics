@@ -18,6 +18,7 @@ internal sealed partial class RuntimeShaderLowering
         Dictionary<int, ShaderType[]> Stacks, uint PrivateWords, bool Reconnect);
     private CoroutineStage? continuation;
     private uint frameStride;
+    private uint liveWord;
 
     internal static ComputeCoroutineCompilation CompileCoroutine(ShaderCompilationRequest request,
         ShaderKernel kernel, KernelAbiLayout layout)
@@ -38,7 +39,7 @@ internal sealed partial class RuntimeShaderLowering
         var stages = new ComputeShaderCompilation[plan.Stages.Length];
         var modules = new Module[stages.Length];
         var stacks = new Dictionary<int, ShaderType[]> { [0] = [] };
-        uint stride = 0;
+        uint stride = 0, liveWord = 0;
         Module Lower(int i, uint privateWords, out ShaderKernel stage, bool reconnect = false)
         {
             var lowering = new RuntimeShaderLowering(pe, metadata, calls) {
@@ -47,7 +48,9 @@ internal sealed partial class RuntimeShaderLowering
             stage = kernel with { Name = $"{kernel.Name}_resume_{i}", ControlFlowGraph = plan.Graph };
             var canonical = Prepare(lowering.ReadCanonical(stage, layout));
             stride = Math.Max(stride, lowering.frameStride);
-            return StructuredModuleLowering.Run(canonical);
+            var module = StructuredModuleLowering.Run(canonical);
+            if (reconnect) liveWord = lowering.liveWord;
+            return module;
         }
         for (var i = 0; i < stages.Length; i++) {
             modules[i] = Lower(i, 0, out var stage);
@@ -55,10 +58,11 @@ internal sealed partial class RuntimeShaderLowering
         }
         uint privateWords = 0;
         var fused = false;
+        WavefrontEntryRange entryRange = default;
         if (plan.CanBatch && stages.Skip(1).All(s => s.Bindings.SequenceEqual(stages[1].Bindings)) &&
             stages[1].Bindings.SkipLast(1).All(b => b.Space == AddressSpace.Uniform || b.Access == StorageAccess.Write) &&
             modules.Skip(1).All(m => m.Functions.Count == 1 && m.Constants.Count == 0) &&
-            new RuntimeShaderLowering(pe, metadata, calls).HasDisjointWrites(kernel, layout, plan)) {
+            new RuntimeShaderLowering(pe, metadata, calls).HasDisjointWrites(kernel, layout, plan, out entryRange)) {
             privateWords = stride / sizeof(uint) - RematerializeInvocationAxes(plan, calls);
             modules[0] = Lower(0, privateWords, out _);
             Module? resumed = null;
@@ -73,7 +77,9 @@ internal sealed partial class RuntimeShaderLowering
             fused = resumed is not null;
             for (var i = 1; i < stages.Length; i++) modules[i] = resumed ?? Lower(i, privateWords, out _);
         }
-        var wavefront = plan.Dynamic ? new ComputeWavefrontCompilation(stages, modules, request.Target, privateWords, fused) : null;
+        var wavefront = plan.Dynamic
+            ? new ComputeWavefrontCompilation(stages, modules, request.Target, privateWords, fused, liveWord, stride, entryRange)
+            : null;
         return new(stages, stride, request.Target.ResourceLimits.MaxStorageBufferBindingSize, wavefront);
     }
 
@@ -192,6 +198,10 @@ internal sealed partial class RuntimeShaderLowering
             Expression saved, running;
             owner.module.Globals.Add(new(initial.Name, ShaderType.U32, AddressSpace.Private, Initializer: Expression.U32(1)));
             if (finish is not null && loop is not null) {
+                if (plan.Graph.Blocks[loop.Guard.Id].Instructions is [var load, var branch] &&
+                    branch.OpCode.Name is "brtrue" or "brtrue.s" && load.OpCode.Name!.StartsWith("ldloc", StringComparison.Ordinal) &&
+                    fields.TryGetValue(load.VariableIndex, out var field))
+                    owner.liveWord = field.Offset;
                 running = ((CilTerminator.Conditional)loop.Guard.Terminator).Condition;
                 header.Statements.AddRange(loop.Guard.Body.Statements);
                 saved = Expression.U32(1);

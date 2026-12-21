@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -12,7 +13,9 @@ namespace Sia.WebGPU.Generators;
 [Generator]
 public sealed class WgpuSourceGenerator : IIncrementalGenerator
 {
-    private const string k_EmbeddedHeaderResourceName = "Sia.WebGPU.Generators.webgpu.h";
+    private const string k_WebgpuHeaderResourceName = "Sia.WebGPU.Generators.webgpu.h";
+    private const string k_DawnHeaderResourceName = "Sia.WebGPU.Generators.dawn.h";
+    private const string k_D3D12HeaderFileName = "SiaWgpuD3D12.h";
     private const int k_FileLockRetryCount = 600;
     private const int k_FileLockRetryDelayMilliseconds = 50;
     private const int k_RtldNow = 2;
@@ -26,7 +29,7 @@ public sealed class WgpuSourceGenerator : IIncrementalGenerator
     private static readonly DiagnosticDescriptor s_MissingHeader = new(
         id: "SIAWGPU001",
         title: "Embedded WebGPU header missing",
-        messageFormat: "The embedded webgpu.h resource was not found in the generator assembly",
+        messageFormat: "The embedded {0} resource was not found in the generator assembly",
         category: "Sia.WebGPU.Generators",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -45,31 +48,75 @@ public sealed class WgpuSourceGenerator : IIncrementalGenerator
             AppDomain.CurrentDomain.AssemblyResolve += ResolveClangSharpInterop;
         }
 
-        var optionsProvider = context.AnalyzerConfigOptionsProvider
+        var options = context.AnalyzerConfigOptionsProvider
             .Select(static (provider, _) => WgpuGenerationOptions.From(provider.GlobalOptions));
-        context.RegisterSourceOutput(optionsProvider, static (context, options) => {
-            var headerSource = TryGetEmbeddedHeader(k_EmbeddedHeaderResourceName);
-            if (string.IsNullOrWhiteSpace(headerSource)) {
-                context.ReportDiagnostic(Diagnostic.Create(s_MissingHeader, Location.None));
-                return;
-            }
+        var isBrowser = context.ParseOptionsProvider
+            .Select(static (options, _) => options.PreprocessorSymbolNames.Contains("BROWSER"));
 
-            try {
-                var platform = GetNativePlatform();
-                var nativeDirectory = GetNativeDependencyDirectory(platform);
-                Directory.CreateDirectory(nativeDirectory);
+        var d3d12Headers = context.AdditionalTextsProvider
+            .Where(static file => Path.GetFileName(file.Path) == k_D3D12HeaderFileName)
+            .Collect();
 
-                using var process = Process.GetCurrentProcess();
-                using var clangLock = AcquireExclusiveFileLock(
-                    Path.Combine(nativeDirectory, $".clang-{process.Id}.lock"));
-                EnsureNativeDependencies(platform, nativeDirectory);
-                var header = ClangWgpuHeaderParser.Parse(headerSource!);
-                AddGeneratedSources(context, header, options);
-            }
-            catch (Exception ex) {
-                context.ReportDiagnostic(Diagnostic.Create(s_GenerationFailed, Location.None, ex.ToString()));
-            }
+        var inputs = options.Combine(isBrowser).Combine(d3d12Headers);
+        context.RegisterSourceOutput(inputs, static (context, input) => {
+            var ((options, isBrowser), headers) = input;
+            Generate(context, options, isBrowser, headers);
         });
+    }
+
+    private static void Generate(
+        SourceProductionContext context,
+        WgpuGenerationOptions options,
+        bool isBrowser,
+        ImmutableArray<AdditionalText> d3d12Headers)
+    {
+        try {
+            var source = ReadHeader(context, k_WebgpuHeaderResourceName);
+            if (source is null) return;
+
+            if (!isBrowser) {
+                var dawnHeader = ReadHeader(context, k_DawnHeaderResourceName);
+                if (dawnHeader is null) return;
+
+                source += "\n" + dawnHeader;
+                if (d3d12Headers.SingleOrDefault() is { } file) {
+                    var header = file.GetText(context.CancellationToken)
+                        ?? throw new IOException($"Could not read {file.Path}.");
+                    source += "\n" + header;
+                }
+            }
+
+            AddGeneratedSources(context, ParseHeader(source), options);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) {
+            context.ReportDiagnostic(Diagnostic.Create(s_GenerationFailed, Location.None, ex.ToString()));
+        }
+    }
+
+    private static string? ReadHeader(SourceProductionContext context, string resourceName)
+    {
+        using var stream = typeof(WgpuSourceGenerator).Assembly.GetManifestResourceStream(resourceName);
+        if (stream is not null) {
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            var source = reader.ReadToEnd();
+            if (!string.IsNullOrWhiteSpace(source)) return source;
+        }
+
+        context.ReportDiagnostic(Diagnostic.Create(s_MissingHeader, Location.None, resourceName));
+        return null;
+    }
+
+    private static WgpuHeader ParseHeader(string source)
+    {
+        var platform = GetNativePlatform();
+        var nativeDirectory = GetNativeDependencyDirectory(platform);
+        Directory.CreateDirectory(nativeDirectory);
+
+        using var process = Process.GetCurrentProcess();
+        using var clangLock = AcquireExclusiveFileLock(
+            Path.Combine(nativeDirectory, $".clang-{process.Id}.lock"));
+        EnsureNativeDependencies(platform, nativeDirectory);
+        return ClangWgpuHeaderParser.Parse(source);
     }
 
     private static Assembly? ResolveClangSharpInterop(object? _, ResolveEventArgs args)
@@ -188,17 +235,6 @@ public sealed class WgpuSourceGenerator : IIncrementalGenerator
 
     private static string CreateHintName(string directory, string name) =>
         $"{directory}/{name}.g.cs";
-
-    private static string? TryGetEmbeddedHeader(string name)
-    {
-        using var stream = typeof(WgpuSourceGenerator).Assembly
-            .GetManifestResourceStream(name);
-        if (stream is null) {
-            return null;
-        }
-        using var reader = new StreamReader(stream, Encoding.UTF8);
-        return reader.ReadToEnd();
-    }
 
     private readonly struct NativePlatform(string rid, string extension)
     {

@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using Sia.Shader.Compiler.Metadata;
@@ -25,10 +27,12 @@ internal sealed partial class RuntimeShaderLowering
     private void Function(ShaderFunction function, int token, Value[] arguments, CilControlFlowGraph? inputGraph = null, Expression? returnOverride = null)
     {
         var method = metadata.GetMethodDefinition((MethodDefinitionHandle)MetadataTokens.EntityHandle(token));
+        var runtimeAsync = (method.ImplAttributes & MethodImplAttributes.Async) != 0;
+        if (runtimeAsync && function.Stage != ShaderStage.Compute)
+            throw Error(0, "Only compute entry points can be async.");
         var nativeBody = pe.GetMethodBody(method.RelativeVirtualAddress);
         if (nativeBody.ExceptionRegions.Length != 0) throw Error(0, "Exception regions are not supported.");
-        var bytes = nativeBody.GetILBytes() ?? throw Error(0, "Method has no CIL.");
-        var graph = inputGraph ?? CilControlFlowGraph.Decode(bytes);
+        var graph = inputGraph ?? CilControlFlowGraph.Decode(nativeBody.GetILBytes() ?? throw Error(0, "Method has no CIL."));
         arguments = arguments.Select(argument => {
             if (argument.Place) return argument;
             var slot = Place(Name("argument"), argument.Expression.Type);
@@ -56,9 +60,13 @@ internal sealed partial class RuntimeShaderLowering
             else Store(slot, Read(value, output), output);
         }
         var byOffset = graph.Blocks.ToDictionary(b => b.StartOffset);
-        var incoming = new Dictionary<int, Value[]> { [0] = [] };
-        var queue = new Queue<int>(); queue.Enqueue(0);
+        var frame = function == entry && continuation is not null
+            ? BindFrame(continuation, arguments, localValues) : null;
+        var start = frame?.Entry ?? 0;
+        var incoming = new Dictionary<int, Value[]> { [start] = [] };
+        var queue = new Queue<int>(); queue.Enqueue(start);
         var blocks = new List<CilBlockBody>();
+        frame?.RestoreStack(incoming, blocks, queue);
         while (queue.TryDequeue(out int id)) {
             var native = graph.Blocks[id]; var output = new Block(); var stack = new Stack<Value>(incoming[id]);
             Expression[]? edgeValues = null;
@@ -78,7 +86,13 @@ internal sealed partial class RuntimeShaderLowering
                 return new(target, edgeValues.Select((v, i) => Convert(v, parameters[i].Expression.Type, true)).ToArray());
             }
             CilTerminator? terminator = null;
-            foreach (var instruction in native.Instructions) {
+            for (var index = 0; index < native.Instructions.Count; index++) {
+                var instruction = native.Instructions[index];
+                if (runtimeAsync && instruction.OpCode == OpCodes.Call && TryAwaitBarrier(native, index, output)) {
+                    index++;
+                    hasAwait = true;
+                    continue;
+                }
                 string op = instruction.OpCode.Name!; int at = instruction.Offset;
                 if (op is "br" or "br.s") {
                     var edge = Edge(byOffset[instruction.Operand.GetInt32(at)].Id);
@@ -100,6 +114,11 @@ internal sealed partial class RuntimeShaderLowering
                     break;
                 }
                 if (op == "ret") {
+                    if (frame?.Resume(at) is { } resume) {
+                        terminator = resume;
+                        break;
+                    }
+                    frame?.Save(at, stack, output);
                     var value = returnOverride ?? (function.ReturnType is ShaderType.Void ? null : Convert(Read(stack.Pop(), output), function.ReturnType, true));
                     terminator = new CilTerminator.Return(value);
                     break;
@@ -114,6 +133,7 @@ internal sealed partial class RuntimeShaderLowering
             }
             blocks.Add(new(id, output, terminator));
         }
+        frame?.EndLoop(incoming, blocks);
         foreach (var local in localValues) {
             var slot = (Expression.Reference)local.Expression;
             var type = ValueType(slot);
@@ -121,6 +141,7 @@ internal sealed partial class RuntimeShaderLowering
                 Initialize = type is not ShaderType.Pointer && !CanonicalTypes.Resource(type)
             });
         }
+        frame?.Restore(function.Body);
         cilFunctions.Add(new(function, incoming, blocks));
     }
 }

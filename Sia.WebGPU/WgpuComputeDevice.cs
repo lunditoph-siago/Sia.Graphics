@@ -48,6 +48,8 @@ public sealed class WgpuComputeDevice : IDisposable
     private ComputeBatch? _encoding;
     private bool _disposed;
 
+    public bool HasLoops { get; private set; }
+
     private WgpuComputeDevice(DeviceGate gate, WgpuHandle<WGPUDevice> device, ComputePlan plan, int maxInFlight)
     {
         _gate = gate;
@@ -103,6 +105,7 @@ public sealed class WgpuComputeDevice : IDisposable
                 pipeline = createKernel(kernel) ??
                     throw new InvalidOperationException($"Missing pipeline for '{kernel.Name}'.");
                 _kernels.Add(kernel, pipeline);
+                HasLoops |= pipeline.IsLoop;
             }
             return pipeline;
         }, index => _encoding!.GetWorkgroups(index));
@@ -137,40 +140,43 @@ public sealed class WgpuComputeDevice : IDisposable
         }
     }
 
-    public Task SubmitAsync(int slot, ComputeBatch batch)
+    public Task SubmitAsync(int slot, ComputeBatch batch) => SubmitAsync(slot, batch, default);
+
+    public Task SubmitAsync(int slot, ComputeBatch batch, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(batch);
         batch.ValidateSubmission(_plan);
         if ((uint)slot >= (uint)_slots.Length) throw new ArgumentOutOfRangeException(nameof(slot));
+        cancellationToken.ThrowIfCancellationRequested();
+        var current = _slots[slot];
         lock (_gate) {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            var current = _slots[slot];
-            if (current.Busy) throw new InvalidOperationException("The WebGPU slot is already in flight.");
+            if (current.Busy || HasLoops && _slots.Any(static s => s.Busy))
+                throw new InvalidOperationException("The WebGPU execution slot is already in flight.");
             current.Busy = true;
-            return ExecuteAsync(current, batch);
+            return ExecuteAsync(current, batch, cancellationToken);
         }
     }
 
-    private async Task ExecuteAsync(Slot slot, ComputeBatch batch)
+    private async Task ExecuteAsync(Slot slot, ComputeBatch batch, CancellationToken cancellationToken)
     {
         try {
-            EncodeAndSubmit(slot, batch);
-            var completion = Wgpu.OnSubmittedWorkDoneAsync(_queue);
-            if (slot.Readbacks.Count > 0) {
-                var tasks = new Task[slot.Readbacks.Count + 1];
-                tasks[0] = completion;
-                var i = 1;
-                foreach (var (key, buffer) in slot.Readbacks)
-                    tasks[i++] = ReadAsync(buffer, batch.Readbacks[key]);
-                completion = Task.WhenAll(tasks);
+            PrepareTransfers(slot, batch);
+            if (HasLoops) {
+                await ExecuteLoopsAsync(slot, batch, cancellationToken);
             }
-            if (!_instance.IsNull) {
-                while (!completion.IsCompleted) {
-                    lock (_gate) Wgpu.ProcessEvents(_instance);
-                    if (!completion.IsCompleted) await Task.Delay(1);
+            else {
+                _encoding = batch;
+                try {
+                    WgpuRenderGraphExecutor.ExecuteCore(_bindings.Plan, _device, _queue, _bindings, _views,
+                        _scratch, _pool, captureExports: false, out _, slot.Readbacks);
                 }
+                finally {
+                    _encoding = null;
+                }
+                await WaitAsync(BeginCompletion(slot, batch));
             }
-            await completion;
+            cancellationToken.ThrowIfCancellationRequested();
         }
         finally {
             lock (_gate) {
@@ -183,7 +189,7 @@ public sealed class WgpuComputeDevice : IDisposable
         }
     }
 
-    private void EncodeAndSubmit(Slot slot, ComputeBatch batch)
+    private void PrepareTransfers(Slot slot, ComputeBatch batch)
     {
         foreach (var key in batch.Uploads.Keys) {
             if ((_imports[key].Usage & WGPUBufferUsage.CopyDst) == 0)
@@ -197,13 +203,78 @@ public sealed class WgpuComputeDevice : IDisposable
         }
         foreach (var (key, source) in batch.Uploads)
             Wgpu.WriteBuffer(_queue, _imports[key].Buffer, 0, source.Span);
-        _encoding = batch;
+    }
+
+    private Task BeginCompletion(Slot slot, ComputeBatch batch)
+    {
+        var completion = Wgpu.OnSubmittedWorkDoneAsync(_queue);
+        if (slot.Readbacks.Count == 0) return completion;
+        var tasks = new Task[slot.Readbacks.Count + 1];
+        tasks[0] = completion;
+        var i = 1;
+        foreach (var (key, buffer) in slot.Readbacks)
+            tasks[i++] = ReadAsync(buffer, batch.Readbacks[key]);
+        return Task.WhenAll(tasks);
+    }
+
+    private Task WaitAsync(Task completion) => _instance.IsNull ? completion : PumpAsync(completion);
+
+    private async Task PumpAsync(Task completion)
+    {
+        while (!completion.IsCompleted) {
+            lock (_gate) Wgpu.ProcessEvents(_instance);
+            if (!completion.IsCompleted) await Task.WhenAny(completion, Task.Delay(1));
+        }
+        await completion;
+    }
+
+    private async Task ExecuteLoopsAsync(Slot slot, ComputeBatch batch, CancellationToken cancellationToken)
+    {
+        var status = new byte[sizeof(uint)];
+        var descriptor = new RenderGraphBufferDescriptor("Compute loop status", sizeof(uint));
+        var groups = _plan.Graph.PassGroups;
+        _scratch.BeginExecution(_device, _pool);
         try {
-            WgpuRenderGraphExecutor.ExecuteCore(_bindings.Plan, _device, _queue, _bindings, _views,
-                _scratch, _pool, captureExports: false, out _, slot.Readbacks);
+            _encoding = batch;
+            WgpuRenderGraphExecutor.CreateResources(_bindings, _scratch);
+            _scratch.LoopStatus = _pool.RentBuffer(_device, descriptor, StagingUsage);
+
+            var start = 0;
+            Task completion;
+            for (var index = 0; index < groups.Count; ++index) {
+                var command = _plan.Commands[groups[index].StartExecutionIndex];
+                if (command.Kernel is not { } kernel || !_kernels[kernel].IsLoop) continue;
+                _scratch.FirstIteration = true;
+                do {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    lock (_gate) {
+                        ObjectDisposedException.ThrowIf(_disposed, this);
+                        _scratch.ResetPasses();
+                        WgpuRenderGraphExecutor.SubmitGroups(_bindings, _queue, _views, _scratch, start, index + 1);
+                        completion = ReadAsync(_scratch.LoopStatus, status);
+                    }
+                    await WaitAsync(completion);
+                    start = index;
+                    _scratch.FirstIteration = false;
+                } while (BitConverter.ToUInt32(status) != 0);
+                start = index + 1;
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (start == groups.Count && slot.Readbacks.Count == 0) return;
+            lock (_gate) {
+                _scratch.ResetPasses();
+                WgpuRenderGraphExecutor.SubmitGroups(_bindings, _queue, _views, _scratch, start, groups.Count,
+                    slot.Readbacks);
+                completion = BeginCompletion(slot, batch);
+            }
+            await WaitAsync(completion);
         }
         finally {
-            _encoding = null;
+            lock (_gate) {
+                _encoding = null;
+                _pool.ReturnBuffer(descriptor, StagingUsage, _scratch.LoopStatus);
+                WgpuRenderGraphExecutor.ReleaseResources(_bindings.Plan, _views, _scratch);
+            }
         }
     }
 

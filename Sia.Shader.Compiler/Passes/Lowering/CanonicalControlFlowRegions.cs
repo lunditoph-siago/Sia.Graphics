@@ -79,7 +79,7 @@ internal static class CanonicalControlFlowRegions
             foreach (var block in graph.Blocks.ToArray()) {
                 var incoming = predecessors[block.Id];
                 if (incoming.Count < 2 || incoming.Any(p => dominance[p.Block.Id].Contains(block.Id))
-                    || block.Terminator is not ControlFlowTerminator.Branch
+                    || block.Terminator is not (ControlFlowTerminator.Branch or ControlFlowTerminator.Return)
                     || block.Instructions.Any(i => i.Operation is ValueOperation.Local)) continue;
                 var common = new HashSet<int>(dominance[incoming[0].Block.Id]);
                 foreach (var predecessor in incoming.Skip(1)) common.IntersectWith(dominance[predecessor.Block.Id]);
@@ -94,8 +94,9 @@ internal static class CanonicalControlFlowRegions
                     foreach (var instruction in block.Instructions) if (instruction.Result is { } value) values.Add(value.Id, graph.Value(value.Type));
                     SsaValue Value(SsaValue value) => values.GetValueOrDefault(value.Id, value);
                     copy.Instructions.AddRange(block.Instructions.Select(i => i with { Result = i.Result is { } value ? Value(value) : null, Operation = i.Operation.Map(Value) }));
-                    var branch = (ControlFlowTerminator.Branch)block.Terminator;
-                    copy.Terminator = new ControlFlowTerminator.Branch(new(branch.Edge.Target, branch.Edge.Arguments.Select(Value)));
+                    copy.Terminator = block.Terminator is ControlFlowTerminator.Branch branch
+                        ? new ControlFlowTerminator.Branch(new(branch.Edge.Target, branch.Edge.Arguments.Select(Value)))
+                        : block.Terminator.Map(Value);
                     ControlFlowEdge Edge(ControlFlowEdge candidate) => ReferenceEquals(candidate, edge) ? new(copy.Id, candidate.Arguments) : candidate;
                     parent.Terminator = parent.Terminator switch {
                         ControlFlowTerminator.Branch b => b with { Edge = Edge(b.Edge) },

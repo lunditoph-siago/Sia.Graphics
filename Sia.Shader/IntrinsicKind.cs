@@ -51,4 +51,7 @@ public enum IntrinsicKind
     MathAll,
     MathMul,
     MathTranspose,
+    BarrierAsync,
+    StorageBarrierAsync,
+    SuspendAsync,
 }

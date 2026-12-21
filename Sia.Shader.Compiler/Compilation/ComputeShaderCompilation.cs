@@ -35,7 +35,8 @@ public sealed class ComputeShaderCompilation
         return new(resolved, target, null, null);
     }
 
-    internal ComputeShaderCompilation(Module module, ShaderTarget target, ShaderKernel? kernel, KernelAbiLayout? layout)
+    internal ComputeShaderCompilation(Module module, ShaderTarget target, ShaderKernel? kernel, KernelAbiLayout? layout,
+        uint? frameBinding = null)
     {
         Dictionary<uint, string>? names = null;
         if (layout is not null && kernel is not null) {
@@ -49,14 +50,25 @@ public sealed class ComputeShaderCompilation
             }
             if (layout.PackedParameters is { } packed)
                 names.Add((uint)packed.Binding, PackedParameters.Name);
+            if (frameBinding is { } frame)
+                names.Add(frame, "sia.frame");
             Scalars = scalars.ToImmutable();
         }
         else Scalars = [];
 
         if (module.Globals.Any(g => g.Space == AddressSpace.Immediate))
             throw new NotSupportedException("Compute scalars require a packed uniform buffer.");
-        var access = KernelAccess.Analyze(module);
-        var bindings = ImmutableArray.CreateBuilder<ComputeBufferParameter>(access.Count);
+        var access = KernelAccess.Analyze(module, allowUnused: frameBinding.HasValue);
+        if (frameBinding is { } slotIndex) {
+            if (!access.TryGetValue(new(0, slotIndex), out var usage) || usage == StorageAccess.None)
+                throw new InvalidDataException("A coroutine stage has no frame access.");
+            module.Globals.RemoveAll(g => g.Binding is { } slot && access[slot] == StorageAccess.None);
+            if (module.Globals.Count(g => g.Space == AddressSpace.Storage) >
+                target.ResourceLimits.GetStorageBufferLimit(ShaderStage.Compute))
+                throw new NotSupportedException("The coroutine frame exceeds the target storage buffer count.");
+        }
+        var bindings = ImmutableArray.CreateBuilder<ComputeBufferParameter>(
+            frameBinding.HasValue ? module.Globals.Count(g => g.Binding is not null) : access.Count);
         foreach (var global in module.Globals) {
             if (global.Binding is not { } slot) continue;
             var name = global.Name;
@@ -65,7 +77,7 @@ public sealed class ComputeShaderCompilation
             bindings.Add(new(name, slot.Group, slot.Binding, TypeLayout.Of(global.Type).Size,
                 global.Space, access[slot]));
         }
-        if (names is not null && bindings.Count != names.Count)
+        if (frameBinding is null && names is not null && bindings.Count != names.Count)
             throw new InvalidDataException("Kernel layout does not match the emitted buffer bindings.");
         bindings.Sort(static (a, b) => a.Group == b.Group ? a.Binding.CompareTo(b.Binding) : a.Group.CompareTo(b.Group));
         Bindings = bindings.MoveToImmutable();

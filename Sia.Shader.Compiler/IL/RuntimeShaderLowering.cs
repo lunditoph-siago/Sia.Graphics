@@ -25,6 +25,7 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
     private readonly Dictionary<(uint? Location, bool Flat), Expression.Reference> outputs = [];
     private readonly Dictionary<(uint Location, bool Flat), Expression> inputs = [];
     private ShaderFunction entry = null!;
+    private bool hasAwait;
     private int next;
     private sealed record Value(Expression Expression, bool Place = false, bool ArgumentSlot = false);
     private static InvalidDataException Error(int offset, string message) =>
@@ -37,7 +38,11 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
     internal static CanonicalModule Prepare(ReadOnlyMemory<byte> assemblyImage, ReadOnlyMemory<byte> intrinsicImage,
         ShaderKernel kernel, KernelAbiLayout layout)
     {
-        var frontend = ReadCanonical(assemblyImage, intrinsicImage, kernel, layout);
+        return Prepare(ReadCanonical(assemblyImage, intrinsicImage, kernel, layout));
+    }
+
+    private static CanonicalModule Prepare(CanonicalModule frontend)
+    {
         var source = new NativeModuleSource(frontend.Declarations, frontend.Functions,
             static (graph, input) => ControlFlowVerifier.Validate(graph, input));
         var canonical = CanonicalShaderPipeline.Prepare(source);
@@ -73,12 +78,19 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
         using var intrinsics = IntrinsicCatalog.Open(intrinsicImage);
         var metadata = pe.GetMetadataReader();
         var lowering = new RuntimeShaderLowering(pe, metadata, new CilCallResolver(metadata, intrinsics));
-        lowering.LowerEntryPoint(kernel, layout);
-        var graphs = lowering.ReadGraphs();
-        var canonical = new CanonicalModule(lowering.module, graphs, new Dictionary<string, string>(),
-            ControlFlowAnalysis.EntryFunctions(lowering.module, graphs));
+        return lowering.ReadCanonical(kernel, layout);
+    }
+
+    private CanonicalModule ReadCanonical(ShaderKernel kernel, KernelAbiLayout layout)
+    {
+        LowerEntryPoint(kernel, layout);
+        var graphs = ReadGraphs();
+        var canonical = new CanonicalModule(module, graphs, new Dictionary<string, string>(),
+            ControlFlowAnalysis.EntryFunctions(module, graphs));
         CallEffectPropagation.Run(canonical);
         ModuleValidator.Validate(canonical, native: true);
+        if (hasAwait || continuation is not null)
+            UniformityAnalysis.Validate(canonical.Declarations, canonical.Functions);
         return canonical;
     }
 

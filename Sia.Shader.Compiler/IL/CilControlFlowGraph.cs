@@ -7,7 +7,7 @@ public sealed record CilControlFlowGraph(IReadOnlyList<CilBasicBlock> Blocks)
     public static CilControlFlowGraph Decode(ReadOnlySpan<byte> il)
         => Create(CilInstructionDecoder.Decode(il), il.Length);
 
-    private static CilControlFlowGraph Create(
+    internal static CilControlFlowGraph Create(
         IReadOnlyList<CilInstruction> instructions,
         int codeSize)
     {

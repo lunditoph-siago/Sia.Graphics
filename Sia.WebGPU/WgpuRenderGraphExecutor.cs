@@ -137,100 +137,100 @@ public static class WgpuRenderGraphExecutor
             }
         }
         scratch.BeginExecution(device, resourcePool);
-        var buffers = scratch._buffers;
-        var textures = scratch._textures;
-        var ownedBuffers = scratch._ownedBuffers;
-        var ownedTextures = scratch._ownedTextures;
-        var transientViews = scratch._transientViews;
-        var commandEncoder = default(WgpuHandle<WGPUCommandEncoder>);
-        var commandBuffer = default(WgpuHandle<WGPUCommandBuffer>);
-
         try {
-            resourcePool?.BeginFrame(device);
-            CreateBuffers(plan, device, bindings, buffers, ownedBuffers, resourcePool);
-            CreateTextures(plan, device, bindings, textures, ownedTextures, resourcePool);
+            CreateResources(bindings, scratch);
+            if (plan.Graph.Passes.Count != 0)
+                physicalRenderPassCount = SubmitGroups(bindings, queue, viewCache, scratch,
+                    0, plan.Graph.PassGroups.Count, readbacks);
 
-            if (plan.Graph.Passes.Count != 0) {
-                commandEncoder = Wgpu.CreateCommandEncoder(device);
-                if (commandEncoder.IsNull) {
-                    throw new InvalidOperationException(
-                        "WebGPU could not create the render graph command encoder.");
-                }
-
-                for (var groupIndex = 0;
-                    groupIndex < plan.Graph.PassGroups.Count;
-                    groupIndex++) {
-                    var group = plan.Graph.PassGroups[groupIndex];
-                    var groupRenderPass = scratch.RentGroupState();
-                    try {
-                        for (var offset = 0; offset < group.Count; offset++) {
-                            var pass = plan.Graph.Passes[group.StartExecutionIndex + offset];
-                            if (!bindings.TryGetHandler(pass.Handle, out var handler) || handler is null) {
-                                throw new InvalidOperationException($"Render graph pass '{pass.Name}' has no execution handler.");
-                            }
-
-                            var context = scratch.RentPassContext(
-                                plan,
-                                pass,
-                                commandEncoder,
-                                viewCache,
-                                groupRenderPass);
-                            handler(context);
-                        }
-                    }
-                    finally {
-                        groupRenderPass.End();
-                        physicalRenderPassCount += groupRenderPass.RenderPassCount;
-                    }
-                }
-
-                if (readbacks is { Count: > 0 }) {
-                    foreach (var (source, destination) in readbacks) {
-                        Wgpu.CopyBufferToBuffer(commandEncoder, buffers[source], 0, destination, 0,
-                            plan.Graph.GetBuffer(source).Descriptor.Size);
-                    }
-                }
-
-                var descriptor = WGPUCommandBufferDescriptor.Default;
-                commandBuffer = Wgpu.FinishCommandEncoder(
-                    commandEncoder,
-                    in descriptor);
-                if (commandBuffer.IsNull) {
-                    throw new InvalidOperationException(
-                        "WebGPU could not finish the render graph command encoder.");
-                }
-
-                Wgpu.Submit(queue, [commandBuffer]);
-            }
-
-            if (captureExports) {
-                var exports = new WgpuRenderGraphExports(plan);
-                TransferExports(
-                    plan,
-                    buffers,
-                    textures,
-                    ownedBuffers,
-                    ownedTextures,
-                    exports);
-                return exports;
-            }
-            return null;
+            if (!captureExports) return null;
+            var exports = new WgpuRenderGraphExports(plan);
+            TransferExports(plan, scratch._buffers, scratch._textures, scratch._ownedBuffers,
+                scratch._ownedTextures, exports);
+            return exports;
         }
         finally {
-            try {
-                for (var index = transientViews.Count - 1; index >= 0; index--) {
-                    var view = transientViews[index];
-                    Wgpu.Release(ref view);
+            ReleaseResources(plan, viewCache, scratch);
+        }
+    }
+
+    internal static void CreateResources(WgpuRenderGraphBindings bindings, WgpuRenderGraphExecutionScratch scratch)
+    {
+        var pool = scratch.ResourcePool;
+        pool?.BeginFrame(scratch.Device);
+        CreateBuffers(bindings.Plan, scratch.Device, bindings, scratch._buffers, scratch._ownedBuffers, pool);
+        CreateTextures(bindings.Plan, scratch.Device, bindings, scratch._textures, scratch._ownedTextures, pool);
+    }
+
+    internal static int SubmitGroups(
+        WgpuRenderGraphBindings bindings,
+        WgpuHandle<WGPUQueue> queue,
+        WgpuRenderGraphViewCache viewCache,
+        WgpuRenderGraphExecutionScratch scratch,
+        int start,
+        int end,
+        IReadOnlyDictionary<RenderGraphBufferHandle, WgpuHandle<WGPUBuffer>>? readbacks = null)
+    {
+        var plan = bindings.Plan;
+        var physicalRenderPassCount = 0;
+        var commandEncoder = Wgpu.CreateCommandEncoder(scratch.Device);
+        if (commandEncoder.IsNull)
+            throw new InvalidOperationException("WebGPU could not create the render graph command encoder.");
+        var commandBuffer = default(WgpuHandle<WGPUCommandBuffer>);
+        try {
+            for (var groupIndex = start; groupIndex < end; groupIndex++) {
+                var group = plan.Graph.PassGroups[groupIndex];
+                var groupRenderPass = scratch.RentGroupState();
+                try {
+                    for (var offset = 0; offset < group.Count; offset++) {
+                        var pass = plan.Graph.Passes[group.StartExecutionIndex + offset];
+                        if (!bindings.TryGetHandler(pass.Handle, out var handler) || handler is null)
+                            throw new InvalidOperationException($"Render graph pass '{pass.Name}' has no execution handler.");
+
+                        var context = scratch.RentPassContext(plan, pass, commandEncoder, viewCache, groupRenderPass);
+                        handler(context);
+                    }
                 }
-                viewCache.EndFrame();
-                Wgpu.Release(ref commandBuffer);
-                Wgpu.Release(ref commandEncoder);
-                ReleaseBuffers(plan, buffers, ownedBuffers, resourcePool);
-                ReleaseTextures(plan, textures, ownedTextures, resourcePool);
+                finally {
+                    groupRenderPass.End();
+                    physicalRenderPassCount += groupRenderPass.RenderPassCount;
+                }
             }
-            finally {
-                scratch.EndExecution();
+
+            if (readbacks is { Count: > 0 }) {
+                foreach (var (source, destination) in readbacks) {
+                    Wgpu.CopyBufferToBuffer(commandEncoder, scratch._buffers[source], 0, destination, 0,
+                        plan.Graph.GetBuffer(source).Descriptor.Size);
+                }
             }
+
+            var descriptor = WGPUCommandBufferDescriptor.Default;
+            commandBuffer = Wgpu.FinishCommandEncoder(commandEncoder, in descriptor);
+            if (commandBuffer.IsNull)
+                throw new InvalidOperationException("WebGPU could not finish the render graph command encoder.");
+            Wgpu.Submit(queue, [commandBuffer]);
+            return physicalRenderPassCount;
+        }
+        finally {
+            Wgpu.Release(ref commandBuffer);
+            Wgpu.Release(ref commandEncoder);
+        }
+    }
+
+    internal static void ReleaseResources(WgpuRenderGraphPlan plan,
+        WgpuRenderGraphViewCache viewCache, WgpuRenderGraphExecutionScratch scratch)
+    {
+        try {
+            for (var index = scratch._transientViews.Count - 1; index >= 0; index--) {
+                var view = scratch._transientViews[index];
+                Wgpu.Release(ref view);
+            }
+            viewCache.EndFrame();
+            ReleaseBuffers(plan, scratch._buffers, scratch._ownedBuffers, scratch.ResourcePool);
+            ReleaseTextures(plan, scratch._textures, scratch._ownedTextures, scratch.ResourcePool);
+        }
+        finally {
+            scratch.EndExecution();
         }
     }
 

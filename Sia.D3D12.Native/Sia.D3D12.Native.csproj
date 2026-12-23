@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PackageId>Sia.D3D12.Native</PackageId>
+    <Authors>Sieluna</Authors>
+    <RepositoryUrl>https://github.com/lunditoph-siago/Sia.Graphics</RepositoryUrl>
+    <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
+    <PackageDescription>Direct3D 12 and DXGI entry points, typed COM calls and Agility Core runtimes.</PackageDescription>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <D3D12RuntimeRoot>$(PkgMicrosoft_Direct3D_D3D12)/build/native/bin</D3D12RuntimeRoot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Direct3D.D3D12" Version="[1.621.0]" GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.Windows.SDK.CPP" Version="[10.0.26100.9457]" GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all" />
+    <ProjectReference Include="../Sia.D3D12.Generators/Sia.D3D12.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <Analyzer Include="$(NuGetPackageRoot)/clangsharp.interop/16.0.0/lib/netstandard2.0/ClangSharp.Interop.dll" />
+    <CompilerVisibleProperty Include="NuGetPackageRoot" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AgilityHeader Include="d3d12.h;d3dcommon.h;dxgiformat.h" />
+    <WindowsHeader Include="um/Unknwn.h;shared/dxgi.h;shared/dxgi1_2.h;shared/dxgi1_3.h;shared/dxgi1_4.h;
+                           shared/dxgicommon.h;shared/dxgitype.h;shared/sal.h;shared/concurrencysal.h" />
+    <AdditionalFiles Include="Input/Bindings.json" />
+    <AdditionalFiles Include="@(AgilityHeader->'$(PkgMicrosoft_Direct3D_D3D12)/build/native/include/%(Identity)')" />
+    <AdditionalFiles Include="@(WindowsHeader->'$(PkgMicrosoft_Windows_SDK_CPP)/c/Include/10.0.26100.0/%(Identity)')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="$(PkgMicrosoft_Direct3D_D3D12)/LICENSE*.txt;$(PkgMicrosoft_Direct3D_D3D12)/distributable files.txt"
+             PackagePath="licenses/" />
+    <Content Include="buildTransitive/$(PackageId).targets" PackagePath="buildTransitive/" />
+    <Content Include="$(D3D12RuntimeRoot)/**/D3D12Core.dll" PackagePath="buildTransitive/bin/" />
+  </ItemGroup>
+
+  <Import Project="buildTransitive/Sia.D3D12.Native.targets" />
+</Project>

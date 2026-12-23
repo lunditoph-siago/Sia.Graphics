@@ -1,8 +1,6 @@
-using Sia;
-
 namespace Sia.Graphics.Text;
 
-public sealed class FontAtlasSet : IAddon
+public sealed class FontAtlasSet
 {
     public const int AtlasSize = 1024;
     public const int MaxAtlasLayers = 64;

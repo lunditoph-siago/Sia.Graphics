@@ -24,7 +24,7 @@ internal static class AtomicStorageLowering
         var globals = source.Globals.ToDictionary(g => g.Name, StringComparer.Ordinal);
         var names = source.Structures.Select(s => s.Name).Concat(source.Globals.Select(g => g.Name))
             .Concat(source.Functions.Select(f => f.Name)).Concat(source.Constants.Select(c => c.Name)).ToHashSet(StringComparer.Ordinal);
-        string Fresh(string stem) { string name = stem; int index = 0; while (!names.Add(name)) name = stem + "_" + ++index; return name; }
+        string Fresh(string stem) { var name = stem; var index = 0; while (!names.Add(name)) name = stem + "_" + ++index; return name; }
         ShaderException Error(string detail, SourceSpan span = default) => new(DiagnosticStage.Validation, "Canonical atomic storage: " + detail, span);
         ShaderType Upgrade(ShaderType type, IReadOnlyList<string?> path, int depth)
         {
@@ -73,7 +73,7 @@ internal static class AtomicStorageLowering
                 if (values.TryGetValue(value.Id, out var known)) return known;
                 var operation = definitions.GetValueOrDefault(value.Id)?.Operation;
                 ShaderType Base(SsaValue v) => Value(v).Type is ShaderType.Pointer pointer ? pointer.Base : Value(v).Type;
-                ShaderType type = operation switch {
+                var type = operation switch {
                     ValueOperation.Symbol s when globals.TryGetValue(s.Name, out var global) => global.Type,
                     ValueOperation.Let l => Base(l.Value),
                     ValueOperation.Member m => ((ShaderType.Structure)Base(m.Base)).Members.Single(f => f.Name == m.Name).Type,
@@ -130,7 +130,7 @@ internal static class AtomicStorageLowering
                             var next = Emit(ShaderType.U32, new ValueOperation.Binary("+", index, Emit(ShaderType.U32, new ValueOperation.Literal(1u))));
                             continuing.Terminator = new ControlFlowTerminator.Branch(new(header.Id, [next])); current = end; return;
                         }
-                        bool atomic = ((ShaderType.Pointer)memory.Type).Base is ShaderType.Atomic;
+                        var atomic = ((ShaderType.Pointer)memory.Type).Base is ShaderType.Atomic;
                         if (load) {
                             var value = Emit(logical, atomic ? new ValueOperation.Builtin("atomicLoad", [memory], logical, MemoryAccess: access ?? new(0)) : new ValueOperation.Load(memory, access));
                             Effect(new ValueOperation.Store(data, value));
@@ -154,7 +154,7 @@ internal static class AtomicStorageLowering
                 }
                 current.Terminator = terminator.Map(Value);
                 foreach (var edge in current.Terminator.Edges)
-                    for (int i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Value(edge.Arguments[i]);
+                    for (var i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Value(edge.Arguments[i]);
                 if (current != block && graph.SelectionMerges.Remove(block.Id, out var merge)) graph.SelectionMerges.Add(current.Id, merge);
             }
             LocalValuePromotion.Run(graph); graphs.Add(name, graph);

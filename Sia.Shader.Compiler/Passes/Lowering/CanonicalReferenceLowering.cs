@@ -21,9 +21,9 @@ internal static partial class CanonicalReferenceLowering
 
     internal static ControlFlowFunction Run(ControlFlowFunction input, bool lowerPointers = true)
     {
-        bool memory = input.Blocks.SelectMany(b => b.Instructions).Any(i => i.Operation is ValueOperation.Local
+        var memory = input.Blocks.SelectMany(b => b.Instructions).Any(i => i.Operation is ValueOperation.Local
             && i.Result?.Type is ShaderType.Pointer { Base: ShaderType.Pointer });
-        bool pointerOperations = PointerAliasAnalysis.HasPointerOperations(input);
+        var pointerOperations = PointerAliasAnalysis.HasPointerOperations(input);
         lowerPointers |= memory || pointerOperations;
         bool Reference(ShaderType type) => CanonicalTypes.Resource(type) || lowerPointers && type is ShaderType.Pointer;
         if (!memory && !pointerOperations && !input.Blocks.Any(b => b.Parameters.Any(p => Reference(p.Type)))) return input;
@@ -38,7 +38,7 @@ internal static partial class CanonicalReferenceLowering
         var dynamic = graph.Blocks.SelectMany(b => b.Parameters).Where(p => Reference(p.Type)).Select(p => p.Id).ToHashSet();
         var slots = definitions.Values.Where(i => i.Operation is ValueOperation.Local && i.Result?.Type is ShaderType.Pointer { Base: ShaderType.Pointer })
             .ToDictionary(i => i.Result!.Value.Id, _ => new Dictionary<string, Shape>(StringComparer.Ordinal));
-        foreach (int slot in slots.Keys)
+        foreach (var slot in slots.Keys)
             if (!LocalValuePromotion.IsDefinitelyAssigned(graph, definitions[slot].Result!.Value))
                 throw Error("pointer slot has no initialized finite provenance on every incoming path");
         int? Slot(SsaValue value)
@@ -51,10 +51,10 @@ internal static partial class CanonicalReferenceLowering
         Shape ShapeFor(SsaValue root, Part[] parts)
         {
             if (parts.Length != 0) root = ShapeFor(root, []).Root;
-            bool nil = definitions[root.Id].Operation is ValueOperation.Construct { Components.Count: 0 };
+            var nil = definitions[root.Id].Operation is ValueOperation.Construct { Components.Count: 0 };
             if (nil) parts = [];
-            string identity = nil ? "null:" + root.Type : definitions[root.Id].Operation is ValueOperation.Symbol symbol ? symbol.Name + ":" + root.Type : "local:" + root.Id;
-            string key = identity + ":" + string.Join('/', parts.Select(p => p.Member is { } member ? "m:" + member : "i:" + p.IndexType));
+            var identity = nil ? "null:" + root.Type : definitions[root.Id].Operation is ValueOperation.Symbol symbol ? symbol.Name + ":" + root.Type : "local:" + root.Id;
+            var key = identity + ":" + string.Join('/', parts.Select(p => p.Member is { } member ? "m:" + member : "i:" + p.IndexType));
             if (!shapes.TryGetValue(key, out var shape)) {
                 shape = new(root, parts, checked((uint)shapes.Count + 1), key, nil); shapes.Add(key, shape);
             }
@@ -98,7 +98,7 @@ internal static partial class CanonicalReferenceLowering
                 if (Slot(store.Pointer) is int slot)
                     foreach (var shape in origins[store.Value.Id].Values.ToArray()) changed |= slots[slot].TryAdd(shape.Key, shape);
             foreach (var edge in graph.Blocks.SelectMany(b => b.Terminator!.Edges))
-                for (int i = 0; i < edge.Arguments.Count; i++) {
+                for (var i = 0; i < edge.Arguments.Count; i++) {
                     var parameter = originalParameters[edge.Target][i];
                     if (!origins.ContainsKey(parameter.Id)) continue;
                     foreach (var shape in origins[edge.Arguments[i].Id].Values.ToArray()) changed |= origins[parameter.Id].TryAdd(shape.Key, shape);
@@ -109,7 +109,7 @@ internal static partial class CanonicalReferenceLowering
             .SelectMany(p => origins[p.Id].Values).Concat(slots.Values.SelectMany(s => s.Values)).Select(s => s.Root.Id).ToHashSet();
         var entry = graph.Blocks.Single(b => b.Id == graph.Entry);
         foreach (var block in graph.Blocks.Where(b => b != entry)) {
-            for (int i = 0; i < block.Instructions.Count; i++) {
+            for (var i = 0; i < block.Instructions.Count; i++) {
                 var instruction = block.Instructions[i];
                 if (instruction.Result is not { } root || !roots.Contains(root.Id) || instruction.Operation is not ValueOperation.Local local) continue;
                 if (((ShaderType.Pointer)root.Type).Base is ShaderType.RayQuery) continue;
@@ -132,7 +132,7 @@ internal static partial class CanonicalReferenceLowering
                 var tag = graph.Value(ShaderType.U32); block.Parameters.Add(tag);
                 var indices = new Dictionary<(string, int), SsaValue>();
                 foreach (var shape in candidates.Values.OrderBy(s => s.Tag))
-                    for (int i = 0; i < shape.Parts.Length; i++)
+                    for (var i = 0; i < shape.Parts.Length; i++)
                         if (shape.Parts[i].IndexType is { } type) {
                             var value = graph.Value(type); block.Parameters.Add(value); indices.Add((shape.Key, i), value);
                         }
@@ -191,7 +191,7 @@ internal static partial class CanonicalReferenceLowering
         {
             var indices = new Dictionary<(string, int), SsaValue>();
             foreach (var shape in candidates.OrderBy(s => s.Tag))
-                for (int i = 0; i < shape.Parts.Length; i++)
+                for (var i = 0; i < shape.Parts.Length; i++)
                     if (shape.Parts[i].IndexType is { } type) indices.Add((shape.Key, i), allocate(type));
             return new(allocate(ShaderType.U32), indices);
         }
@@ -232,15 +232,15 @@ internal static partial class CanonicalReferenceLowering
         }
         foreach (var block in graph.Blocks.ToArray()) foreach (var edge in block.Terminator!.Edges) {
             var arguments = edge.Arguments.ToArray(); edge.Arguments.Clear();
-            for (int i = 0; i < arguments.Length; i++) {
+            for (var i = 0; i < arguments.Length; i++) {
                 var parameter = originalParameters[edge.Target][i];
                 if (!encoded.ContainsKey(parameter.Id)) { edge.Arguments.Add(arguments[i]); continue; }
                 var choices = Choices(arguments[i], block);
                 edge.Arguments.Add(Select(block, choices, c => Literal(block, c.Shape.Tag)));
                 foreach (var shape in origins[parameter.Id].Values.OrderBy(s => s.Tag))
-                    for (int part = 0; part < shape.Parts.Length; part++) {
+                    for (var part = 0; part < shape.Parts.Length; part++) {
                         if (shape.Parts[part].IndexType is not { } type) continue;
-                        int index = part;
+                        var index = part;
                         edge.Arguments.Add(Select(block, choices, c => c.Shape.Key == shape.Key ? c.Indices[index]!.Value
                             : Emit(block, type, new ValueOperation.Construct([]))));
                     }
@@ -252,14 +252,14 @@ internal static partial class CanonicalReferenceLowering
             if (choice.Shape.Null) throw Error("null reference consumer requires equivalent target specialization");
             var root = choice.Shape.Root;
             var value = definitions[root.Id].Operation is ValueOperation.Symbol symbol ? Emit(block, root.Type, symbol) : root;
-            for (int i = 0; i < choice.Shape.Parts.Length; i++) {
+            for (var i = 0; i < choice.Shape.Parts.Length; i++) {
                 var pointer = value.Type as ShaderType.Pointer; var type = pointer?.Base ?? value.Type;
                 if (choice.Shape.Parts[i].Member is { } member) {
                     var field = ((ShaderType.Structure)type).Members.Single(m => m.Name == member).Type;
                     value = Emit(block, pointer is null ? field : pointer with { Base = field }, new ValueOperation.Member(value, member));
                 }
                 else {
-                    ShaderType element = type switch {
+                    var element = type switch {
                         ShaderType.Array array => array.Element,
                         ShaderType.BindingArray array => array.Element,
                         ShaderType.Vector vector => vector.Component,
@@ -282,7 +282,7 @@ internal static partial class CanonicalReferenceLowering
         }
         void Dispatch(ControlFlowBlock selector, List<Dictionary<int, Choice>> combinations, int? merge, Action<ControlFlowBlock, Dictionary<int, Choice>> emit)
         {
-            for (int i = 0; i < combinations.Count; i++) {
+            for (var i = 0; i < combinations.Count; i++) {
                 var combination = combinations[i]; var arm = graph.Block(); emit(arm, combination);
                 if (i == combinations.Count - 1) selector.Terminator = new ControlFlowTerminator.Branch(new(arm.Id));
                 else {
@@ -306,7 +306,7 @@ internal static partial class CanonicalReferenceLowering
             ControlFlowInstruction? Instruction(ControlFlowBlock block, Dictionary<int, Choice> combination, SsaValue? result)
             {
                 if (combination.Values.Any(c => c.Shape.Null)) {
-                    bool atomic = site.Instruction.Operation is ValueOperation.Builtin b
+                    var atomic = site.Instruction.Operation is ValueOperation.Builtin b
                         && (b.Function.StartsWith("atomic", StringComparison.Ordinal) || b.Function == "spirvAtomicCompareExchange");
                     if (site.Instruction.Operation is ValueOperation.Store || atomic && site.Instruction.Result is null) return null;
                     if (site.Instruction.Operation is ValueOperation.Load || atomic)

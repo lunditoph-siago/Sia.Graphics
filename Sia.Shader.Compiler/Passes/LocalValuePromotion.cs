@@ -39,7 +39,7 @@ internal static class LocalValuePromotion
         do {
             changed = false;
             foreach (var block in function.Blocks) {
-                bool state = Transfer(block, Incoming(block), checkLoads: false);
+                var state = Transfer(block, Incoming(block), checkLoads: false);
                 if (assigned[block.Id] != state) { assigned[block.Id] = state; changed = true; }
             }
         } while (changed);
@@ -69,7 +69,7 @@ internal static class LocalValuePromotion
             .ToDictionary(v => v.Id);
         if (slots.Count == 0) return;
         foreach (var block in function.Blocks) {
-            for (int i = 0; i < block.Instructions.Count; i++) {
+            for (var i = 0; i < block.Instructions.Count; i++) {
                 var instruction = block.Instructions[i];
                 if (instruction.Operation is not ValueOperation.Local { ZeroInitialize: true } || instruction.Result is not { } slot || !slots.ContainsKey(slot.Id)) continue;
                 var zero = function.Value(((ShaderType.Pointer)slot.Type).Base);
@@ -121,7 +121,7 @@ internal static class LocalValuePromotion
         do {
             changed = false;
             foreach (var block in function.Blocks)
-                for (int i = block.Parameters.Count - 1; i >= 0; i--) {
+                for (var i = block.Parameters.Count - 1; i >= 0; i--) {
                     var parameter = block.Parameters[i];
                     if (!promoted.Contains(parameter.Id)) continue;
                     var values = predecessors[block.Id].Select(p => Resolve(p.Edge.Arguments[i]))
@@ -133,10 +133,10 @@ internal static class LocalValuePromotion
                 }
         } while (changed);
         foreach (var block in function.Blocks) {
-            for (int i = 0; i < block.Instructions.Count; i++) block.Instructions[i] = block.Instructions[i] with { Operation = block.Instructions[i].Operation.Map(Resolve) };
+            for (var i = 0; i < block.Instructions.Count; i++) block.Instructions[i] = block.Instructions[i] with { Operation = block.Instructions[i].Operation.Map(Resolve) };
             block.Terminator = block.Terminator!.Map(Resolve);
             foreach (var edge in block.Terminator.Edges)
-                for (int i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Resolve(edge.Arguments[i]);
+                for (var i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Resolve(edge.Arguments[i]);
         }
         analyses?.Preserve(ControlFlowAnalyses.All);
     }

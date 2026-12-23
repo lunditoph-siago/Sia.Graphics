@@ -11,7 +11,8 @@ public static class KernelAccess
     public static IReadOnlyDictionary<ResourceBinding, StorageAccess> Analyze(Module module)
         => Analyze(module, false);
 
-    internal static IReadOnlyDictionary<ResourceBinding, StorageAccess> Analyze(Module module, bool allowUnused)
+    internal static IReadOnlyDictionary<ResourceBinding, StorageAccess> Analyze(Module module, bool allowUnused,
+        bool includeSampledResources = false)
     {
         ArgumentNullException.ThrowIfNull(module);
         if (module.Functions.Where(f => f.Stage is not null).ToArray() is not [{ Stage: ShaderStage.Compute }])
@@ -23,6 +24,12 @@ public static class KernelAccess
             if (global.Binding is not { } binding) {
                 if (global.Space is AddressSpace.Storage or AddressSpace.Uniform or AddressSpace.Handle)
                     throw new NotSupportedException($"Resource '{global.Name}' has no binding.");
+                continue;
+            }
+            if (includeSampledResources && global.Space == AddressSpace.Handle &&
+                global.Type is ShaderType.Sampler or ShaderType.Image { StorageFormat: null }) {
+                if (!result.TryAdd(binding, StorageAccess.Read))
+                    throw new NotSupportedException($"Multiple resources at {binding}.");
                 continue;
             }
             if (global.Space is not (AddressSpace.Storage or AddressSpace.Uniform))

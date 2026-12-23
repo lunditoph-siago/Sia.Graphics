@@ -9,11 +9,11 @@ internal sealed partial class RuntimeShaderLowering
     private void Instruction(CilInstruction instruction, Stack<Value> stack, Value[] arguments, Value[] locals, Block body,
         Action<int, Value, Block, int> storeLocal)
     {
-        string op = instruction.OpCode.Name!; int at = instruction.Offset;
+        var op = instruction.OpCode.Name!; var at = instruction.Offset;
         Expression Pop() => Read(stack.Pop(), body);
         void Push(Expression expression) => stack.Push(Snapshot(expression, body));
         if (op.StartsWith("ldarg", StringComparison.Ordinal)) {
-            int index = instruction.VariableIndex;
+            var index = instruction.VariableIndex;
             var value = arguments[index];
             if (op.StartsWith("ldarga", StringComparison.Ordinal)) {
                 if (!value.Place && value.Expression.Type is not (ShaderType.Image or ShaderType.Sampler)) {
@@ -33,7 +33,7 @@ internal sealed partial class RuntimeShaderLowering
             Store(target.Expression, Pop(), body); return;
         }
         if (op.StartsWith("ldloc", StringComparison.Ordinal)) {
-            int index = instruction.VariableIndex;
+            var index = instruction.VariableIndex;
             if (op.StartsWith("ldloca", StringComparison.Ordinal)) stack.Push(locals[index]);
             else {
                 var value = Snapshot(new Expression.Load(locals[index].Expression), body);
@@ -43,7 +43,7 @@ internal sealed partial class RuntimeShaderLowering
         }
         if (op.StartsWith("stloc", StringComparison.Ordinal)) { storeLocal(instruction.VariableIndex, stack.Pop(), body, at); return; }
         if (op.StartsWith("ldc.i4", StringComparison.Ordinal)) {
-            int value = op == "ldc.i4.m1" ? -1 : op is "ldc.i4" or "ldc.i4.s" ? instruction.Operand.GetInt32(at) : op[^1] - '0';
+            var value = op == "ldc.i4.m1" ? -1 : op is "ldc.i4" or "ldc.i4.s" ? instruction.Operand.GetInt32(at) : op[^1] - '0';
             stack.Push(new(Expression.I32(value))); return;
         }
         if (op == "ldc.r4") { stack.Push(new(new Expression.Literal(instruction.Operand.GetSingle(at), ShaderType.F32))); return; }
@@ -51,10 +51,10 @@ internal sealed partial class RuntimeShaderLowering
         if (op.StartsWith("ldind", StringComparison.Ordinal) || op == "ldobj") { Push(Read(stack.Pop(), body)); return; }
         if (op.StartsWith("stind", StringComparison.Ordinal) || op == "stobj") { var value = Pop(); var pointer = stack.Pop(); if (!pointer.Place) throw Error(at, "Store requires a CIL place."); Store(pointer.Expression, value, body); return; }
         if (op is "ldfld" or "ldflda" or "stfld") {
-            Expression? stored = op == "stfld" ? Pop() : null;
+            var stored = op == "stfld" ? Pop() : null;
             var value = stack.Pop();
             var handle = MetadataTokens.EntityHandle(instruction.Operand.GetInt32(at));
-            string field = handle.Kind == HandleKind.FieldDefinition ? metadata.GetString(metadata.GetFieldDefinition((FieldDefinitionHandle)handle).Name)
+            var field = handle.Kind == HandleKind.FieldDefinition ? metadata.GetString(metadata.GetFieldDefinition((FieldDefinitionHandle)handle).Name)
                 : metadata.GetString(metadata.GetMemberReference((MemberReferenceHandle)handle).Name);
             Expression projection;
             if (ValueType(value.Expression) is ShaderType.Structure structure) {
@@ -63,7 +63,7 @@ internal sealed partial class RuntimeShaderLowering
             }
             else {
                 var vector = ValueType(value.Expression) as ShaderType.Vector ?? throw Error(at, $"Field {field} needs structure projection lowering.");
-                int component = field switch { "x" or "X" => 0, "y" or "Y" => 1, "z" or "Z" => 2, "w" or "W" => 3, _ => throw Error(at, $"Unsupported vector field {field}.") };
+                var component = field switch { "x" or "X" => 0, "y" or "Y" => 1, "z" or "Z" => 2, "w" or "W" => 3, _ => throw Error(at, $"Unsupported vector field {field}.") };
                 projection = new Expression.Access(value.Expression, Expression.U32((uint)component), value.Place ? Pointer(value.Expression, vector.Component) : vector.Component);
             }
             if (stored is not null) { Store(projection, stored, body); return; }
@@ -165,18 +165,18 @@ internal sealed partial class RuntimeShaderLowering
         : place switch { Expression.Member m => Pointer(m.Base, type), Expression.Access a => Pointer(a.Base, type), _ => new(type, AddressSpace.Function) };
     private Expression Branch(CilInstruction instruction, Stack<Value> stack, Block body)
     {
-        string op = instruction.OpCode.Name!;
+        var op = instruction.OpCode.Name!;
         var right = Read(stack.Pop(), body);
         if (op.StartsWith("brtrue", StringComparison.Ordinal)) return Truth(right);
         if (op.StartsWith("brfalse", StringComparison.Ordinal)) return new Expression.Unary("!", Truth(right), ShaderType.Bool);
         var left = Read(stack.Pop(), body);
-        string symbol = op.Split('.')[0] switch { "beq" => "==", "bne" => "!=", "blt" => "<", "ble" => "<=", "bgt" => ">", "bge" => ">=", _ => throw Error(instruction.Offset, $"Unsupported conditional branch {op}.") };
+        var symbol = op.Split('.')[0] switch { "beq" => "==", "bne" => "!=", "blt" => "<", "ble" => "<=", "bgt" => ">", "bge" => ">=", _ => throw Error(instruction.Offset, $"Unsupported conditional branch {op}.") };
         return Compare(symbol, left, right, op.Contains(".un", StringComparison.Ordinal));
     }
     private static Expression Truth(Expression value) => value.Type == ShaderType.Bool ? value : new Expression.Binary("!=", value, Zero(value.Type), ShaderType.Bool);
     private static Expression Compare(string symbol, Expression left, Expression right, bool unsigned)
     {
-        bool floating = left.Type == ShaderType.F32 || right.Type == ShaderType.F32;
+        var floating = left.Type == ShaderType.F32 || right.Type == ShaderType.F32;
         var type = floating ? ShaderType.F32 : unsigned ? ShaderType.U32 : left.Type;
         left = Convert(left, type, !floating);
         right = Convert(right, type, !floating);

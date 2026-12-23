@@ -34,15 +34,15 @@ internal static partial class CanonicalReferenceLowering
                 : value.Type is ShaderType.Pointer { Space: AddressSpace.Private, Base: ShaderType.Pointer } pointer
                     ? value with { Type = pointer with { Space = AddressSpace.Function } } : value;
             foreach (var block in graph.Blocks) {
-                for (int i = 0; i < block.Parameters.Count; i++) block.Parameters[i] = Value(block.Parameters[i]);
+                for (var i = 0; i < block.Parameters.Count; i++) block.Parameters[i] = Value(block.Parameters[i]);
                 block.Instructions.RemoveAll(i => i.Result is { } result && replacements.ContainsKey(result.Id));
-                for (int i = 0; i < block.Instructions.Count; i++) {
+                for (var i = 0; i < block.Instructions.Count; i++) {
                     var instruction = block.Instructions[i];
                     block.Instructions[i] = instruction with { Result = instruction.Result is { } result ? Value(result) : null, Operation = instruction.Operation.Map(Value) };
                 }
                 block.Terminator = block.Terminator!.Map(Value);
                 foreach (var edge in block.Terminator.Edges)
-                    for (int i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Value(edge.Arguments[i]);
+                    for (var i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Value(edge.Arguments[i]);
             }
             graphs.Add(name, graph);
         }

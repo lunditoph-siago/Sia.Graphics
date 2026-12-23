@@ -20,9 +20,7 @@ bld/
 project.lock.json
 project.fragment.lock.json
 artifacts/
-
-# ASP.NET Scaffolding
-ScaffoldingReadMe.txt
+!Sia.Shader/Artifacts/
 
 # NuGet Packages
 *.nupkg

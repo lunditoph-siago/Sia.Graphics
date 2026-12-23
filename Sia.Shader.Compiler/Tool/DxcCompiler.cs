@@ -1,0 +1,42 @@
+using System.Diagnostics;
+using Sia.Shader.Layout;
+
+namespace Sia.Shader.Compiler.Tool;
+
+internal static class DxcCompiler
+{
+    internal static async Task<byte[]> CompileAsync(string source, ShaderEntry entry, string directory,
+        string? executable, CancellationToken cancellation)
+    {
+        var profile = entry.Stage switch {
+            ShaderStage.Compute => "cs_6_0",
+            ShaderStage.Vertex => "vs_6_0",
+            ShaderStage.Fragment => "ps_6_0",
+            _ => throw new NotSupportedException(entry.Stage.ToString())
+        };
+        var local = Path.Combine(AppContext.BaseDirectory, "dxc.exe");
+        var input = Path.Combine(directory, "source.hlsl");
+        var output = Path.ChangeExtension(input, ".dxil");
+        await File.WriteAllTextAsync(input, source, cancellation);
+        var start = new ProcessStartInfo(executable ?? (File.Exists(local) ? local : "dxc")) {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true,
+            ArgumentList = { "-T", profile, "-E", entry.Name, "-Fo", output, input }
+        };
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Failed to start DXC.");
+        var diagnostics = process.StandardError.ReadToEndAsync(cancellation);
+        try {
+            await process.WaitForExitAsync(cancellation);
+        }
+        catch (OperationCanceledException) {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            throw;
+        }
+        var messages = await diagnostics;
+        if (process.ExitCode != 0) throw new InvalidDataException($"DXC failed for {entry.Name}: {messages}");
+        if (messages.Length != 0) Console.Error.WriteLine(messages);
+        var bytes = await File.ReadAllBytesAsync(output, cancellation);
+        File.Delete(input);
+        File.Delete(output);
+        return bytes;
+    }
+}

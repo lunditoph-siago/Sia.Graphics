@@ -37,7 +37,7 @@ public static class TargetHelperLowering
             .Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
         IncludeCallers(privateHelpers);
 
-        bool nativeImageAtomics = graphs.Values.SelectMany(g => g.Blocks).SelectMany(b => b.Instructions)
+        var nativeImageAtomics = graphs.Values.SelectMany(g => g.Blocks).SelectMany(b => b.Instructions)
             .Any(i => i.Operation is ValueOperation.Builtin { AtomicMemory: not null } call
                 && call.Function.StartsWith("textureAtomic", StringComparison.Ordinal));
         bool ImageAtomicHelper(ShaderFunction f) => nativeImageAtomics && f.Arguments.Any(a => CanonicalTypes.Resource(a.Type));

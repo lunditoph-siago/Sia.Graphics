@@ -109,7 +109,7 @@ public sealed class IntrinsicCatalog : IDisposable
     {
         foreach (var attributeHandle in method.GetCustomAttributes()) {
             var attribute = reader.GetCustomAttribute(attributeHandle);
-            if (MetadataNames.GetAttributeTypeName(reader, attribute) != MetadataNames.IntrinsicAttributeName) {
+            if (MetadataNames.GetAttributeTypeName(reader, attribute) != MetadataNames.k_IntrinsicAttributeName) {
                 continue;
             }
 

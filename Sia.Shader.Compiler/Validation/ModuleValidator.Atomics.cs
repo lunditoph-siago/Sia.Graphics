@@ -8,7 +8,7 @@ public static partial class ModuleValidator
     {
         private void AtomicMemory(Expression.Call call)
         {
-            bool compare = call.Function is "spirvAtomicCompareExchange" or "textureAtomicCompareExchange";
+            var compare = call.Function is "spirvAtomicCompareExchange" or "textureAtomicCompareExchange";
             Require(!compare || call.AtomicMemory?.UnequalSemantics is not null,
                 "Native compare/exchange requires equal and unequal memory semantics.", call.Span);
             if (call.AtomicMemory is not { } memory) return;
@@ -18,13 +18,13 @@ public static partial class ModuleValidator
                 "Native atomic memory operands require an atomic operation.", call.Span);
             Require(memory.Scope <= 5, "Unsupported atomic memory scope.", call.Span);
             Require(memory.Scope != 5 || UsesVulkanMemoryModel, "Queue-family scope requires the Vulkan memory model.", call.Span);
-            if (memory.Scope == 2) Restrict(WorkgroupStages);
+            if (memory.Scope == 2) Restrict(k_WorkgroupStages);
             Require(memory.UnequalSemantics is null || compare || call.Function == "atomicCompareExchangeWeak",
                 "Unequal memory semantics require compare/exchange.", call.Span);
             void Semantics(uint semantics, bool unequal = false)
             {
                 const uint orders = 2 | 4 | 8 | 16, classes = 64 | 128 | 256 | 512 | 1024 | 2048 | 4096;
-                uint order = semantics & orders;
+                var order = semantics & orders;
                 Require((semantics & ~(orders | classes | 8192u | 16384u | 32768u)) == 0,
                     "Unknown atomic memory semantics bits.", call.Span);
                 Require(order == 0 || (order & (order - 1)) == 0, "Atomic memory semantics specify multiple memory orders.", call.Span);
@@ -41,7 +41,7 @@ public static partial class ModuleValidator
                 Require(call.Function is not ("atomicLoad" or "textureAtomicLoad") || order is not (4 or 8), "Atomic load cannot use release semantics.", call.Span);
                 Require(call.Function is not ("atomicStore" or "textureAtomicStore") || order is not (2 or 8), "Atomic store cannot use acquire semantics.", call.Span);
                 if (unequal) {
-                    uint equalOrder = memory.Semantics & orders;
+                    var equalOrder = memory.Semantics & orders;
                     Require(order is not (4 or 8), "Unequal compare/exchange semantics cannot release memory.", call.Span);
                     Require(order == 0 || order == equalOrder || order == 2 && equalOrder is 8 or 16,
                         "Unequal compare/exchange order cannot be stronger than equal order.", call.Span);

@@ -121,8 +121,8 @@ internal static partial class UniformityAnalysis
     private static Node BuiltinValue(string name, Node[] arguments, ShaderType? firstType, Node control, Node nonUniform,
         Action<Node, string?, string> require)
     {
-        string? rule = BuiltinRule(name);
-        bool synchronization = name is "workgroupBarrier" or "storageBarrier" or "textureBarrier" or "workgroupUniformLoad";
+        var rule = BuiltinRule(name);
+        var synchronization = name is "workgroupBarrier" or "storageBarrier" or "textureBarrier" or "workgroupUniformLoad";
         if (rule is not null || synchronization) require(control, rule, name);
         if (name == "workgroupUniformLoad") {
             if (arguments.Length != 0) require(arguments[0], null, name + " pointer");
@@ -130,7 +130,7 @@ internal static partial class UniformityAnalysis
         }
         if (name is "subgroupShuffleUp" or "subgroupShuffleDown" or "subgroupShuffleXor" && arguments.Length > 1)
             require(arguments[1], rule, name + " index");
-        bool nonuniform = rule is not null || (ShaderBuiltinEffects.For(name) & ShaderEffects.Atomic) != 0
+        var nonuniform = rule is not null || (ShaderBuiltinEffects.For(name) & ShaderEffects.Atomic) != 0
             || ShaderBuiltinEffects.IsQuery(name)
             || name == "textureLoad" && firstType is ShaderType.Image { Access: var access } && (access & StorageAccess.Write) != 0
             || !ShaderBuiltinEffects.IsKnown(name);
@@ -158,48 +158,48 @@ internal static partial class UniformityAnalysis
     private sealed class FunctionAnalysis(Module module, ShaderFunction function, Func<string, Summary> callee, Func<string, bool> userFunction,
         ISet<(string Function, int Value)>? divergentCollectives, IReadOnlySet<string> uniformGlobals)
     {
-        private readonly Node nonUniform = new(new(Source.NonUniform));
-        private readonly Node start = new(new(Source.Control));
-        private readonly Node returns = new();
-        private readonly Node nonReturningControl = new();
-        private readonly Stack<IReadOnlyList<DiagnosticFilter>> diagnosticScopes = [];
-        private readonly Dictionary<int, (Variable Variable, Node Output)> pointerParameters = [];
-        private readonly List<(Node Node, DiagnosticSeverity Severity, string? Rule, string Cause, SourceSpan Span, (string Function, int Value)? Collective)> requirements = [];
-        private readonly Dictionary<string, GlobalVariable> globals = module.Globals.ToDictionary(g => g.Name, StringComparer.Ordinal);
+        private readonly Node _nonUniform = new(new(Source.NonUniform));
+        private readonly Node _start = new(new(Source.Control));
+        private readonly Node _returns = new();
+        private readonly Node _nonReturningControl = new();
+        private readonly Stack<IReadOnlyList<DiagnosticFilter>> _diagnosticScopes = [];
+        private readonly Dictionary<int, (Variable Variable, Node Output)> _pointerParameters = [];
+        private readonly List<(Node Node, DiagnosticSeverity Severity, string? Rule, string Cause, SourceSpan Span, (string Function, int Value)? Collective)> _requirements = [];
+        private readonly Dictionary<string, GlobalVariable> _globals = module.Globals.ToDictionary(g => g.Name, StringComparer.Ordinal);
 
         public Summary Run(List<UniformityDiagnostic> diagnostics)
         {
-            var state = new State(start);
-            for (int i = 0; i < function.Arguments.Count; i++) {
+            var state = new State(_start);
+            for (var i = 0; i < function.Arguments.Count; i++) {
                 var argument = function.Arguments[i]; var variable = new Variable(false, argument.Type); state.Names.Add(argument.Name, variable);
-                Node value = function.Stage is null ? new(new(Source.Argument, i)) : UniformInput(argument.Type, argument.Binding, function.Stage) ? start : nonUniform;
+                var value = function.Stage is null ? new(new(Source.Argument, i)) : UniformInput(argument.Type, argument.Binding, function.Stage) ? _start : _nonUniform;
                 state.Values.Add(variable, value);
                 if (argument.Type is ShaderType.Pointer pointer) {
                     if (pointer.Space == AddressSpace.Function) {
                         var contents = new Variable(true, pointer.Base); state.Values.Add(contents, new(new(Source.Contents, i)));
-                        variable.Alias = new(contents, null, value, pointer.Base is not ShaderType.Scalar); pointerParameters.Add(i, (contents, new Node()));
+                        variable.Alias = new(contents, null, value, pointer.Base is not ShaderType.Scalar); _pointerParameters.Add(i, (contents, new Node()));
                     }
                     else variable.Alias = new(null, null, value, true);
                 }
             }
             var paths = Body(function.Body, state, scoped: false);
             foreach (var path in paths.Where(p => p.Exit == Exit.Next)) ReturnContents(path.State);
-            foreach (var path in paths.Where(p => p.Exit == Exit.Abort)) nonReturningControl.Edges.Add(path.State.Control);
-            return Finish(function.Name, returns, pointerParameters.ToDictionary(p => p.Key, p => p.Value.Output), requirements, diagnostics,
-                nonReturningControl, paths.Any(p => p.Exit is Exit.Next or Exit.Return), divergentCollectives);
+            foreach (var path in paths.Where(p => p.Exit == Exit.Abort)) _nonReturningControl.Edges.Add(path.State.Control);
+            return Finish(function.Name, _returns, _pointerParameters.ToDictionary(p => p.Key, p => p.Value.Output), _requirements, diagnostics,
+                _nonReturningControl, paths.Any(p => p.Exit is Exit.Next or Exit.Return), divergentCollectives);
         }
 
         private DiagnosticSeverity Severity(string? rule) => rule is null ? DiagnosticSeverity.Error
-            : diagnosticScopes.SelectMany(s => s).Concat(function.DiagnosticFilters).Concat(module.DiagnosticFilters).FirstOrDefault(f => f.Namespace is null && f.Rule == rule)?.Severity ?? DiagnosticSeverity.Error;
+            : _diagnosticScopes.SelectMany(s => s).Concat(function.DiagnosticFilters).Concat(module.DiagnosticFilters).FirstOrDefault(f => f.Namespace is null && f.Rule == rule)?.Severity ?? DiagnosticSeverity.Error;
         private void Require(Node value, string? rule, string cause, SourceSpan span, DiagnosticSeverity? severity = null,
             (string Function, int Value)? collective = null)
         {
             var selected = severity ?? Severity(rule);
-            if (selected != DiagnosticSeverity.Off) requirements.Add((value, selected, rule, cause, span, collective));
+            if (selected != DiagnosticSeverity.Off) _requirements.Add((value, selected, rule, cause, span, collective));
         }
         private void ReturnContents(State state)
         {
-            foreach (var parameter in pointerParameters.Values) parameter.Output.Edges.Add(Join(state.Control, state.Values[parameter.Variable]));
+            foreach (var parameter in _pointerParameters.Values) parameter.Output.Edges.Add(Join(state.Control, state.Values[parameter.Variable]));
         }
 
         private Address Place(Expression expression, State state)
@@ -214,15 +214,15 @@ internal static partial class UniformityAnalysis
                     var root = Place(access.Base, state); return root with { Value = Join(root.Value, Value(access.Index, state)), Partial = true };
                 case Expression.Member member: return Place(member.Base, state) with { Partial = true };
                 case Expression.Swizzle swizzle: return Place(swizzle.Vector, state) with { Partial = true };
-                default: return new(null, null, Join(state.Control, nonUniform), true);
+                default: return new(null, null, Join(state.Control, _nonUniform), true);
             }
         }
         private Node Read(Address address, State state)
         {
             if (address.Variable is { } variable) return Join(state.Control, address.Value, state.Values[variable]);
-            bool readOnly = address.Global is { } name && globals.TryGetValue(name, out var global)
+            var readOnly = address.Global is { } name && _globals.TryGetValue(name, out var global)
                 && (global.Space is AddressSpace.Uniform or AddressSpace.Immediate or AddressSpace.Handle || (global.Access & StorageAccess.Write) == 0 || uniformGlobals.Contains(name));
-            return Join(state.Control, address.Value, readOnly ? state.Control : nonUniform);
+            return Join(state.Control, address.Value, readOnly ? state.Control : _nonUniform);
         }
         private void Store(Address address, Node value, State state)
         {
@@ -231,7 +231,7 @@ internal static partial class UniformityAnalysis
         }
         private bool IsPlace(Expression expression, State state) => expression switch {
             Expression.Reference reference => state.Names.TryGetValue(reference.Name, out var variable) ? variable.Mutable || variable.Alias is not null
-                : globals.TryGetValue(reference.Name, out var global) && global.Space != AddressSpace.Handle,
+                : _globals.TryGetValue(reference.Name, out var global) && global.Space != AddressSpace.Handle,
             Expression.Access access => IsPlace(access.Base, state),
             Expression.Member member => IsPlace(member.Base, state),
             Expression.Swizzle swizzle => IsPlace(swizzle.Vector, state),
@@ -242,7 +242,7 @@ internal static partial class UniformityAnalysis
         {
             switch (expression) {
                 case Expression.Literal: return state.Control;
-                case Expression.HelperInvocation: return Join(state.Control, nonUniform);
+                case Expression.HelperInvocation: return Join(state.Control, _nonUniform);
                 case Expression.Reference reference:
                     if (state.Names.TryGetValue(reference.Name, out var variable)) return Join(state.Control, variable.Alias?.Value ?? state.Values[variable]);
                     if (module.Constants.Any(c => c.Name == reference.Name)) return state.Control;
@@ -271,13 +271,13 @@ internal static partial class UniformityAnalysis
                     ? Read(Place(member, state), state) : Value(member.Base, state);
                 case Expression.Swizzle swizzle: return IsPlace(swizzle.Vector, state) ? Read(Place(swizzle, state), state) : Value(swizzle.Vector, state);
                 case Expression.Call call: return Call(call, state);
-                default: return Join(state.Control, nonUniform);
+                default: return Join(state.Control, _nonUniform);
             }
         }
         private Node Call(Expression.Call call, State state)
         {
             var arguments = new Node[call.Arguments.Count]; var addresses = new Address?[call.Arguments.Count];
-            for (int i = 0; i < arguments.Length; i++) {
+            for (var i = 0; i < arguments.Length; i++) {
                 if (call.Arguments[i].Type is ShaderType.Pointer) {
                     addresses[i] = Place(call.Arguments[i], state); arguments[i] = Join(state.Control, addresses[i]!.Value);
                 }
@@ -289,10 +289,10 @@ internal static partial class UniformityAnalysis
                 var summary = callee(call.Function);
                 Node Bind(IEnumerable<Dependency> dependencies) => Join(dependencies.Select(d => d.Source switch {
                     Source.Control => state.Control,
-                    Source.NonUniform => nonUniform,
-                    Source.Argument => d.Index < arguments.Length ? arguments[d.Index] : nonUniform,
-                    Source.Contents => d.Index < contents.Length ? contents[d.Index] : nonUniform,
-                    _ => nonUniform
+                    Source.NonUniform => _nonUniform,
+                    Source.Argument => d.Index < arguments.Length ? arguments[d.Index] : _nonUniform,
+                    Source.Contents => d.Index < contents.Length ? contents[d.Index] : _nonUniform,
+                    _ => _nonUniform
                 }).ToArray());
                 foreach (var requirement in summary.Requirements)
                     Require(Bind(requirement.Dependencies), requirement.Rule, call.Function + " -> " + requirement.Cause, call.Span, requirement.Severity, requirement.Collective);
@@ -301,12 +301,12 @@ internal static partial class UniformityAnalysis
                 foreach (var write in writes) if (write.Index < addresses.Length && addresses[write.Index] is { } address) Store(address, write.Value, state);
                 if (summary.NonReturningControl.Count != 0 || !summary.MayReturn) {
                     var abortControl = Join(state.Control, Bind(summary.NonReturningControl));
-                    nonReturningControl.Edges.Add(abortControl); state.Control = abortControl;
+                    _nonReturningControl.Edges.Add(abortControl); state.Control = abortControl;
                 }
                 state.Aborted |= !summary.MayReturn;
                 return result;
             }
-            return BuiltinValue(call.Function, arguments, call.Arguments.FirstOrDefault()?.Type, state.Control, nonUniform,
+            return BuiltinValue(call.Function, arguments, call.Arguments.FirstOrDefault()?.Type, state.Control, _nonUniform,
                 (value, rule, cause) => Require(value, rule, cause, call.Span));
         }
 
@@ -318,9 +318,9 @@ internal static partial class UniformityAnalysis
         }
         private List<Path> Body(Block body, State state, bool scoped = true)
         {
-            diagnosticScopes.Push(body.DiagnosticFilters);
+            _diagnosticScopes.Push(body.DiagnosticFilters);
             var names = state.Names.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
-            var paths = new List<Path>(); State? current = state;
+            var paths = new List<Path>(); var current = state;
             foreach (var statement in body.Statements) {
                 if (current is null) break;
                 var next = Visit(statement, current).Select(p => p.State.Aborted ? p with { Exit = Exit.Abort } : p).ToList();
@@ -330,13 +330,13 @@ internal static partial class UniformityAnalysis
             }
             if (current is not null) paths.Add(new(Exit.Next, current));
             if (scoped) foreach (var path in paths) { path.State.Names.Clear(); foreach (var name in names) path.State.Names.Add(name.Key, name.Value); }
-            diagnosticScopes.Pop(); return paths;
+            _diagnosticScopes.Pop(); return paths;
         }
         private List<Path> Visit(Statement statement, State state)
         {
             switch (statement) {
                 case Statement.Declare declaration:
-                    var initial = declaration.Initializer is null ? declaration.Initialize ? state.Control : Join(state.Control, nonUniform) : Value(declaration.Initializer, state);
+                    var initial = declaration.Initializer is null ? declaration.Initialize ? state.Control : Join(state.Control, _nonUniform) : Value(declaration.Initializer, state);
                     var variable = new Variable(declaration.Mutable, declaration.Type);
                     if (declaration.Type is ShaderType.Pointer && declaration.Initializer is { } initializer) variable.Alias = Place(initializer, state);
                     state.Names[declaration.Name] = variable; state.Values.Add(variable, initial); break;
@@ -354,7 +354,7 @@ internal static partial class UniformityAnalysis
                     Require(state.Control, null, "task dispatch", dispatch.Span); return [new(Exit.Abort, state)];
                 case Statement.Nested nested: return Body(nested.Body, state);
                 case Statement.Return ret:
-                    if (ret.Value is { } value) returns.Edges.Add(Value(value, state)); ReturnContents(state); return [new(Exit.Return, state)];
+                    if (ret.Value is { } value) _returns.Edges.Add(Value(value, state)); ReturnContents(state); return [new(Exit.Return, state)];
                 case Statement.Kill: break;
                 case Statement.Unreachable: return [new(Exit.Abort, state)];
                 case Statement.InvocationKill: return [new(Exit.Abort, state)];
@@ -381,7 +381,7 @@ internal static partial class UniformityAnalysis
         }
         private List<Path> Loop(Statement.Loop loop, State input)
         {
-            diagnosticScopes.Push(loop.Body.DiagnosticFilters);
+            _diagnosticScopes.Push(loop.Body.DiagnosticFilters);
             var header = input.Copy(); header.Control = Join(input.Control);
             var phis = input.Values.Where(p => p.Key.Mutable).ToDictionary(p => p.Key, p => Join(p.Value));
             foreach (var phi in phis) header.Values[phi.Key] = phi.Value;
@@ -391,7 +391,7 @@ internal static partial class UniformityAnalysis
             var continuing = body.Where(p => p.Exit is Exit.Next or Exit.Continue).Select(p => p.State).ToArray();
             if (continuing.Length != 0) {
                 var entry = continuing[0].Copy(); entry = Merge(entry, continuing, Join(continuing.Select(p => p.Control).ToArray()));
-                diagnosticScopes.Push(loop.Continuing.DiagnosticFilters);
+                _diagnosticScopes.Push(loop.Continuing.DiagnosticFilters);
                 foreach (var path in Body(loop.Continuing, entry, scoped: false)) {
                     if (path.Exit is Exit.Return or Exit.Abort) { returns.Add(path); continue; }
                     if (path.Exit == Exit.Break) { breaks.Add(path.State); continue; }
@@ -399,13 +399,13 @@ internal static partial class UniformityAnalysis
                     header.Control.Edges.Add(path.State.Control);
                     foreach (var phi in phis) phi.Value.Edges.Add(path.State.Values.GetValueOrDefault(phi.Key, phi.Value));
                 }
-                diagnosticScopes.Pop();
+                _diagnosticScopes.Pop();
             }
             if (breaks.Count != 0) {
                 var control = returns.Count == 0 ? input.Control : Join(body.Select(p => p.State.Control).Prepend(header.Control).ToArray());
                 returns.Add(new(Exit.Next, Merge(input, breaks, control)));
             }
-            diagnosticScopes.Pop(); return returns;
+            _diagnosticScopes.Pop(); return returns;
         }
     }
 }

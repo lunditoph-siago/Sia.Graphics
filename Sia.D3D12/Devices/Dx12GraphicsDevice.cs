@@ -1,0 +1,176 @@
+using Sia.Graphics;
+using Sia.Shader.Layout;
+using static Sia.D3D12.Native.D3D12_HEAP_TYPE;
+using static Sia.D3D12.Native.D3D12_RESOURCE_FLAGS;
+using static Sia.D3D12.Native.D3D12_RESOURCE_STATES;
+using static Sia.D3D12.Native.DXGI_FORMAT;
+
+namespace Sia.D3D12;
+
+/// <summary>
+/// Single direct queue. Commands borrow default resources in COMMON state
+/// and restore that state before handing off to the next command.
+/// </summary>
+public sealed partial class Dx12GraphicsDevice
+    : GraphicsDevice<ComPtr<ID3D12Resource>, ComPtr<ID3D12GraphicsCommandList>, ComPtr<ID3D12Resource>>
+{
+    private readonly ComPtr<ID3D12CommandQueue> _queue;
+    private readonly ComPtr<ID3D12Fence> _fence;
+    private readonly ComPtr<ID3D12CommandAllocator> _allocator;
+    private ulong _value;
+
+    /// <summary>Borrowed for creating pipelines and other native resources.</summary>
+    public ComPtr<ID3D12Device> Device { get; }
+    public override Limits Limits => new(128UL << 20, 16, 256, 65535, 65535, 65535);
+    public override ShaderLimits ShaderLimits { get; } = new() {
+        MaxUniformBufferBindingSize = 65536,
+        MaxStorageBufferBindingSize = 128UL << 20
+    };
+    public override bool IsLost => Device.IsClosed || Dx12.GetDeviceRemovedReason(Device) < 0;
+
+    public static Dx12GraphicsDevice Create() => new(null);
+
+    public static Dx12GraphicsDevice Create(ComPtr<IDXGIAdapter1> adapter) => new(adapter);
+
+    private Dx12GraphicsDevice(ComPtr<IDXGIAdapter1>? adapter)
+    {
+        Device = Dx12.CreateDevice(adapter);
+        try {
+            _queue = Dx12.CreateCommandQueue(Device);
+            _fence = Dx12.CreateFence(Device);
+            _allocator = Dx12.CreateCommandAllocator(Device);
+        }
+        catch {
+            _fence?.Dispose();
+            _queue?.Dispose();
+            Device.Dispose();
+            throw;
+        }
+    }
+
+    protected override ComPtr<ID3D12Resource> CreateBufferCore(in BufferDesc desc)
+    {
+        var heap = (desc.Usage & BufferUsage.Readback) != 0 ? D3D12_HEAP_TYPE_READBACK : D3D12_HEAP_TYPE_DEFAULT;
+        var flags = (desc.Usage & BufferUsage.Storage) != 0 ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : 0;
+        return Dx12.CreateBuffer(Device, desc.ByteLength, heap, flags);
+    }
+
+    protected override void DestroyBufferCore(ComPtr<ID3D12Resource> buffer)
+        => buffer.Dispose();
+
+    protected override ComPtr<ID3D12Resource> CreateTextureCore(in TextureDesc desc)
+    {
+        if (desc.Width > 16384 || desc.Height > 16384 || desc.Layers > 2048)
+            throw new ArgumentOutOfRangeException(nameof(desc), "Texture exceeds D3D12 2D array limits.");
+        var attachment = (desc.Usage & TextureUsage.Attachment) != 0;
+        var sampled = (desc.Usage & TextureUsage.Sampled) != 0;
+        // A sampled depth texture needs a depth view and an R32_FLOAT shader view.
+        var format = desc.Format == Format.Depth32Float
+            ? attachment && !sampled ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_R32_TYPELESS
+            : ViewFormat(desc.Format);
+        var flags = D3D12_RESOURCE_FLAG_NONE;
+        if (attachment)
+            flags = desc.Format == Format.Depth32Float
+                ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        var heap = new D3D12_HEAP_PROPERTIES { Type = D3D12_HEAP_TYPE_DEFAULT, CreationNodeMask = 1, VisibleNodeMask = 1 };
+        var resource = new D3D12_RESOURCE_DESC {
+            Dimension = D3D12_RESOURCE_DIMENSION.D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width = desc.Width,
+            Height = desc.Height,
+            DepthOrArraySize = checked((ushort)desc.Layers),
+            MipLevels = checked((ushort)desc.Mips),
+            Format = format,
+            SampleDesc = new() { Count = 1 },
+            Flags = flags
+        };
+        return Dx12.CreateCommittedResource(Device, in heap, in resource, D3D12_RESOURCE_STATE_COMMON);
+    }
+
+    private static DXGI_FORMAT ViewFormat(Format format) => format switch {
+        Format.Rgba8Unorm => DXGI_FORMAT_R8G8B8A8_UNORM,
+        Format.Bgra8Unorm => DXGI_FORMAT_B8G8R8A8_UNORM,
+        Format.Rgba16Float => DXGI_FORMAT_R16G16B16A16_FLOAT,
+        Format.Depth32Float => DXGI_FORMAT_R32_FLOAT,
+        _ => throw new ArgumentOutOfRangeException(nameof(format))
+    };
+
+    protected override void DestroyTextureCore(ComPtr<ID3D12Resource> texture)
+        => texture.Dispose();
+
+    protected override void UploadCore(
+        ComPtr<ID3D12Resource> buffer,
+        ulong byteOffset,
+        scoped ReadOnlySpan<byte> data)
+    {
+        var length = (ulong)data.Length;
+        using var upload = Dx12.CreateBuffer(Device, length, D3D12_HEAP_TYPE_UPLOAD);
+        Dx12.WriteBuffer(upload, data);
+        using var commands = BeginCore();
+        // A single COPY_DEST use promotes the buffer from COMMON and decays at completion.
+        Dx12.CopyBuffer(commands, upload, buffer, length, destinationByteOffset: byteOffset);
+        SubmitCore(commands);
+    }
+
+    protected override ValueTask ReadCoreAsync<T>(
+        ComPtr<ID3D12Resource> buffer,
+        ulong byteOffset,
+        Memory<T> data,
+        CancellationToken cancellation)
+    {
+        Dx12.ReadBuffer(buffer, data.Span, byteOffset);
+        return ValueTask.CompletedTask;
+    }
+
+    protected override ComPtr<ID3D12GraphicsCommandList> BeginCore()
+    {
+        Dx12.Reset(_allocator);
+        return Dx12.CreateCommandList(Device, _allocator);
+    }
+
+    protected override void CopyCore(
+        ComPtr<ID3D12GraphicsCommandList> commands,
+        ComPtr<ID3D12Resource> source,
+        ComPtr<ID3D12Resource> destination,
+        ulong byteCount,
+        ulong sourceByteOffset,
+        ulong destinationByteOffset,
+        BufferUsage destinationUsage)
+    {
+        // READBACK heaps are permanently in COPY_DEST. Default heaps can be
+        // reused by subsequent copies or pipeline bindings in the same list.
+        var readback = (destinationUsage & BufferUsage.Readback) != 0;
+        Dx12.Transition(commands, source, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        if (!readback)
+            Dx12.Transition(commands, destination, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+        Dx12.CopyBuffer(commands, source, destination, byteCount, sourceByteOffset, destinationByteOffset);
+        if (!readback)
+            Dx12.Transition(commands, destination, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
+        Dx12.Transition(commands, source, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+    }
+
+    protected override void DispatchCore(ComPtr<ID3D12GraphicsCommandList> commands, Grid groups)
+        => Dx12.Dispatch(commands, groups);
+
+    protected override void DrawCore(ComPtr<ID3D12GraphicsCommandList> commands, DrawRange draw)
+        => Dx12.Draw(commands, draw.VertexCount, draw.InstanceCount, draw.FirstVertex, draw.FirstInstance);
+
+    protected override void SubmitCore(ComPtr<ID3D12GraphicsCommandList> commands)
+    {
+        Dx12.Close(commands);
+        var value = checked(++_value);
+        Dx12.ExecuteCommandList(_queue, commands);
+        Dx12.EnqueueSignal(_queue, _fence, value);
+        Dx12.Wait(_fence, value);
+    }
+
+    protected override void EndCore(ComPtr<ID3D12GraphicsCommandList> commands)
+        => commands.Dispose();
+
+    protected override void DisposeCore()
+    {
+        _allocator.Dispose();
+        _fence.Dispose();
+        _queue.Dispose();
+        Device.Dispose();
+    }
+}

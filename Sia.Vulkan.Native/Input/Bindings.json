@@ -1,0 +1,8 @@
+{
+  "Version": "1.4.321",
+  "Extensions": [
+    "VK_KHR_surface",
+    "VK_KHR_swapchain",
+    "VK_EXT_debug_utils"
+  ]
+}

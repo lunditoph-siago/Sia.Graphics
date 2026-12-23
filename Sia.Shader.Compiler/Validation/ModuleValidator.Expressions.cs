@@ -9,10 +9,10 @@ public static partial class ModuleValidator
     {
         private ShaderType Expr(Expression expression)
         {
-            Require(++expressionDepth <= 512, "Expression nesting limit exceeded.", expression.Span);
+            Require(++_expressionDepth <= 512, "Expression nesting limit exceeded.", expression.Span);
             try {
                 Type(expression.Type);
-                ShaderType result = expression switch {
+                var result = expression switch {
                     Expression.Literal literal => Literal(literal),
                     Expression.Undefined when allowNativePointerParameters && CanonicalTypes.Data(expression.Type) => expression.Type,
                     Expression.HelperInvocation => HelperInvocation(),
@@ -32,18 +32,18 @@ public static partial class ModuleValidator
                 Same(result, expression.Type, "Expression result type mismatch.", expression.Span);
                 return result;
             }
-            finally { expressionDepth--; }
+            finally { _expressionDepth--; }
         }
 
         private ShaderType HelperInvocation()
         {
-            Restrict(Fragment); return ShaderType.Bool;
+            Restrict(k_Fragment); return ShaderType.Bool;
         }
 
         private ShaderType Literal(Expression.Literal literal)
         {
             Require(literal.Type is ShaderType.Scalar, "Literal must be scalar.", literal.Span);
-            bool valid = (((ShaderType.Scalar)literal.Type).Kind, ((ShaderType.Scalar)literal.Type).Width) switch {
+            var valid = (((ShaderType.Scalar)literal.Type).Kind, ((ShaderType.Scalar)literal.Type).Width) switch {
                 (ScalarKind.Bool, 1) => literal.Value is bool,
                 (ScalarKind.Sint, 2) => literal.Value is short,
                 (ScalarKind.Sint, 4) => literal.Value is int,
@@ -90,7 +90,7 @@ public static partial class ModuleValidator
         };
         private ShaderType Unary(Expression.Unary unary)
         {
-            ShaderType operand = Expr(unary.Operand);
+            var operand = Expr(unary.Operand);
             switch (unary.Operator) {
                 case "&":
                     var place = Place(unary.Operand); Require(place.Place, "Address-of requires a place.", unary.Span);
@@ -109,7 +109,7 @@ public static partial class ModuleValidator
         private ShaderType Binary(Expression.Binary binary)
         {
             ShaderType left = Expr(binary.Left), right = Expr(binary.Right);
-            string op = binary.Operator;
+            var op = binary.Operator;
             if (allowNativePointerParameters && left is ShaderType.Pointer && op == "+") {
                 Same(left, binary.Type, "Pointer offset result type differs.", binary.Span);
                 Require(right is ShaderType.Scalar { Kind: ScalarKind.Sint or ScalarKind.Uint }, "Pointer offset must be an integer scalar.", binary.Span);
@@ -128,7 +128,7 @@ public static partial class ModuleValidator
                 if (op == "*" && right is ShaderType.CooperativeMatrix cooperativeRight && left == cooperativeRight.Component) return right;
                 throw Error("Invalid cooperative matrix arithmetic; use coopMultiplyAdd for a matrix product.", binary.Span);
             }
-            bool matrices = left is ShaderType.Matrix || right is ShaderType.Matrix;
+            var matrices = left is ShaderType.Matrix || right is ShaderType.Matrix;
             if (op is "/" or "%" && Integer(left) && ConstantEvaluator.TryEvaluate(binary.Right, out var divisor)) {
                 bool ContainsZero(Expression value) => value is Expression.Literal l ? System.Convert.ToDouble(l.Value) == 0
                     : value is Expression.Construct c && c.Components.Any(ContainsZero);
@@ -151,7 +151,7 @@ public static partial class ModuleValidator
                 result = left;
                 if (op is "==" or "!=" or "<" or ">" or "<=" or ">=") result = left is ShaderType.Vector v ? new ShaderType.Vector(v.Size, ShaderType.Bool) : ShaderType.Bool;
             }
-            bool valid = op switch {
+            var valid = op switch {
                 "+" or "-" => Numeric(left) && Numeric(right),
                 "*" => Numeric(left) && Numeric(right),
                 "/" or "%" => Numeric(left) && Numeric(right) && !matrices,
@@ -166,7 +166,7 @@ public static partial class ModuleValidator
         }
         private ShaderType Construct(Expression.Construct construct)
         {
-            ShaderType type = construct.Type; var args = construct.Components.Select(Expr).ToArray();
+            var type = construct.Type; var args = construct.Components.Select(Expr).ToArray();
             if (allowNativePointerParameters && type is ShaderType.Pointer && args.Length == 0) return type;
             Require(Data(type) && type is not ShaderType.Atomic && !RuntimeSized(type) && (!PipelineSized(type) || args.Length == 0) && !ContainsAtomic(type), "Type cannot be constructed.", construct.Span);
             if (args.Length == 0) return type;
@@ -203,7 +203,7 @@ public static partial class ModuleValidator
         {
             ShaderType parent = Expr(access.Base), index = Expr(access.Index);
             Require(index is ShaderType.Scalar && Integer(index), "Index must be an integer scalar.", access.Span);
-            ShaderType element = DataType(parent) switch {
+            var element = DataType(parent) switch {
                 ShaderType.Array a => a.Element,
                 ShaderType.BindingArray a => a.Element,
                 ShaderType.Vector v => v.Component,
@@ -211,24 +211,24 @@ public static partial class ModuleValidator
                 _ => throw Error("Value cannot be indexed.", access.Span)
             };
             if (ConstantEvaluator.TryEvaluate(access.Index, out var constant) && constant is Expression.Literal literal) {
-                long i = System.Convert.ToInt64(literal.Value);
-                uint? count = DataType(parent) switch { ShaderType.Array a => a.Length, ShaderType.BindingArray a => a.Length, ShaderType.Vector v => (uint)v.Size, ShaderType.Matrix m => (uint)m.Columns, _ => null };
+                var i = System.Convert.ToInt64(literal.Value);
+                var count = DataType(parent) switch { ShaderType.Array a => a.Length, ShaderType.BindingArray a => a.Length, ShaderType.Vector v => (uint)v.Size, ShaderType.Matrix m => (uint)m.Columns, _ => null };
                 Require(i >= 0 && (!count.HasValue || (ulong)i < count.Value), "Constant index is out of bounds.", access.Span);
             }
             return parent is ShaderType.Pointer pointer ? new ShaderType.Pointer(element, pointer.Space, pointer.Access) : element;
         }
         private ShaderType Member(Expression.Member member)
         {
-            ShaderType parent = Expr(member.Base);
+            var parent = Expr(member.Base);
             Require(DataType(parent) is ShaderType.Structure, "Member access requires a structure.", member.Span);
             var field = ((ShaderType.Structure)DataType(parent)).Members.FirstOrDefault(m => m.Name == member.Name) ?? throw Error("Unknown structure member.", member.Span);
             return parent is ShaderType.Pointer pointer ? new ShaderType.Pointer(field.Type, pointer.Space, pointer.Access) : field.Type;
         }
         private ShaderType Swizzle(Expression.Swizzle swizzle)
         {
-            ShaderType type = Expr(swizzle.Vector); Require(type is ShaderType.Vector, "Swizzle requires a vector.", swizzle.Span);
+            var type = Expr(swizzle.Vector); Require(type is ShaderType.Vector, "Swizzle requires a vector.", swizzle.Span);
             var vector = (ShaderType.Vector)type;
-            string alphabet = swizzle.Components.All("xyzw".Contains) ? "xyzw" : "rgba";
+            var alphabet = swizzle.Components.All("xyzw".Contains) ? "xyzw" : "rgba";
             Require(swizzle.Components.Length is >= 1 and <= 4 && swizzle.Components.All(c => alphabet.IndexOf(c) is int i && i >= 0 && i < vector.Size), "Invalid swizzle components.", swizzle.Span);
             return swizzle.Components.Length == 1 ? vector.Component : new ShaderType.Vector(swizzle.Components.Length, vector.Component);
         }

@@ -31,7 +31,7 @@ internal static partial class UniformityAnalysis
                 foreach (var instruction in block.Instructions) foreach (var operand in instruction.Operation.Operands) {
                     foreach (var root in origins.GetValueOrDefault(operand.Id) ?? []) {
                         if (root.Global is not { } name || !eligible.Contains(name)) continue;
-                        bool allowed = instruction.Operation switch {
+                        var allowed = instruction.Operation switch {
                             ValueOperation.Load load => load.Pointer == operand,
                             ValueOperation.Access access => access.Base == operand,
                             ValueOperation.Member member => member.Base == operand,

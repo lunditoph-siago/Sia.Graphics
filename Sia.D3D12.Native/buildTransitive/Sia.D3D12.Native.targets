@@ -1,0 +1,18 @@
+<Project>
+  <!-- The process host remains responsible for activating the Agility SDK. -->
+  <PropertyGroup>
+    <D3D12RuntimeRoot Condition="'$(D3D12RuntimeRoot)' == ''">$(MSBuildThisFileDirectory)bin</D3D12RuntimeRoot>
+    <_D3D12Rid>$(RuntimeIdentifier)</_D3D12Rid>
+    <_D3D12Rid Condition="'$(_D3D12Rid)' == '' and $(NETCoreSdkRuntimeIdentifier.StartsWith('win-'))
+                          and '$(PlatformTarget)' != '' and '$(PlatformTarget)' != 'AnyCPU'">win-$(PlatformTarget)</_D3D12Rid>
+    <_D3D12Rid Condition="'$(_D3D12Rid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_D3D12Rid>
+    <_D3D12Arch Condition="'$(_D3D12Rid)' == 'win-x86'">win32</_D3D12Arch>
+    <_D3D12Arch Condition="'$(_D3D12Rid)' == 'win-x64'">x64</_D3D12Arch>
+    <_D3D12Arch Condition="'$(_D3D12Rid)' == 'win-arm64'">arm64</_D3D12Arch>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_D3D12Arch)' != ''">
+    <ContentWithTargetPath Include="$(D3D12RuntimeRoot)/$(_D3D12Arch)/D3D12Core.dll"
+                           TargetPath="D3D12/D3D12Core.dll" CopyToOutputDirectory="PreserveNewest"
+                           CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

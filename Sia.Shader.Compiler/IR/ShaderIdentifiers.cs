@@ -2,7 +2,7 @@ namespace Sia.Shader.Compiler.Translation.IR;
 
 internal static class ShaderIdentifiers
 {
-    private static readonly HashSet<string> Reserved = new((
+    private static readonly HashSet<string> s_Reserved = new((
         "alias break case const const_assert continue continuing default diagnostic discard else enable false fn for " +
         "if let loop override requires return struct switch true var while NULL Self abstract active alignas alignof " +
         "as asm asm_fragment async attribute auto await become cast catch class co_await co_return co_yield coherent " +
@@ -18,7 +18,7 @@ internal static class ShaderIdentifiers
         "volatile wgsl where with writeonly yield"
         ).Split(' '), StringComparer.Ordinal);
 
-    public static bool IsWgslReserved(string name) => Reserved.Contains(name);
+    public static bool IsWgslReserved(string name) => s_Reserved.Contains(name);
 
     public static string FromExternalName(string name)
     {

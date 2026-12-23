@@ -21,8 +21,8 @@ internal sealed partial class RuntimeShaderLowering
 
     private sealed record CilBlockBody(int Id, Block Body, CilTerminator Terminator);
     private sealed record CilFunctionBody(ShaderFunction Signature, Dictionary<int, Value[]> Incoming, List<CilBlockBody> Blocks);
-    private readonly List<CilFunctionBody> cilFunctions = [];
-    private Expression? entryResult;
+    private readonly List<CilFunctionBody> _cilFunctions = [];
+    private Expression? _entryResult;
 
     private void Function(ShaderFunction function, int token, Value[] arguments, CilControlFlowGraph? inputGraph = null, Expression? returnOverride = null)
     {
@@ -60,14 +60,14 @@ internal sealed partial class RuntimeShaderLowering
             else Store(slot, Read(value, output), output);
         }
         var byOffset = graph.Blocks.ToDictionary(b => b.StartOffset);
-        var frame = function == entry && continuation is not null
-            ? BindFrame(continuation, arguments, localValues) : null;
+        var frame = function == _entry && _continuation is not null
+            ? BindFrame(_continuation, arguments, localValues) : null;
         var start = frame?.Entry ?? 0;
         var incoming = new Dictionary<int, Value[]> { [start] = [] };
         var queue = new Queue<int>(); queue.Enqueue(start);
         var blocks = new List<CilBlockBody>();
         frame?.RestoreStack(incoming, blocks, queue);
-        while (queue.TryDequeue(out int id)) {
+        while (queue.TryDequeue(out var id)) {
             var native = graph.Blocks[id]; var output = new Block(); var stack = new Stack<Value>(incoming[id]);
             Expression[]? edgeValues = null;
             CilEdge Edge(int target)
@@ -90,10 +90,10 @@ internal sealed partial class RuntimeShaderLowering
                 var instruction = native.Instructions[index];
                 if (runtimeAsync && instruction.OpCode == OpCodes.Call && TryAwaitBarrier(native, index, output)) {
                     index++;
-                    hasAwait = true;
+                    _hasAwait = true;
                     continue;
                 }
-                string op = instruction.OpCode.Name!; int at = instruction.Offset;
+                var op = instruction.OpCode.Name!; var at = instruction.Offset;
                 if (op is "br" or "br.s") {
                     var edge = Edge(byOffset[instruction.Operand.GetInt32(at)].Id);
                     terminator = new CilTerminator.Jump(edge);
@@ -142,6 +142,6 @@ internal sealed partial class RuntimeShaderLowering
             });
         }
         frame?.Restore(function.Body);
-        cilFunctions.Add(new(function, incoming, blocks));
+        _cilFunctions.Add(new(function, incoming, blocks));
     }
 }

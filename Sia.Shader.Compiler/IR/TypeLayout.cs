@@ -31,25 +31,25 @@ public readonly record struct TypeLayout(uint Alignment, uint Size, bool IsRunti
     {
         if (array.OverrideLength is not null) throw new ShaderException(DiagnosticStage.Validation, "Array layout requires pipeline constant resolution.");
         var element = Of(array.Element);
-        uint stride = array.Stride ?? element.Stride;
+        var stride = array.Stride ?? element.Stride;
         if (element.IsRuntimeSized || stride < element.Size || stride % element.Alignment != 0)
             throw new ShaderException(DiagnosticStage.Validation, "Invalid array element layout or stride.");
         return new(element.Alignment, checked(stride * (array.Length ?? 1)), array.Length is null);
     }
     private static TypeLayout Structure(ShaderType.Structure structure)
     {
-        uint size = 0, alignment = 1; bool runtime = false;
-        for (int i = 0; i < structure.Members.Count; i++) {
+        uint size = 0, alignment = 1; var runtime = false;
+        for (var i = 0; i < structure.Members.Count; i++) {
             var member = structure.Members[i]; var layout = member.MatrixLayout is { } matrix ? Of(member.Type, matrix) : Of(member.Type);
-            uint memberAlignment = member.Alignment ?? layout.Alignment;
+            var memberAlignment = member.Alignment ?? layout.Alignment;
             if (memberAlignment < layout.Alignment || (memberAlignment & (memberAlignment - 1)) != 0 || memberAlignment == 0)
                 throw new ShaderException(DiagnosticStage.Validation, "Member alignment must be a power of two at least as large as its type alignment.");
-            uint offset = member.Offset ?? RoundUp(memberAlignment, size);
+            var offset = member.Offset ?? RoundUp(memberAlignment, size);
             if (offset < size || offset % memberAlignment != 0)
                 throw new ShaderException(DiagnosticStage.Validation, "Overlapping or misaligned structure member.");
             if (layout.IsRuntimeSized && i != structure.Members.Count - 1)
                 throw new ShaderException(DiagnosticStage.Validation, "Runtime array must be the final structure member.");
-            uint memberSize = member.Size ?? layout.Size;
+            var memberSize = member.Size ?? layout.Size;
             if (memberSize < layout.Size) throw new ShaderException(DiagnosticStage.Validation, "Member size is smaller than its type.");
             size = checked(offset + memberSize); alignment = System.Math.Max(alignment, memberAlignment); runtime = layout.IsRuntimeSized;
         }
@@ -65,7 +65,7 @@ public readonly record struct TypeLayout(uint Alignment, uint Size, bool IsRunti
             return new(vector.Alignment, checked(matrix.Stride * (uint)(matrix.RowMajor ? m.Rows : m.Columns)));
         }
         if (type is ShaderType.Array a) {
-            var element = Of(a.Element, matrix); uint stride = a.Stride ?? element.Stride;
+            var element = Of(a.Element, matrix); var stride = a.Stride ?? element.Stride;
             if (a.OverrideLength is not null || element.IsRuntimeSized || stride < element.Size || stride % element.Alignment != 0)
                 throw new ShaderException(DiagnosticStage.Validation, "Invalid native matrix array layout.");
             return new(element.Alignment, checked(stride * (a.Length ?? 1)), a.Length is null);

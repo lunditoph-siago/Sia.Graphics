@@ -34,20 +34,20 @@ public static partial class ModuleValidator
 
     private sealed partial class Validator(Module module, bool allowNativePointerParameters = false)
     {
-        private const int Vertex = 1, Fragment = 2, Compute = 4, Task = 8, Mesh = 16, WorkgroupStages = Compute | Task | Mesh, AllStages = 31;
-        private readonly Dictionary<string, Variable> globals = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, ShaderFunction> functions = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, HashSet<string>> calls = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, int> stages = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, HashSet<string>> payloadUses = new(StringComparer.Ordinal);
-        private readonly HashSet<ShaderType> checkedTypes = new(ReferenceEqualityComparer.Instance);
-        private readonly HashSet<ShaderType> visitingTypes = new(ReferenceEqualityComparer.Instance);
-        private readonly Dictionary<ShaderType.Array, HashSet<MatrixStorageLayout>> matrixArrayLayouts = MatrixArrayLayouts(module);
-        private readonly HashSet<string> arrayLengthOverrides = new(StringComparer.Ordinal);
-        private readonly Stack<Dictionary<string, Variable>> scopes = new();
-        private readonly Stack<BreakTarget> breaks = new();
-        private ShaderFunction? function;
-        private int loopDepth, expressionDepth;
+        private const int k_Vertex = 1, k_Fragment = 2, k_Compute = 4, k_Task = 8, k_Mesh = 16, k_WorkgroupStages = k_Compute | k_Task | k_Mesh, k_AllStages = 31;
+        private readonly Dictionary<string, Variable> _globals = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, ShaderFunction> _functions = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, HashSet<string>> _calls = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _stages = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, HashSet<string>> _payloadUses = new(StringComparer.Ordinal);
+        private readonly HashSet<ShaderType> _checkedTypes = new(ReferenceEqualityComparer.Instance);
+        private readonly HashSet<ShaderType> _visitingTypes = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<ShaderType.Array, HashSet<MatrixStorageLayout>> _matrixArrayLayouts = MatrixArrayLayouts(module);
+        private readonly HashSet<string> _arrayLengthOverrides = new(StringComparer.Ordinal);
+        private readonly Stack<Dictionary<string, Variable>> _scopes = new();
+        private readonly Stack<BreakTarget> _breaks = new();
+        private ShaderFunction? _function;
+        private int _loopDepth, _expressionDepth;
         private sealed record Variable(ShaderType Type, bool Place, bool Writable, AddressSpace Space = AddressSpace.Function, bool HandleResource = false);
         private sealed class BreakTarget(bool loop) { public bool Loop { get; } = loop; public bool Used; }
         private ShaderException Error(string message, SourceSpan span = default) => new(DiagnosticStage.Validation, message, span);
@@ -58,7 +58,7 @@ public static partial class ModuleValidator
             var result = new Dictionary<ShaderType.Array, HashSet<MatrixStorageLayout>>();
             foreach (var member in module.Structures.SelectMany(s => s.Members))
                 if (member.MatrixLayout is { } matrix)
-                    for (ShaderType type = member.Type; type is ShaderType.Array array; type = array.Element) {
+                    for (var type = member.Type; type is ShaderType.Array array; type = array.Element) {
                         if (!result.TryGetValue(array, out var layouts)) result.Add(array, layouts = []);
                         layouts.Add(matrix);
                     }
@@ -68,7 +68,7 @@ public static partial class ModuleValidator
         public void Run(IReadOnlyDictionary<string, ControlFlowFunction>? graphs = null)
         {
             DiagnosticFilters(module.DiagnosticFilters);
-            foreach (string enable in module.Enables) Require(Module.SupportsEnable(enable), "Unknown or unimplemented WGSL enable extension.");
+            foreach (var enable in module.Enables) Require(Module.SupportsEnable(enable), "Unknown or unimplemented WGSL enable extension.");
             var names = new HashSet<string>(StringComparer.Ordinal);
             foreach (var structure in module.Structures) { Require(names.Add(structure.Name), "Duplicate module name."); Type(structure); }
             var overrideIds = new HashSet<uint>();
@@ -90,11 +90,11 @@ public static partial class ModuleValidator
                     Require(overrideExpressions.IsValid(constant.Value!), "Invalid derived specialization expression or cyclic dependency.");
                 }
                 else Require(constant.Value is not null && ConstantEvaluator.TryEvaluate(constant.Value, out _), "const initializer is not constant.");
-                globals.Add(constant.Name, new(constant.Type, false, false));
+                _globals.Add(constant.Name, new(constant.Type, false, false));
             }
             foreach (var global in module.Globals) {
                 Require(names.Add(global.Name), "Duplicate module name."); Type(global.Type);
-                bool handle = global.Type is ShaderType.Image or ShaderType.Sampler or ShaderType.AccelerationStructure or ShaderType.BindingArray { Element: ShaderType.Image or ShaderType.Sampler or ShaderType.AccelerationStructure };
+                var handle = global.Type is ShaderType.Image or ShaderType.Sampler or ShaderType.AccelerationStructure or ShaderType.BindingArray { Element: ShaderType.Image or ShaderType.Sampler or ShaderType.AccelerationStructure };
                 Require(global.Type is not ShaderType.RayQuery, "Ray queries require function-local variables.");
                 Require(!ContainsCooperative(global.Type) || global.Space == AddressSpace.Private, "Cooperative matrix variables require private or function address space.");
                 Require(global.Space != AddressSpace.Function, "Module variable cannot use function address space.");
@@ -103,7 +103,7 @@ public static partial class ModuleValidator
                 Require(global.MemoryDecorations == MemoryDecorations.None || global.Space == AddressSpace.Storage, "Memory decorations require storage address space.");
                 Require((global.Space == AddressSpace.Handle) == handle, "Opaque resource must use handle address space.");
                 if (global.Type is ShaderType.BindingArray && !handle) Require(global.Space is AddressSpace.Uniform or AddressSpace.Storage, "Buffer binding arrays require uniform or storage address space.");
-                bool resource = handle || global.Space is AddressSpace.Uniform or AddressSpace.Storage;
+                var resource = handle || global.Space is AddressSpace.Uniform or AddressSpace.Storage;
                 Require(resource == (global.Binding is not null), "Resource variable requires group/binding, and ordinary variables cannot have one.");
                 if (global.Space is AddressSpace.Uniform or AddressSpace.Storage or AddressSpace.Immediate) {
                     Require(HostShareable(global.Type), "Buffer type is not host-shareable.");
@@ -117,17 +117,17 @@ public static partial class ModuleValidator
                     Require(global.Space == AddressSpace.Private, "Only private module variables can have initializers.");
                     Require(overrideExpressions.IsValid(global.Initializer), "Global initializer is not a constant or override expression.");
                 }
-                globals.Add(global.Name, new(global.Type, !handle, global.Space != AddressSpace.Uniform && (global.Access & StorageAccess.Write) != 0, global.Space, handle));
+                _globals.Add(global.Name, new(global.Type, !handle, global.Space != AddressSpace.Uniform && (global.Access & StorageAccess.Write) != 0, global.Space, handle));
             }
             foreach (var f in module.Functions) {
                 DiagnosticFilters(f.DiagnosticFilters);
-                Require(names.Add(f.Name), "Duplicate module name."); functions.Add(f.Name, f); calls.Add(f.Name, new(StringComparer.Ordinal)); stages.Add(f.Name, AllStages);
-                payloadUses.Add(f.Name, new(StringComparer.Ordinal));
+                Require(names.Add(f.Name), "Duplicate module name."); _functions.Add(f.Name, f); _calls.Add(f.Name, new(StringComparer.Ordinal)); _stages.Add(f.Name, k_AllStages);
+                _payloadUses.Add(f.Name, new(StringComparer.Ordinal));
             }
             foreach (var constant in module.Constants) if (constant.Value is not null) Same(Expr(constant.Value), constant.Type, "Constant initializer type mismatch.");
             foreach (var global in module.Globals) if (global.Initializer is not null) Same(Expr(global.Initializer), global.Type, "Global initializer type mismatch.");
             foreach (var f in module.Functions) {
-                function = f; scopes.Push(new(StringComparer.Ordinal));
+                _function = f; _scopes.Push(new(StringComparer.Ordinal));
                 Type(f.ReturnType);
                 Require(f.ReturnType is not (ShaderType.RayQuery or ShaderType.AccelerationStructure), "Ray handles cannot be returned from functions.");
                 Require(!PipelineSized(f.ReturnType), "Function return type must be constructible before pipeline constant resolution.");
@@ -136,7 +136,7 @@ public static partial class ModuleValidator
                     Require(argument.Type is not ShaderType.RayQuery, "Ray queries cannot be passed by value.");
                     Require(allowNativePointerParameters || argument.Type is not ShaderType.Pointer pointer || pointer.Space is AddressSpace.Function or AddressSpace.Private, "Function pointer parameters require function or private address space in the reference version.");
                     Require(!RuntimeSized(argument.Type) && !ContainsAtomic(argument.Type), "Function parameter cannot contain unsized or atomic data.");
-                    Require(scopes.Peek().TryAdd(argument.Name, new(argument.Type, false, false)), "Duplicate parameter name.");
+                    Require(_scopes.Peek().TryAdd(argument.Name, new(argument.Type, false, false)), "Duplicate parameter name.");
                 }
                 bool fallthrough;
                 if (graphs?.TryGetValue(f.Name, out var graph) == true) {
@@ -146,7 +146,7 @@ public static partial class ModuleValidator
                 }
                 else fallthrough = Body(f.Body, false);
                 Require(f.ReturnType is ShaderType.Void || !fallthrough, "Function can reach its end without returning a value.");
-                scopes.Pop();
+                _scopes.Pop();
                 if (f.Stage is ShaderStage stage) Entry(f, stage);
                 else {
                     Require(f.ReturnBinding is null && f.Arguments.All(a => a.Binding is null), "Non-entry function cannot have IO bindings.");
@@ -154,24 +154,24 @@ public static partial class ModuleValidator
                     Require(f.TaskPayload is null && f.MeshOutput is null, "Non-entry functions cannot have mesh/payload attributes.");
                 }
             }
-            function = null;
+            _function = null;
             var resolved = new Dictionary<string, int>(StringComparer.Ordinal); var active = new HashSet<string>(StringComparer.Ordinal);
             int Resolve(string name)
             {
-                if (resolved.TryGetValue(name, out int known)) return known;
+                if (resolved.TryGetValue(name, out var known)) return known;
                 Require(active.Add(name), "Recursive shader function calls are forbidden.");
-                int allowed = stages[name]; foreach (string callee in calls[name]) { allowed &= Resolve(callee); payloadUses[name].UnionWith(payloadUses[callee]); }
+                var allowed = _stages[name]; foreach (var callee in _calls[name]) { allowed &= Resolve(callee); _payloadUses[name].UnionWith(_payloadUses[callee]); }
                 active.Remove(name); resolved.Add(name, allowed); return allowed;
             }
             foreach (var f in module.Functions) {
-                int allowed = Resolve(f.Name);
+                var allowed = Resolve(f.Name);
                 if (f.Stage is ShaderStage stage) {
-                    Require((allowed & (stage switch { ShaderStage.Vertex => Vertex, ShaderStage.Fragment => Fragment, ShaderStage.Task => Task, ShaderStage.Mesh => Mesh, _ => Compute })) != 0, $"Entry '{f.Name}' calls an operation unavailable in its stage.");
-                    Require(payloadUses[f.Name].All(name => name == f.TaskPayload), "Entry uses a task payload not declared by its payload attribute.");
+                    Require((allowed & (stage switch { ShaderStage.Vertex => k_Vertex, ShaderStage.Fragment => k_Fragment, ShaderStage.Task => k_Task, ShaderStage.Mesh => k_Mesh, _ => k_Compute })) != 0, $"Entry '{f.Name}' calls an operation unavailable in its stage.");
+                    Require(_payloadUses[f.Name].All(name => name == f.TaskPayload), "Entry uses a task payload not declared by its payload attribute.");
                     if (f.TaskPayload is string payload) Require(TypeLayout.Of(module.Globals.Single(g => g.Name == payload).Type).Size >= 4, "Selected task payload requires at least four bytes.");
                 }
             }
-            foreach (string name in arrayLengthOverrides)
+            foreach (var name in _arrayLengthOverrides)
                 Require(constantsByName.TryGetValue(name, out var length) && (length.IsOverride || length.IsSpecialization)
                     && length.Type is ShaderType.Scalar { Kind: ScalarKind.Sint or ScalarKind.Uint }, "Array length must refer to an integer override.");
         }
@@ -189,14 +189,14 @@ public static partial class ModuleValidator
         private static bool DiagnosticIdentifier(string? value)
         {
             if (string.IsNullOrEmpty(value) || value == "_" || value.StartsWith("__", StringComparison.Ordinal)) return false;
-            int index = 0;
+            var index = 0;
             while (index < value.Length) {
                 if (!Rune.TryGetRuneAt(value, index, out var rune)) return false;
                 var category = Rune.GetUnicodeCategory(rune);
-                bool start = rune.Value == '_' || category is UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter
+                var start = rune.Value == '_' || category is UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter
                     or UnicodeCategory.TitlecaseLetter or UnicodeCategory.ModifierLetter or UnicodeCategory.OtherLetter or UnicodeCategory.LetterNumber
                     || rune.Value is 0x1885 or 0x1886 or 0x2118 or 0x212e or 0x309b or 0x309c;
-                bool continuation = category is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark
+                var continuation = category is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark
                     or UnicodeCategory.DecimalDigitNumber or UnicodeCategory.ConnectorPunctuation
                     || rune.Value is 0xb7 or 0x387 or 0x19da or >= 0x1369 and <= 0x1371;
                 if (!start && (index == 0 || !continuation)) return false;
@@ -207,8 +207,8 @@ public static partial class ModuleValidator
 
         private void Type(ShaderType type)
         {
-            if (checkedTypes.Contains(type)) return;
-            Require(visitingTypes.Add(type), "Recursive data type.");
+            if (_checkedTypes.Contains(type)) return;
+            Require(_visitingTypes.Add(type), "Recursive data type.");
             switch (type) {
                 case ShaderType.Void: break;
                 case ShaderType.Scalar s:
@@ -231,11 +231,11 @@ public static partial class ModuleValidator
                 case ShaderType.Array a:
                     Type(a.Element); Require(a.Length != 0 && !RuntimeSized(a.Element) && !PipelineSized(a.Element) && Data(a.Element), "Invalid array element or size.");
                     if (a.OverrideLength is string length) {
-                        Require(a.Length is null, "Array cannot have both a constant and override length."); arrayLengthOverrides.Add(length);
-                        var layout = TypeLayout.Of(a.Element); uint stride = a.Stride ?? layout.Stride;
+                        Require(a.Length is null, "Array cannot have both a constant and override length."); _arrayLengthOverrides.Add(length);
+                        var layout = TypeLayout.Of(a.Element); var stride = a.Stride ?? layout.Stride;
                         Require(stride >= layout.Size && stride % layout.Alignment == 0, "Invalid array stride.");
                     }
-                    else if (matrixArrayLayouts.TryGetValue(a, out var matrixLayouts))
+                    else if (_matrixArrayLayouts.TryGetValue(a, out var matrixLayouts))
                         foreach (var matrix in matrixLayouts) _ = TypeLayout.Of(a, matrix);
                     else _ = TypeLayout.Of(a);
                     break;
@@ -252,7 +252,7 @@ public static partial class ModuleValidator
                 case ShaderType.Image image:
                     Type(image.Component); Require(image.StorageFormat == "r64uint" ? image.Component == new ShaderType.Scalar(ScalarKind.Uint, 8) : image.Component.Kind is ScalarKind.Float or ScalarKind.Sint or ScalarKind.Uint && image.Component.Width == 4, "Invalid image scalar.");
                     if (image.StorageFormat is string format) {
-                        Require(StorageImageFormats.TryCode(format, out uint code), "Unknown storage image format.");
+                        Require(StorageImageFormats.TryCode(format, out var code), "Unknown storage image format.");
                         var formatComponent = StorageImageFormats.Component(code);
                         Require(image.Component == formatComponent || image.Component.Width == formatComponent.Width
                             && image.Component.Kind is ScalarKind.Sint or ScalarKind.Uint && formatComponent.Kind is ScalarKind.Sint or ScalarKind.Uint,
@@ -265,11 +265,11 @@ public static partial class ModuleValidator
                     Require(!image.Depth || image.Component == ShaderType.F32 && image.StorageFormat is null && image.Dimension is ImageDimension.D2 or ImageDimension.Cube, "Invalid depth image."); break;
                 case ShaderType.BindingArray a:
                     Type(a.Element); Require(a.Length != 0 && !PipelineSized(a.Element), "Invalid binding array element or length.");
-                    if (a.OverrideLength is string count) { Require(a.Length is null, "Binding array cannot have both a constant and override length."); arrayLengthOverrides.Add(count); }
+                    if (a.OverrideLength is string count) { Require(a.Length is null, "Binding array cannot have both a constant and override length."); _arrayLengthOverrides.Add(count); }
                     break;
                 default: throw Error("Unknown type variant.");
             }
-            visitingTypes.Remove(type); checkedTypes.Add(type);
+            _visitingTypes.Remove(type); _checkedTypes.Add(type);
         }
 
         private static bool Data(ShaderType type) => type is ShaderType.Scalar or ShaderType.Vector or ShaderType.Matrix or ShaderType.CooperativeMatrix or ShaderType.Array or ShaderType.Structure or ShaderType.Atomic;
@@ -297,15 +297,15 @@ public static partial class ModuleValidator
         private static ShaderType.Scalar? Scalar(ShaderType type) => type switch { ShaderType.Scalar s => s, ShaderType.Vector v => v.Component, ShaderType.Matrix m => m.Component, ShaderType.CooperativeMatrix m => m.Component, _ => null };
         private static bool Numeric(ShaderType type) => Scalar(type)?.Kind is ScalarKind.Sint or ScalarKind.Uint or ScalarKind.Float or ScalarKind.AbstractInt or ScalarKind.AbstractFloat;
         private static bool Integer(ShaderType type) => Scalar(type)?.Kind is ScalarKind.Sint or ScalarKind.Uint or ScalarKind.AbstractInt;
-        private void Restrict(int mask) { if (function is not null) stages[function.Name] &= mask; }
+        private void Restrict(int mask) { if (_function is not null) _stages[_function.Name] &= mask; }
         private Variable Lookup(string name)
         {
-            foreach (var scope in scopes) if (scope.TryGetValue(name, out var local)) return local;
-            if (!globals.TryGetValue(name, out var global)) throw Error($"Unknown reference '{name}'.");
-            if (global.Space == AddressSpace.Workgroup) Restrict(WorkgroupStages);
+            foreach (var scope in _scopes) if (scope.TryGetValue(name, out var local)) return local;
+            if (!_globals.TryGetValue(name, out var global)) throw Error($"Unknown reference '{name}'.");
+            if (global.Space == AddressSpace.Workgroup) Restrict(k_WorkgroupStages);
             if (global.Space == AddressSpace.TaskPayload) {
-                Restrict(Task | Mesh);
-                if (function is not null) payloadUses[function.Name].Add(name);
+                Restrict(k_Task | k_Mesh);
+                if (_function is not null) _payloadUses[_function.Name].Add(name);
             }
             return global;
         }
@@ -321,12 +321,12 @@ public static partial class ModuleValidator
                     return;
                 }
                 Require(binding is not null && binding.Location.HasValue != (binding.Builtin is not null), "IO requires exactly one location or builtin.");
-                string key = binding!.Builtin is string name ? "b:" + name : "l:" + binding.Location + ":" + binding.BlendSource;
+                var key = binding!.Builtin is string name ? "b:" + name : "l:" + binding.Location + ":" + binding.BlendSource;
                 Require((input ? inputs : outputs).Add(key), "Duplicate entry IO binding.");
                 Require(!binding.PerPrimitive || binding.Location.HasValue && (stage == ShaderStage.Fragment && input || stage == ShaderStage.Mesh && !input && meshKind == 2), "Per-primitive location requires a fragment input or mesh primitive output.");
                 if (binding.Location.HasValue) {
-                    bool perVertex = binding.Interpolation == "per_vertex";
-                    ShaderType valueType = type;
+                    var perVertex = binding.Interpolation == "per_vertex";
+                    var valueType = type;
                     if (perVertex) {
                         Require(stage == ShaderStage.Fragment && input, "Per-vertex interpolation requires a fragment input.");
                         Require(type is ShaderType.Array { Length: 3 }, "Per-vertex input requires an array of three elements.");

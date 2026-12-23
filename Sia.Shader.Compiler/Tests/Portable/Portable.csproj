@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Kernels/**</DefaultItemExcludes>
+    <SiaShaderProject>Kernels/Kernels.csproj</SiaShaderProject>
+    <SiaShaderGraph>true</SiaShaderGraph>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../Sia.WebGPU/Sia.WebGPU.csproj" />
+    <ProjectReference Include="../../../Sia.Vulkan/Sia.Vulkan.csproj" />
+    <ProjectReference Include="../../../Sia.D3D12/Sia.D3D12.csproj" />
+    <ProjectReference Include="../../../Sia.RenderGraph/Sia.RenderGraph.csproj" />
+  </ItemGroup>
+  <Import Project="../../Tool/build/Sia.Shader.Compiler.targets" />
+</Project>

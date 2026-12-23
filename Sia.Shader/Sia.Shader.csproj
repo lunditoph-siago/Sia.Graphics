@@ -1,10 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <Deterministic>true</Deterministic>
     <IsPackable>true</IsPackable>
     <PackageId>Sia.Shader</PackageId>
-    <PackageDescription>Core APIs for defining shaders in C#.</PackageDescription>
+    <PackageDescription>Shader entry points, resource declarations and shared shader contracts.</PackageDescription>
   </PropertyGroup>
 </Project>

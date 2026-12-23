@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Deterministic>true</Deterministic>
+    <IsPackable>true</IsPackable>
+    <PackageId>Sia.Vulkan</PackageId>
+    <Authors>Sieluna</Authors>
+    <RepositoryUrl>https://github.com/lunditoph-siago/Sia.Graphics</RepositoryUrl>
+    <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
+    <PackageDescription>Typed Vulkan commands, resources, synchronization and presentation for Sia.</PackageDescription>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants Condition="'$(VulkanWin32Surface)' != 'false'">$(DefineConstants);VK_USE_PLATFORM_WIN32_KHR</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Sia.Vulkan.Native/Sia.Vulkan.Native.csproj" />
+    <ProjectReference Include="../Sia.Graphics/Sia.Graphics.csproj" />
+    <Using Include="Sia.Vulkan.Native" />
+  </ItemGroup>
+</Project>

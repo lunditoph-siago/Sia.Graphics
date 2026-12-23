@@ -1,0 +1,312 @@
+using Sia.Graphics;
+using Sia.Shader.Layout;
+
+namespace Sia.Vulkan;
+
+/// <summary>Borrowed handles. The graphics buffer owner controls both lifetimes.</summary>
+public readonly record struct VkBufferAllocation(VkBuffer Buffer, VkDeviceMemory Memory);
+
+/// <summary>Borrowed optimal-tiled image. Automatic bindings use the general layout.</summary>
+public readonly record struct VkTextureAllocation(VkImage Image, VkDeviceMemory Memory, VkFormat Format);
+
+/// <summary>A single graphics and compute queue with synchronous submissions and coherent mapped transfers.</summary>
+public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation, VkCommandBuffer, VkTextureAllocation>
+{
+    private readonly VkInstance _instance;
+    private readonly VkQueue _queue;
+    private readonly VkCommandPool _pool;
+    private readonly VkPhysicalDeviceMemoryProperties _memory;
+    private readonly VkPhysicalDeviceLimits _limits;
+    private readonly uint _spirvVersion;
+    private readonly HashSet<VkImage> _initializedImages = [];
+    private readonly HashSet<VkImage> _pendingImages = [];
+    private bool _lost;
+
+    /// <summary>Borrowed for capability queries while this device is alive.</summary>
+    public VkPhysicalDevice PhysicalDevice { get; }
+
+    /// <summary>Borrowed for pipeline creation. Destroy native dependents before disposing this device.</summary>
+    public VkDevice Device { get; }
+
+    public override Limits Limits { get; }
+    public override ShaderLimits ShaderLimits { get; }
+    public override bool IsLost => _lost;
+
+    private VkGraphicsDevice(VkInstance instance, VkPhysicalDevice physicalDevice, VkDevice device, uint family)
+    {
+        _instance = instance;
+        PhysicalDevice = physicalDevice;
+        Device = device;
+        _memory = Vk.GetPhysicalDeviceMemoryProperties(physicalDevice);
+        var properties = Vk.GetPhysicalDeviceProperties(physicalDevice);
+        var limits = _limits = properties.Limits;
+        ShaderLimits = new() {
+            MaxStorageBuffersPerShaderStage = checked((int)limits.MaxPerStageDescriptorStorageBuffers),
+            MaxUniformBuffersPerShaderStage = checked((int)limits.MaxPerStageDescriptorUniformBuffers),
+            MaxStorageBufferBindingSize = limits.MaxStorageBufferRange,
+            MaxUniformBufferBindingSize = limits.MaxUniformBufferRange
+        };
+        _spirvVersion = Math.Min(Vk.EnumerateInstanceVersion(), properties.ApiVersion) switch {
+            >= (1u << 22 | 3u << 12) => 0x10600,
+            >= (1u << 22 | 2u << 12) => 0x10500,
+            >= (1u << 22 | 1u << 12) => 0x10300,
+            _ => 0x10000
+        };
+        Limits = new(limits.MaxStorageBufferRange,
+            checked((uint)limits.MinStorageBufferOffsetAlignment),
+            checked((uint)limits.MinUniformBufferOffsetAlignment),
+            limits.MaxComputeWorkGroupCount[0],
+            limits.MaxComputeWorkGroupCount[1],
+            limits.MaxComputeWorkGroupCount[2]);
+        _queue = Vk.GetDeviceQueue(device, family);
+        _pool = Vk.CreateCommandPool(device, family);
+    }
+
+    public static unsafe VkGraphicsDevice Create()
+    {
+        const VkQueueFlags required = VkQueueFlags.VK_QUEUE_GRAPHICS_BIT | VkQueueFlags.VK_QUEUE_COMPUTE_BIT;
+        var app = new VkApplicationInfo {
+            SType = VkStructureType.VK_STRUCTURE_TYPE_APPLICATION_INFO,
+            ApiVersion = Math.Min(Vk.EnumerateInstanceVersion(), 1u << 22 | 3u << 12)
+        };
+        var instance = Vk.CreateInstance(new VkInstanceCreateInfo {
+            SType = VkStructureType.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+            ApplicationInfo = &app
+        });
+        VkDevice device = default;
+        try {
+            foreach (var physical in Vk.EnumeratePhysicalDevices(instance)) {
+                var families = Vk.GetQueueFamilyProperties(physical);
+                for (var i = 0; i < families.Length; ++i) {
+                    if ((families[i].QueueFlags & required) != required) continue;
+
+                    var supported = Vk.GetPhysicalDeviceFeatures(physical);
+                    device = Vk.CreateDevice(physical, (uint)i, new VkPhysicalDeviceFeatures {
+                        RobustBufferAccess = supported.RobustBufferAccess,
+                        VertexPipelineStoresAndAtomics = supported.VertexPipelineStoresAndAtomics,
+                        FragmentStoresAndAtomics = supported.FragmentStoresAndAtomics
+                    });
+                    return new(instance, physical, device, (uint)i);
+                }
+            }
+            throw new NotSupportedException("No Vulkan queue supports both graphics and compute.");
+        }
+        catch {
+            if (device != default) Vk.DestroyDevice(device);
+            Vk.DestroyInstance(instance);
+            throw;
+        }
+    }
+
+    protected override VkBufferAllocation CreateBufferCore(in BufferDesc desc)
+    {
+        var usage = default(VkBufferUsageFlags);
+        if ((desc.Usage & BufferUsage.Storage) != 0)
+            usage |= VkBufferUsageFlags.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        if ((desc.Usage & BufferUsage.CopySrc) != 0)
+            usage |= VkBufferUsageFlags.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        if ((desc.Usage & BufferUsage.CopyDst) != 0)
+            usage |= VkBufferUsageFlags.VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+
+        return AllocateBuffer(desc.ByteLength, usage);
+    }
+
+    private VkBufferAllocation AllocateBuffer(ulong size, VkBufferUsageFlags usage)
+    {
+        var buffer = Vk.CreateBuffer(Device, size, usage);
+        VkDeviceMemory memory = default;
+        try {
+            var requirements = Vk.GetBufferMemoryRequirements(Device, buffer);
+            const VkMemoryPropertyFlags coherent = VkMemoryPropertyFlags.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
+                | VkMemoryPropertyFlags.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+            if (!Vk.TryFindMemoryType(in _memory, requirements.MemoryTypeBits, coherent, out var index))
+                throw new NotSupportedException("The Vulkan buffer requires host-visible coherent memory.");
+            memory = Vk.AllocateMemory(Device, requirements.Size, index);
+            Vk.BindBufferMemory(Device, buffer, memory);
+            return new(buffer, memory);
+        }
+        catch {
+            Vk.DestroyBuffer(Device, buffer);
+            if (memory != default) Vk.FreeMemory(Device, memory);
+            throw;
+        }
+    }
+
+    protected override void DestroyBufferCore(VkBufferAllocation buffer)
+    {
+        Vk.DestroyBuffer(Device, buffer.Buffer);
+        Vk.FreeMemory(Device, buffer.Memory);
+    }
+
+    private static VkFormat ImageFormat(Format format)
+        => format switch {
+            Format.Rgba8Unorm => VkFormat.VK_FORMAT_R8G8B8A8_UNORM,
+            Format.Bgra8Unorm => VkFormat.VK_FORMAT_B8G8R8A8_UNORM,
+            Format.Rgba16Float => VkFormat.VK_FORMAT_R16G16B16A16_SFLOAT,
+            Format.Depth32Float => VkFormat.VK_FORMAT_D32_SFLOAT,
+            _ => throw new ArgumentOutOfRangeException(nameof(format))
+        };
+
+    protected override VkTextureAllocation CreateTextureCore(in TextureDesc desc)
+    {
+        var format = ImageFormat(desc.Format);
+        var usage = default(VkImageUsageFlags);
+        if ((desc.Usage & TextureUsage.CopySrc) != 0)
+            usage |= VkImageUsageFlags.VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        if ((desc.Usage & TextureUsage.CopyDst) != 0)
+            usage |= VkImageUsageFlags.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if ((desc.Usage & TextureUsage.Sampled) != 0)
+            usage |= VkImageUsageFlags.VK_IMAGE_USAGE_SAMPLED_BIT;
+        if ((desc.Usage & TextureUsage.Attachment) != 0)
+            usage |= desc.Format == Format.Depth32Float
+                ? VkImageUsageFlags.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+                : VkImageUsageFlags.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+
+        var info = new VkImageCreateInfo {
+            SType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            ImageType = VkImageType.VK_IMAGE_TYPE_2D,
+            Format = format,
+            Extent = new() { Width = desc.Width, Height = desc.Height, Depth = 1 },
+            MipLevels = desc.Mips,
+            ArrayLayers = desc.Layers,
+            Samples = VkSampleCountFlagBits.VK_SAMPLE_COUNT_1_BIT,
+            Tiling = VkImageTiling.VK_IMAGE_TILING_OPTIMAL,
+            Usage = usage,
+            SharingMode = VkSharingMode.VK_SHARING_MODE_EXCLUSIVE,
+            InitialLayout = VkImageLayout.VK_IMAGE_LAYOUT_UNDEFINED
+        };
+        var result = Vk.GetPhysicalDeviceImageFormatProperties(PhysicalDevice, in info, out var limits);
+        if (result == VkResult.VK_ERROR_FORMAT_NOT_SUPPORTED)
+            throw new NotSupportedException("The selected Vulkan image format does not support this usage.");
+        Vk.Check(result);
+        if ((limits.SampleCounts & VkSampleCountFlags.VK_SAMPLE_COUNT_1_BIT) == 0)
+            throw new NotSupportedException("The selected Vulkan image format requires multisampling.");
+        if (desc.Width > limits.MaxExtent.Width || desc.Height > limits.MaxExtent.Height ||
+            desc.Layers > limits.MaxArrayLayers || desc.Mips > limits.MaxMipLevels)
+            throw new ArgumentOutOfRangeException(nameof(desc), "Texture exceeds the selected Vulkan format limits.");
+
+        var image = Vk.CreateImage(Device, in info);
+        VkDeviceMemory memory = default;
+        try {
+            var requirements = Vk.GetImageMemoryRequirements(Device, image);
+            if (!Vk.TryFindMemoryType(in _memory, requirements.MemoryTypeBits,
+                VkMemoryPropertyFlags.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, out var index))
+                throw new NotSupportedException("The Vulkan image requires device-local memory.");
+            memory = Vk.AllocateMemory(Device, requirements.Size, index);
+            Vk.BindImageMemory(Device, image, memory);
+            return new(image, memory, format);
+        }
+        catch {
+            Vk.DestroyImage(Device, image);
+            if (memory != default) Vk.FreeMemory(Device, memory);
+            throw;
+        }
+    }
+
+    protected override void DestroyTextureCore(VkTextureAllocation texture)
+    {
+        _initializedImages.Remove(texture.Image);
+        Vk.DestroyImage(Device, texture.Image);
+        Vk.FreeMemory(Device, texture.Memory);
+    }
+
+    protected override void UploadCore(VkBufferAllocation buffer, ulong byteOffset, scoped ReadOnlySpan<byte> data)
+    {
+        var mapped = Vk.MapMemory<byte>(Device, buffer.Memory, data.Length, byteOffset);
+        try {
+            data.CopyTo(mapped);
+        }
+        finally {
+            Vk.UnmapMemory(Device, buffer.Memory);
+        }
+    }
+
+    protected override ValueTask ReadCoreAsync<T>(
+        VkBufferAllocation buffer, ulong byteOffset, Memory<T> data, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        var mapped = Vk.MapMemory<T>(Device, buffer.Memory, data.Length, byteOffset);
+        try {
+            mapped.CopyTo(data.Span);
+        }
+        finally {
+            Vk.UnmapMemory(Device, buffer.Memory);
+        }
+        return ValueTask.CompletedTask;
+    }
+
+    protected override VkCommandBuffer BeginCore()
+    {
+        var commands = Vk.AllocateCommandBuffer(Device, _pool);
+        try {
+            Vk.BeginCommandBuffer(commands, VkCommandBufferUsageFlags.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+            return commands;
+        }
+        catch {
+            EndCore(commands);
+            throw;
+        }
+    }
+
+    // The binder may begin a render pass. Synchronize before entering it.
+    protected override void PrepareCore(VkCommandBuffer commands)
+        => Synchronize(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+            VkAccessFlags.VK_ACCESS_MEMORY_READ_BIT | VkAccessFlags.VK_ACCESS_MEMORY_WRITE_BIT);
+
+    private static void Synchronize(VkCommandBuffer commands, VkPipelineStageFlags stages, VkAccessFlags access)
+    {
+        var barrier = new VkMemoryBarrier {
+            SType = VkStructureType.VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            SrcAccessMask = VkAccessFlags.VK_ACCESS_MEMORY_WRITE_BIT,
+            DstAccessMask = access
+        };
+        Vk.PipelineBarrier(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stages, [barrier]);
+    }
+
+    protected override void CopyCore(
+        VkCommandBuffer commands,
+        VkBufferAllocation source,
+        VkBufferAllocation destination,
+        ulong byteCount,
+        ulong sourceByteOffset,
+        ulong destinationByteOffset,
+        BufferUsage destinationUsage)
+    {
+        PrepareCore(commands);
+        Vk.CopyBuffer(commands, source.Buffer, destination.Buffer, byteCount, sourceByteOffset, destinationByteOffset);
+    }
+
+    protected override void DispatchCore(VkCommandBuffer commands, Grid groups)
+        => Vk.Dispatch(commands, groups);
+
+    protected override void DrawCore(VkCommandBuffer commands, DrawRange draw)
+        => Vk.Draw(commands, draw.VertexCount, draw.InstanceCount, draw.FirstVertex, draw.FirstInstance);
+
+    protected override void SubmitCore(VkCommandBuffer commands)
+    {
+        try {
+            Synchronize(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_HOST_BIT, VkAccessFlags.VK_ACCESS_HOST_READ_BIT);
+            Vk.EndCommandBuffer(commands);
+            Vk.Submit(_queue, commands);
+            Vk.WaitIdle(_queue);
+            _initializedImages.UnionWith(_pendingImages);
+        }
+        catch (VulkanException ex) when (ex.Result == VkResult.VK_ERROR_DEVICE_LOST) {
+            _lost = true;
+            throw;
+        }
+    }
+
+    protected override void EndCore(VkCommandBuffer commands)
+    {
+        _pendingImages.Clear();
+        Vk.FreeCommandBuffers(Device, _pool, [commands]);
+    }
+
+    protected override void DisposeCore()
+    {
+        Vk.DestroyCommandPool(Device, _pool);
+        Vk.DestroyDevice(Device);
+        Vk.DestroyInstance(_instance);
+    }
+}

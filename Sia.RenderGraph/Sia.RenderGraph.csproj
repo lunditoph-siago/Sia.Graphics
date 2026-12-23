@@ -1,10 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <Deterministic>true</Deterministic>
     <IsPackable>true</IsPackable>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Tests/**</DefaultItemExcludes>
     <PackageId>Sia.RenderGraph</PackageId>
-    <PackageDescription>Backend-neutral render graph declarations and compilation.</PackageDescription>
+    <PackageDescription>Backend-neutral render graph declarations, dependency planning and execution.</PackageDescription>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Sia.Prelude" Version="2.1.7" />
+    <ProjectReference Include="../Sia.Graphics/Sia.Graphics.csproj" />
+  </ItemGroup>
 </Project>

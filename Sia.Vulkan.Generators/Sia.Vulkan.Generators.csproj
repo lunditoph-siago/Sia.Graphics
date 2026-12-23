@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>14</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <NoWarn>$(NoWarn);RS2008</NoWarn>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <ClangRuntimeVersion>16.0.6</ClangRuntimeVersion>
+    <PackageId>Sia.Vulkan.Generators</PackageId>
+    <Authors>Sieluna</Authors>
+    <RepositoryUrl>https://github.com/lunditoph-siago/Sia.Graphics</RepositoryUrl>
+    <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
+    <PackageDescription>Generate Vulkan bindings from C headers with Clang and Roslyn.</PackageDescription>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.3.0" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" Version="5.3.0" PrivateAssets="all" />
+    <PackageReference Include="ClangSharp.Interop" Version="16.0.0" PrivateAssets="all" GeneratePathProperty="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ClangHost Include="win-x64;linux-x64;osx-x64;osx-arm64" />
+    <AssemblyMetadata Include="ClangRuntimeVersion" Value="$(ClangRuntimeVersion)" />
+    <PackageReference Include="@(ClangHost->'libclang.runtime.%(Identity)');@(ClangHost->'libClangSharp.runtime.%(Identity)')"
+                      Version="[$(ClangRuntimeVersion)]" PrivateAssets="runtime;native;build;analyzers;contentfiles" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="build/$(PackageId).props" PackagePath="build/" />
+    <Content Include="build/_._" PackagePath="lib/$(TargetFramework)/" />
+    <Content Include="$(OutputPath)$(AssemblyName).dll;$(PkgClangSharp_Interop)/lib/netstandard2.0/ClangSharp.Interop.dll"
+             PackagePath="analyzers/dotnet/cs/" Visible="false" />
+  </ItemGroup>
+</Project>

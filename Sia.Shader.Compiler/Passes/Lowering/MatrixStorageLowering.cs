@@ -21,20 +21,20 @@ internal sealed partial class MatrixStorageLowering
 
     private CanonicalModule Graphs(CanonicalModule canonical)
     {
-        foreach (var s in input.Structures) names.Add(s.Name);
-        foreach (var g in input.Globals) names.Add(g.Name);
-        foreach (var c in input.Constants) names.Add(c.Name);
-        foreach (var f in input.Functions) names.Add(f.Name);
+        foreach (var s in input.Structures) _names.Add(s.Name);
+        foreach (var g in input.Globals) _names.Add(g.Name);
+        foreach (var c in input.Constants) _names.Add(c.Name);
+        foreach (var f in input.Functions) _names.Add(f.Name);
         foreach (var member in input.Structures.SelectMany(s => s.Members).Where(m => m.MatrixLayout is not null))
-            for (ShaderType type = member.Type; type is ShaderType.Array array; type = array.Element) layoutArrays.Add(array);
+            for (var type = member.Type; type is ShaderType.Array array; type = array.Element) _layoutArrays.Add(array);
         foreach (var s in input.Structures) Logical(s);
-        output.Enables.UnionWith(input.Enables); output.DiagnosticFilters.AddRange(input.DiagnosticFilters);
+        _output.Enables.UnionWith(input.Enables); _output.DiagnosticFilters.AddRange(input.DiagnosticFilters);
         foreach (var g in input.Globals) {
             var node = Memory(g.Type);
-            output.Globals.Add(g with { Type = node.Physical, Initializer = g.Initializer is null ? null : PhysicalValue(node, Expr(g.Initializer)) });
-            locations.Add(g.Name, new(new Expression.Reference(g.Name, new ShaderType.Pointer(node.Physical, g.Space, g.Access)), node));
+            _output.Globals.Add(g with { Type = node.Physical, Initializer = g.Initializer is null ? null : PhysicalValue(node, Expr(g.Initializer)) });
+            _locations.Add(g.Name, new(new Expression.Reference(g.Name, new ShaderType.Pointer(node.Physical, g.Space, g.Access)), node));
         }
-        foreach (var c in input.Constants) output.Constants.Add(c with { Type = Logical(c.Type), Value = c.Value is null ? null : Expr(c.Value) });
+        foreach (var c in input.Constants) _output.Constants.Add(c with { Type = Logical(c.Type), Value = c.Value is null ? null : Expr(c.Value) });
         var graphs = new Dictionary<string, ControlFlowFunction>(StringComparer.Ordinal);
         foreach (var f in input.Functions) {
             var signature = new ShaderFunction(f.Name) {
@@ -44,20 +44,20 @@ internal sealed partial class MatrixStorageLowering
             };
             signature.Arguments.AddRange(f.Arguments.Select(a => a with { Type = Logical(a.Type) }));
             signature.DiagnosticFilters.AddRange(f.DiagnosticFilters);
-            output.Functions.Add(signature);
+            _output.Functions.Add(signature);
             if (canonical.Functions.TryGetValue(f.Name, out var original)) {
                 var graph = original.Copy(signature); Graph(graph); graphs.Add(f.Name, graph);
             }
             else {
-                var saved = locations; locations = new(saved, StringComparer.Ordinal);
+                var saved = _locations; _locations = new(saved, StringComparer.Ordinal);
                 foreach (var a in f.Arguments.Where(a => a.Type is ShaderType.Pointer)) {
                     var pointer = (ShaderType.Pointer)a.Type; var node = Memory(Logical(pointer.Base));
-                    locations[a.Name] = new(new Expression.Reference(a.Name, pointer with { Base = node.Physical }), node);
+                    _locations[a.Name] = new(new Expression.Reference(a.Name, pointer with { Base = node.Physical }), node);
                 }
-                Reserve(f.Body); signature.Body = Body(f.Body); locations = saved;
+                Reserve(f.Body); signature.Body = Body(f.Body); _locations = saved;
             }
         }
-        var result = canonical with { Declarations = output, Functions = graphs };
+        var result = canonical with { Declarations = _output, Functions = graphs };
         CallEffectPropagation.Run(result); ModuleValidator.Validate(result, native: true); return result;
     }
 
@@ -65,7 +65,7 @@ internal sealed partial class MatrixStorageLowering
     {
         var definitions = graph.Blocks.SelectMany(b => b.Instructions).Where(i => i.Result is not null).ToDictionary(i => i.Result!.Value.Id);
         var globals = input.Globals.ToDictionary(g => g.Name, StringComparer.Ordinal);
-        ControlFlowBlock current = graph.Blocks[0]; ControlFlowInstruction origin = new(null, new ValueOperation.Construct([]));
+        var current = graph.Blocks[0]; ControlFlowInstruction origin = new(null, new ValueOperation.Construct([]));
         SsaValue Data(SsaValue value) => value with { Type = Logical(value.Type) };
         SsaValue Emit(ShaderType type, ValueOperation operation)
         {
@@ -77,7 +77,7 @@ internal sealed partial class MatrixStorageLowering
         Address Field(Address parent, string name)
         {
             if (parent.Node.Original is not ShaderType.Structure s || parent.Node.Members is null) throw Error("Invalid matrix member address.");
-            int index = s.Members.ToList().FindIndex(m => m.Name == name);
+            var index = s.Members.ToList().FindIndex(m => m.Name == name);
             if (index < 0) throw Error("Unknown matrix member.");
             var node = parent.Node.Members[index];
             return new(Emit(((ShaderType.Pointer)parent.Pointer.Type) with { Base = node.Physical }, new ValueOperation.Member(parent.Pointer, name)), node);
@@ -181,7 +181,7 @@ internal sealed partial class MatrixStorageLowering
         foreach (var block in graph.Blocks.ToArray()) {
             var instructions = block.Instructions.ToArray(); var terminator = block.Terminator!;
             block.Instructions.Clear(); current = block;
-            for (int i = 0; i < block.Parameters.Count; i++) block.Parameters[i] = Data(block.Parameters[i]);
+            for (var i = 0; i < block.Parameters.Count; i++) block.Parameters[i] = Data(block.Parameters[i]);
             foreach (var instruction in instructions) {
                 origin = instruction;
                 if (instruction.Result?.Type is ShaderType.Pointer && instruction.Operation is not ValueOperation.Local) continue;
@@ -199,7 +199,7 @@ internal sealed partial class MatrixStorageLowering
             }
             current.Terminator = terminator.Map(Value);
             foreach (var edge in current.Terminator.Edges)
-                for (int i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Value(edge.Arguments[i]);
+                for (var i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Value(edge.Arguments[i]);
             if (current != block && graph.SelectionMerges.Remove(block.Id, out var merge)) graph.SelectionMerges.Add(current.Id, merge);
         }
         LocalValuePromotion.Run(graph);

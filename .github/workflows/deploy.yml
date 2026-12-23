@@ -18,7 +18,7 @@ jobs:
     env:
       BUILD_CONFIG: Release
       SOLUTION: Sia.Graphics.slnx
-      EXAMPLES_PROJECT: Sia.WebGPU.Example/Sia.WebGPU.Example.Browser.csproj
+      EXAMPLES_PROJECT: Sia.WebGPU/Example/Sia.WebGPU.Example.Browser.csproj
       PUBLISH_OUTPUT: ${{ github.workspace }}/artifacts/examples
 
     steps:

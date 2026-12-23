@@ -1,185 +1,98 @@
-<Project>
-  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
-
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
-    <UseCurrentRuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">true</UseCurrentRuntimeIdentifier>
-    <IncludeBuildOutput>false</IncludeBuildOutput>
-    <EnableDefaultItems>false</EnableDefaultItems>
+    <TargetFrameworks>net11.0;net11.0-browser</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
     <PackageId>Sia.WebGPU.Native</PackageId>
-    <DawnTag Condition="'$(DawnTag)' == ''">v20261106.204713</DawnTag>
-    <NativeRuntimeIdentifiers Condition="'$(NativeRuntimeIdentifiers)' == ''">win-x86;win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64</NativeRuntimeIdentifiers>
-    <NativeRuntimeDirectory Condition="'$(NativeRuntimeDirectory)' == ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)\..\artifacts\webgpu-runtimes'))</NativeRuntimeDirectory>
-    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);CollectNativeBinaries</TargetsForTfmSpecificContentInPackage>
+    <Authors>Sieluna</Authors>
+    <RepositoryUrl>https://github.com/lunditoph-siago/Sia.Graphics</RepositoryUrl>
+    <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
+    <PackageDescription>Low-level WebGPU C API bindings for .NET and browser targets.</PackageDescription>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WebGpuHeader>$(MSBuildProjectDirectory)/Input/webgpu.h</WebGpuHeader>
   </PropertyGroup>
 
-  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
-
-  <PropertyGroup>
-    <NativeIntermediateDirectory Condition="'$(NativeIntermediateDirectory)' == ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)\obj\native\$(RuntimeIdentifier)\$(Configuration)'))</NativeIntermediateDirectory>
-    <NativeOutputDirectory Condition="'$(NativeOutputDirectory)' == '' And '$(Configuration)' == 'Release'">$([MSBuild]::NormalizePath('$(NativeRuntimeDirectory)\$(RuntimeIdentifier)\native'))</NativeOutputDirectory>
-    <NativeOutputDirectory Condition="'$(NativeOutputDirectory)' == ''">$([MSBuild]::NormalizePath('$(NativeIntermediateDirectory)\runtime'))</NativeOutputDirectory>
-    <NativeOutputFile Condition="$([MSBuild]::IsOSPlatform('Windows'))">$([MSBuild]::NormalizePath('$(NativeOutputDirectory)\wgpu_native.dll'))</NativeOutputFile>
-    <NativeOutputFile Condition="$([MSBuild]::IsOSPlatform('Linux'))">$([MSBuild]::NormalizePath('$(NativeOutputDirectory)\libwgpu_native.so'))</NativeOutputFile>
-    <NativeOutputFile Condition="$([MSBuild]::IsOSPlatform('OSX'))">$([MSBuild]::NormalizePath('$(NativeOutputDirectory)\libwgpu_native.dylib'))</NativeOutputFile>
-  </PropertyGroup>
-
-  <ItemGroup>
-    <Content Include="_._" PackagePath="lib\net11.0" />
-    <None Include="LICENSE.webgpu" Pack="true" PackagePath="" />
-    <None Include="$(NativeOutputFile)" Condition="'$(NativeOutputFile)' != ''"
-          Link="%(Filename)%(Extension)" Pack="false"
-          CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(NativeOutputDirectory)\dxcompiler.dll;$(NativeOutputDirectory)\dxil.dll"
-          Condition="$([MSBuild]::IsOSPlatform('Windows'))" Link="%(Filename)%(Extension)" Pack="false"
-          CopyToOutputDirectory="PreserveNewest" />
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0' And
+                        ($(RuntimeIdentifier.StartsWith('win-')) Or $(RuntimeIdentifiers.Contains('win-')))">
+    <PackageReference Include="Microsoft.Direct3D.DXC" Version="[1.9.2602.17]"
+                      GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all" />
   </ItemGroup>
 
-  <Target Name="CollectNativeBinaries" DependsOnTargets="PrepareNativeHeaders">
-    <ItemGroup>
-      <_NativeRuntime Include="$(NativeRuntimeIdentifiers)" />
-      <_NativeRuntime Update="@(_NativeRuntime)">
-        <Library Condition="$([System.String]::Copy('%(_NativeRuntime.Identity)').StartsWith('win-'))">wgpu_native.dll</Library>
-        <Library Condition="$([System.String]::Copy('%(_NativeRuntime.Identity)').StartsWith('linux-'))">libwgpu_native.so</Library>
-        <Library Condition="$([System.String]::Copy('%(_NativeRuntime.Identity)').StartsWith('osx-'))">libwgpu_native.dylib</Library>
-        <Receipt>$([MSBuild]::NormalizePath('$(NativeRuntimeDirectory)\%(_NativeRuntime.Identity)\native\native-release.txt'))</Receipt>
-      </_NativeRuntime>
-    </ItemGroup>
-    <Error Condition="'%(_NativeRuntime.Library)' == ''"
-           Text="Unsupported native runtime %(_NativeRuntime.Identity)." />
-    <Error Condition="!Exists('$(NativeRuntimeDirectory)\%(_NativeRuntime.Identity)\native\%(_NativeRuntime.Library)')"
-           Text="Run dotnet build Sia.WebGPU.Native\Sia.WebGPU.Native.csproj -r %(_NativeRuntime.Identity) before packing." />
-    <Error Condition="!Exists('%(_NativeRuntime.Receipt)')"
-           Text="Missing WebGPU native release receipt for %(_NativeRuntime.Identity)." />
-    <Error Condition="$([System.IO.File]::ReadAllText('%(_NativeRuntime.Receipt)').Trim()) != '$(NativeRevision)'"
-           Text="WebGPU native release mismatch for %(_NativeRuntime.Identity); rebuild before packing." />
-    <ItemGroup>
-      <TfmSpecificPackageFile Include="$(NativeHeaderRoot)\include\webgpu\webgpu.h"
-                              PackagePath="include\webgpu\webgpu.h" />
-      <TfmSpecificPackageFile Include="$(NativeHeaderRoot)\include\dawn\webgpu.h" PackagePath="include\dawn\webgpu.h" />
-      <TfmSpecificPackageFile Include="$(NativeRuntimeDirectory)\%(_NativeRuntime.Identity)\native\%(_NativeRuntime.Library)"
-                              PackagePath="runtimes\%(_NativeRuntime.Identity)\native\%(_NativeRuntime.Library)" />
-      <TfmSpecificPackageFile Include="$(NativeRuntimeDirectory)\%(_NativeRuntime.Identity)\native\dxcompiler.dll"
-                              Condition="$([System.String]::Copy('%(_NativeRuntime.Identity)').StartsWith('win-'))"
-                              PackagePath="runtimes\%(_NativeRuntime.Identity)\native\dxcompiler.dll" />
-      <TfmSpecificPackageFile Include="$(NativeRuntimeDirectory)\%(_NativeRuntime.Identity)\native\dxil.dll"
-                              Condition="$([System.String]::Copy('%(_NativeRuntime.Identity)').StartsWith('win-'))"
-                              PackagePath="runtimes\%(_NativeRuntime.Identity)\native\dxil.dll" />
-      <TfmSpecificPackageFile Include="$(NativeRuntimeDirectory)\%(_NativeRuntime.Identity)\native\LICENSE.dxc"
-                              Condition="$([System.String]::Copy('%(_NativeRuntime.Identity)').StartsWith('win-'))"
-                              PackagePath="runtimes\%(_NativeRuntime.Identity)\native\LICENSE.dxc" />
-      <TfmSpecificPackageFile Include="$(NativeRuntimeDirectory)\%(_NativeRuntime.Identity)\native\wgpu_native.lib"
-                              Condition="$([System.String]::Copy('%(_NativeRuntime.Identity)').StartsWith('win-'))"
-                              PackagePath="build\native\lib\%(_NativeRuntime.Identity)\wgpu_native.lib" />
-    </ItemGroup>
-    <RemoveDuplicates Inputs="@(TfmSpecificPackageFile)">
-      <Output TaskParameter="Filtered" ItemName="_NativePackageFiles" />
-    </RemoveDuplicates>
-    <ItemGroup>
-      <TfmSpecificPackageFile Remove="@(TfmSpecificPackageFile)" />
-      <TfmSpecificPackageFile Include="@(_NativePackageFiles)" />
-    </ItemGroup>
-  </Target>
+  <ItemGroup>
+    <Compile Remove="build/*.cs" />
+    <ProjectReference Include="../Sia.WebGPU.Generators/Sia.WebGPU.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <Analyzer Include="$(NuGetPackageRoot)/clangsharp.interop/16.0.0/lib/netstandard2.0/ClangSharp.Interop.dll" />
+    <CompilerVisibleProperty Include="NuGetPackageRoot" />
+    <AdditionalFiles Include="$(WebGpuHeader)" SiaWebGpuHeader="true" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SiaWebGpuHeader" />
+    <Content Include="$(WebGpuHeader)" PackagePath="include/webgpu/webgpu.h"
+             Condition="'$(IncludeDawnRuntime)' != 'true'" />
+  </ItemGroup>
 
   <PropertyGroup>
-    <NativeArtifactsDirectory Condition="'$(NativeArtifactsDirectory)' == ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)\..\artifacts\webgpu'))</NativeArtifactsDirectory>
+    <DawnTag Condition="'$(DawnTag)' == ''">v20261106.204713</DawnTag>
+    <NativeRuntimeIdentifiers Condition="'$(NativeRuntimeIdentifiers)' == ''">win-x86;win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64</NativeRuntimeIdentifiers>
+    <NativeArtifactsDirectory Condition="'$(NativeArtifactsDirectory)' == ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'dawn'))</NativeArtifactsDirectory>
+    <NativeReleaseDirectory>$(NativeArtifactsDirectory)/$(DawnTag)</NativeReleaseDirectory>
+    <TargetsForTfmSpecificContentInPackage Condition="'$(IncludeDawnRuntime)' == 'true' And '$(TargetFramework)' == 'net11.0'">$(TargetsForTfmSpecificContentInPackage);CollectNativeBinaries</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
 
-  <UsingTask TaskName="ResolveNativeReleaseTask" TaskFactory="RoslynCodeTaskFactory"
-             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
-    <Task>
-      <Code Type="Class" Language="cs"
-            Source="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)Build\ResolveNativeReleaseTask.cs'))" />
-    </Task>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0' And '$(RuntimeIdentifier)' != '' And '$(NativeIntermediateDirectory)' == ''">
+    <Clean Include="$(IntermediateOutputPath)native/Native.def;$(IntermediateOutputPath)native/NativeExports.cpp" />
+    <Clean Include="$(IntermediateOutputPath)native/*.cpp.*.obj;$(IntermediateOutputPath)native/*.cpp.*.obj.*" />
+    <Clean Include="$(IntermediateOutputPath)native/*.cpp.*.o;$(IntermediateOutputPath)native/*.cpp.*.o.*" />
+    <Clean Include="$(IntermediateOutputPath)native/wgpu_native.dll.inputs;$(IntermediateOutputPath)native/libwgpu_native.so.inputs;$(IntermediateOutputPath)native/libwgpu_native.dylib.inputs" />
+    <_DawnLocalRuntime Condition="'$(Configuration)' != 'Release' And '$(NativeOutputDirectory)' == ''"
+                       Include="wgpu_native.dll;wgpu_native.lib;wgpu_native.exp;wgpu_native.pdb;wgpu_native.ilk;dxcompiler.dll;dxil.dll;LICENSE.dxc;libwgpu_native.so;libwgpu_native.dylib" />
+    <Clean Include="@(_DawnLocalRuntime->'$(IntermediateOutputPath)native/runtime/%(Identity)')" />
+  </ItemGroup>
+
+  <UsingTask TaskName="ResolveNativeReleaseTask" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task><Code Type="Class" Language="cs" Source="$(MSBuildProjectDirectory)/build/ResolveNativeReleaseTask.cs" /></Task>
+  </UsingTask>
+  <UsingTask TaskName="DownloadNativeAssetTask" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task><Code Type="Class" Language="cs" Source="$(MSBuildProjectDirectory)/build/DownloadNativeAssetTask.cs" /></Task>
+  </UsingTask>
+  <UsingTask TaskName="ExtractNativeArchiveTask" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task><Code Type="Class" Language="cs" Source="$(MSBuildProjectDirectory)/build/ExtractNativeArchiveTask.cs" /></Task>
+  </UsingTask>
+  <UsingTask TaskName="PrepareDawnSdkTask" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task><Code Type="Class" Language="cs" Source="$(MSBuildProjectDirectory)/build/PrepareDawnSdkTask.cs" /></Task>
+  </UsingTask>
+  <UsingTask TaskName="GenerateNativeExportsTask" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task><Code Type="Class" Language="cs" Source="$(MSBuildProjectDirectory)/build/GenerateNativeExportsTask.cs" /></Task>
+  </UsingTask>
+  <UsingTask TaskName="NativeBuildTask" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task><Code Type="Class" Language="cs" Source="$(MSBuildProjectDirectory)/build/NativeBuildTask.cs" /></Task>
   </UsingTask>
 
-  <UsingTask TaskName="DownloadNativeAssetTask" TaskFactory="RoslynCodeTaskFactory"
-             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
-    <Task>
-      <Code Type="Class" Language="cs"
-            Source="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)Build\DownloadNativeAssetTask.cs'))" />
-    </Task>
-  </UsingTask>
+  <Target Name="BuildDawn">
+    <Error Condition="'$(TargetFramework)' != 'net11.0' Or '$(RuntimeIdentifier)' == ''"
+           Text="BuildDawn requires -f net11.0 -r &lt;rid&gt;." />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(RuntimeIdentifier)', '^(win-(x86|x64|arm64)|(linux|osx)-(x64|arm64))$'))"
+           Text="Unsupported Dawn runtime $(RuntimeIdentifier)." />
+    <Error Condition="!$([MSBuild]::IsOSPlatform('Windows')) And '$(RuntimeIdentifier)' != '$(NETCoreSdkRuntimeIdentifier)'"
+           Text="This native target requires a matching host SDK and toolchain." />
+    <Error Condition="$([MSBuild]::IsOSPlatform('Windows')) And !$(RuntimeIdentifier.StartsWith('win-'))"
+           Text="Windows builds require a Windows target and its native SDK." />
 
-  <UsingTask TaskName="ExtractNativeArchiveTask" TaskFactory="RoslynCodeTaskFactory"
-             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
-    <Task>
-      <Code Type="Class" Language="cs"
-            Source="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)Build\ExtractNativeArchiveTask.cs'))" />
-    </Task>
-  </UsingTask>
-
-  <UsingTask TaskName="FetchNativeSourceTask" TaskFactory="RoslynCodeTaskFactory"
-             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
-    <Task>
-      <Code Type="Class" Language="cs"
-            Source="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)Build\FetchNativeSourceTask.cs'))" />
-    </Task>
-  </UsingTask>
-
-  <UsingTask TaskName="BuildNativeSdkTask" TaskFactory="RoslynCodeTaskFactory"
-             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
-    <Task>
-      <Code Type="Class" Language="cs"
-            Source="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)Build\BuildNativeSdkTask.cs'))" />
-    </Task>
-  </UsingTask>
-
-  <UsingTask TaskName="ResolveDxcRuntimeTask" TaskFactory="RoslynCodeTaskFactory"
-             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
-    <Task>
-      <Code Type="Class" Language="cs"
-            Source="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)Build\ResolveDxcRuntimeTask.cs'))" />
-    </Task>
-  </UsingTask>
-
-  <UsingTask TaskName="GenerateNativeExportsTask" TaskFactory="RoslynCodeTaskFactory"
-             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
-    <Task>
-      <Code Type="Class" Language="cs"
-            Source="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)Build\GenerateNativeExportsTask.cs'))" />
-    </Task>
-  </UsingTask>
-
-  <UsingTask TaskName="NativeBuildTask" TaskFactory="RoslynCodeTaskFactory"
-             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
-    <Task>
-      <Code Type="Class" Language="cs"
-            Source="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', 'NativeBuildTask.cs'))" />
-    </Task>
-  </UsingTask>
-
-  <Target Name="PrepareNativeHeaders">
     <ResolveNativeReleaseTask ReleaseTag="$(DawnTag)"
         MetadataFile="$([MSBuild]::NormalizePath('$(NativeArtifactsDirectory)', '$(DawnTag).json'))">
       <Output TaskParameter="Revision" PropertyName="NativeRevision" />
-      <Output TaskParameter="HeaderAsset" ItemName="_NativeHeaderAsset" />
       <Output TaskParameter="SdkAssets" ItemName="_NativeSdkCandidate" />
     </ResolveNativeReleaseTask>
     <PropertyGroup>
-      <NativeReleaseDirectory>$([MSBuild]::NormalizePath('$(NativeArtifactsDirectory)', '$(DawnTag)'))</NativeReleaseDirectory>
-      <NativeHeaderRoot>$([MSBuild]::NormalizePath('$(NativeReleaseDirectory)', 'headers'))</NativeHeaderRoot>
-      <NativeSdkRoot>$([MSBuild]::NormalizePath('$(NativeReleaseDirectory)', 'native-$(RuntimeIdentifier)'))</NativeSdkRoot>
-      <NativeSourceRoot>$([MSBuild]::NormalizePath('$(NativeReleaseDirectory)', 'source'))</NativeSourceRoot>
-      <_NativeHeaderArchive>$(NativeReleaseDirectory)\@(_NativeHeaderAsset)</_NativeHeaderArchive>
-      <_NativeBuildDirectory>$([MSBuild]::NormalizePath('$(NativeReleaseDirectory)', 'build-$(RuntimeIdentifier)'))</_NativeBuildDirectory>
-    </PropertyGroup>
-
-    <DownloadNativeAssetTask SourceUrl="%(_NativeHeaderAsset.Url)" Digest="%(_NativeHeaderAsset.Digest)"
-                             DestinationFile="$(_NativeHeaderArchive)" />
-    <ExtractNativeArchiveTask ArchiveFile="$(_NativeHeaderArchive)" DestinationDirectory="$(NativeHeaderRoot)"
-                              RequiredFiles="include\webgpu\webgpu.h;include\dawn\webgpu.h" />
-  </Target>
-
-  <Target Name="ValidateNativeRuntime">
-    <Error Condition="!$([MSBuild]::IsOSPlatform('Windows')) And '$(RuntimeIdentifier)' != '$(NETCoreSdkRuntimeIdentifier)'"
-           Text="This native target requires a matching host SDK/toolchain; cross-platform builds do not automatically cross-compile." />
-    <Error Condition="$([MSBuild]::IsOSPlatform('Windows')) And !$(RuntimeIdentifier.StartsWith('win-'))"
-           Text="Windows builds require a Windows target and its native SDK." />
-  </Target>
-
-  <Target Name="PrepareNativeSdk" DependsOnTargets="PrepareNativeHeaders">
-    <PropertyGroup>
+      <NativeRuntimeDirectory Condition="'$(NativeRuntimeDirectory)' == ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseOutputPath)', 'dawn-runtimes'))</NativeRuntimeDirectory>
+      <NativeIntermediateDirectory Condition="'$(NativeIntermediateDirectory)' == ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'native'))</NativeIntermediateDirectory>
+      <NativeOutputDirectory Condition="'$(NativeOutputDirectory)' == '' And '$(Configuration)' == 'Release'">$([MSBuild]::NormalizePath('$(NativeRuntimeDirectory)/$(RuntimeIdentifier)/native'))</NativeOutputDirectory>
+      <NativeOutputDirectory Condition="'$(NativeOutputDirectory)' == ''">$([MSBuild]::NormalizePath('$(NativeIntermediateDirectory)/runtime'))</NativeOutputDirectory>
+      <NativeOutputFile Condition="$([MSBuild]::IsOSPlatform('Windows'))">$([MSBuild]::NormalizePath('$(NativeOutputDirectory)/wgpu_native.dll'))</NativeOutputFile>
+      <NativeOutputFile Condition="$([MSBuild]::IsOSPlatform('Linux'))">$([MSBuild]::NormalizePath('$(NativeOutputDirectory)/libwgpu_native.so'))</NativeOutputFile>
+      <NativeOutputFile Condition="$([MSBuild]::IsOSPlatform('OSX'))">$([MSBuild]::NormalizePath('$(NativeOutputDirectory)/libwgpu_native.dylib'))</NativeOutputFile>
+      <NativeSdkRoot>$(NativeReleaseDirectory)/native-$(RuntimeIdentifier)</NativeSdkRoot>
+      <NativeSourceRoot>$(NativeReleaseDirectory)/source</NativeSourceRoot>
+      <_NativeBridgeOnly>false</_NativeBridgeOnly>
       <_NativeSdkRunner Condition="'$(RuntimeIdentifier)' == 'win-x64'">windows-latest</_NativeSdkRunner>
       <_NativeSdkRunner Condition="'$(RuntimeIdentifier)' == 'linux-x64'">ubuntu-latest</_NativeSdkRunner>
       <_NativeSdkRunner Condition="'$(RuntimeIdentifier)' == 'osx-x64'">macos-15-intel</_NativeSdkRunner>
@@ -192,97 +105,97 @@
     <Error Condition="'$(_NativeSdkRunner)' != '' And '@(_NativeSdkAsset)' == ''"
            Text="The WebGPU release does not contain the SDK for $(RuntimeIdentifier)." />
     <PropertyGroup Condition="'@(_NativeSdkAsset)' != ''">
-      <_NativeSdkArchive>$(NativeReleaseDirectory)\@(_NativeSdkAsset)</_NativeSdkArchive>
+      <_NativeSdkArchive>$(NativeReleaseDirectory)/@(_NativeSdkAsset)</_NativeSdkArchive>
+      <NativeSourceRoot>$(NativeReleaseDirectory)/bridge</NativeSourceRoot>
+      <_NativeBridgeOnly>true</_NativeBridgeOnly>
     </PropertyGroup>
 
-    <FetchNativeSourceTask Revision="$(NativeRevision)" SourceDirectory="$(NativeSourceRoot)"
+    <PrepareDawnSdkTask Revision="$(NativeRevision)" SourceDirectory="$(NativeSourceRoot)"
+        RuntimeIdentifier="$(RuntimeIdentifier)" BuildDirectory="$(NativeReleaseDirectory)/build-$(RuntimeIdentifier)"
+        SdkDirectory="$(NativeSdkRoot)" BridgeOnly="$(_NativeBridgeOnly)"
         Condition="$([MSBuild]::IsOSPlatform('Windows')) Or '@(_NativeSdkAsset)' == ''" />
 
     <DownloadNativeAssetTask SourceUrl="%(_NativeSdkAsset.Url)" Digest="%(_NativeSdkAsset.Digest)"
                              DestinationFile="$(_NativeSdkArchive)" Condition="'@(_NativeSdkAsset)' != ''" />
     <ItemGroup>
-      <_NativeSdkRequiredFile Include="include\dawn\webgpu.h" />
-      <_NativeSdkRequiredFile Include="lib*\webgpu_dawn.lib" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
-      <_NativeSdkRequiredFile Include="lib*\libwebgpu_dawn.a" Condition="!$([MSBuild]::IsOSPlatform('Windows'))" />
+      <_NativeSdkRequiredFile Include="include/dawn/webgpu.h;include/dawn/dawn_version.h" />
+      <_NativeSdkRequiredFile Include="lib/webgpu_dawn.lib" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
+      <!-- Let the extraction task match lib* inside the SDK, after unpacking. -->
+      <_NativeSdkRequiredFile Include="lib%2A/libwebgpu_dawn.a" Condition="!$([MSBuild]::IsOSPlatform('Windows'))" />
     </ItemGroup>
     <ExtractNativeArchiveTask ArchiveFile="$(_NativeSdkArchive)" DestinationDirectory="$(NativeSdkRoot)"
                               RequiredFiles="@(_NativeSdkRequiredFile)"
                               Condition="'@(_NativeSdkAsset)' != ''" />
-    <BuildNativeSdkTask RuntimeIdentifier="$(RuntimeIdentifier)" SourceDirectory="$(NativeSourceRoot)"
-                        BuildDirectory="$(_NativeBuildDirectory)" SdkDirectory="$(NativeSdkRoot)"
-                        Condition="'@(_NativeSdkAsset)' == ''" />
-  </Target>
 
-  <Target Name="StageNativeRuntime" DependsOnTargets="PrepareNativeHeaders"
-          Condition="$([MSBuild]::IsOSPlatform('Windows'))">
-    <ResolveDxcRuntimeTask RuntimeIdentifier="$(RuntimeIdentifier)">
-      <Output TaskParameter="RuntimeDirectory" PropertyName="_NativeDxcDirectory" />
-      <Output TaskParameter="Version" PropertyName="_NativeDxcVersion" />
-      <Output TaskParameter="LicenseUrl" PropertyName="_NativeDxcLicenseUrl" />
-      <Output TaskParameter="LicenseName" PropertyName="_NativeDxcLicenseName" />
-    </ResolveDxcRuntimeTask>
-    <PropertyGroup>
-      <_NativeDxcLicense>$([MSBuild]::NormalizePath('$(NativeReleaseDirectory)', '$(_NativeDxcLicenseName)'))</_NativeDxcLicense>
-    </PropertyGroup>
-    <DownloadFile SourceUrl="$(_NativeDxcLicenseUrl)" DestinationFolder="$(NativeReleaseDirectory)"
-                  DestinationFileName="$(_NativeDxcLicenseName)" Condition="!Exists('$(_NativeDxcLicense)')" />
-    <Copy SourceFiles="$(_NativeDxcDirectory)\dxcompiler.dll;$(_NativeDxcDirectory)\dxil.dll"
-          DestinationFolder="$(NativeOutputDirectory)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(_NativeDxcLicense)" DestinationFiles="$(NativeOutputDirectory)\LICENSE.dxc"
-          SkipUnchangedFiles="true" />
-    <WriteLinesToFile File="$(NativeOutputDirectory)\dxc-version.txt" Lines="$(_NativeDxcVersion)"
-                      Overwrite="true" WriteOnlyWhenDifferent="true" />
-  </Target>
-
-  <Target Name="PrepareNative" DependsOnTargets="ValidateNativeRuntime;PrepareNativeSdk;StageNativeRuntime">
     <GenerateNativeExportsTask
         Header="$([MSBuild]::NormalizePath('$(NativeSdkRoot)', 'include', 'dawn', 'webgpu.h'))"
+        BindingHeader="$(WebGpuHeader)"
         OutputDirectory="$(NativeIntermediateDirectory)" />
-    <ItemGroup>
-      <NativeSource Include="$(NativeSourceRoot)\src\dawn\common\DynamicLib.cpp"
-                    Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
-      <NativeSource Include="$(NativeIntermediateDirectory)\NativeExports.cpp" />
-      <NativeIncludeDirectory Include="$(NativeSdkRoot)\include" />
-      <NativeIncludeDirectory Include="$(NativeSourceRoot);$(NativeSourceRoot)\src;$(NativeSourceRoot)\src\dawn\partition_alloc"
-                              Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
-      <NativeCompileOption Include="/DDAWN_FORCE_SYSTEM_COMPONENT_LOAD;/DDAWN_HAVE_UTILS_BUILD_CONFIG;/DNDEBUG"
-                           Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
-      <NativeLibrary Include="$(NativeSdkRoot)\lib\webgpu_dawn.lib" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
-      <NativeLibrary Include="$(NativeSdkRoot)\lib*\libwebgpu_dawn.a"
-                     Condition="!$([MSBuild]::IsOSPlatform('Windows'))" />
-      <NativeCompileOption Include="/O2"
-                           Condition="$([MSBuild]::IsOSPlatform('Windows')) And '$(Configuration)' == 'Release'" />
-      <NativeCompileOption Include="-O2"
-                           Condition="!$([MSBuild]::IsOSPlatform('Windows')) And '$(Configuration)' == 'Release'" />
-      <NativeCompileOption Include="/Zi"
-                           Condition="$([MSBuild]::IsOSPlatform('Windows')) And '$(Configuration)' == 'Debug'" />
-      <NativeCompileOption Include="-g"
-                           Condition="!$([MSBuild]::IsOSPlatform('Windows')) And '$(Configuration)' == 'Debug'" />
-      <NativeLinkOption Include="/DEBUG"
-                        Condition="$([MSBuild]::IsOSPlatform('Windows')) And '$(Configuration)' == 'Debug'" />
+    <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+      <_DxcRuntime Include="dxcompiler.dll;dxil.dll" />
+      <NativeSource Include="$(NativeSourceRoot)/src/dawn/common/DynamicLib.cpp" />
+      <NativeIncludeDirectory Include="$(NativeSdkRoot)/include;$(NativeSourceRoot);$(NativeSourceRoot)/src;$(NativeSourceRoot)/src/dawn/partition_alloc" />
+      <NativeLibrary Include="$(NativeSdkRoot)/lib/webgpu_dawn.lib" />
+      <NativeCompileOption Include="/DDAWN_FORCE_SYSTEM_COMPONENT_LOAD;/DDAWN_HAVE_UTILS_BUILD_CONFIG;/DNDEBUG" />
+      <NativeCompileOption Include="/O2" Condition="'$(Configuration)' == 'Release'" />
+      <NativeCompileOption Include="/Zi" Condition="'$(Configuration)' == 'Debug'" />
+      <NativeLinkOption Include="/DEBUG" Condition="'$(Configuration)' == 'Debug'" />
     </ItemGroup>
-    <Message Importance="High" Text="WebGPU SDK $(DawnTag): $(NativeSdkRoot)" />
-  </Target>
-
-  <Target Name="Build" DependsOnTargets="PrepareNative">
+    <ItemGroup Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
+      <NativeIncludeDirectory Include="$(NativeSdkRoot)/include" />
+      <NativeLibrary Include="$(NativeSdkRoot)/lib*/libwebgpu_dawn.a" />
+      <NativeCompileOption Include="-O2" Condition="'$(Configuration)' == 'Release'" />
+      <NativeCompileOption Include="-g" Condition="'$(Configuration)' == 'Debug'" />
+    </ItemGroup>
+    <ItemGroup>
+      <NativeSource Include="$(NativeIntermediateDirectory)/NativeExports.cpp" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_DxcRuntime->'$(PkgMicrosoft_Direct3D_DXC)/build/native/bin/$(RuntimeIdentifier.Substring(4))/%(Identity)')"
+          DestinationFolder="$(NativeOutputDirectory)" SkipUnchangedFiles="true" />
+    <Copy Condition="$([MSBuild]::IsOSPlatform('Windows'))" SourceFiles="$(PkgMicrosoft_Direct3D_DXC)/LICENSE-LLVM.txt"
+          DestinationFiles="$(NativeOutputDirectory)/LICENSE.dxc" SkipUnchangedFiles="true" />
     <NativeBuildTask Sources="@(NativeSource)" RuntimeIdentifier="$(RuntimeIdentifier)"
                      OutputFile="$(NativeOutputFile)" IntermediateDirectory="$(NativeIntermediateDirectory)"
                      IncludeDirectories="@(NativeIncludeDirectory)" Libraries="@(NativeLibrary)"
                      CompileOptions="@(NativeCompileOption)" LinkOptions="@(NativeLinkOption)"
-                     DefinitionFile="$([MSBuild]::NormalizePath('$(NativeIntermediateDirectory)\Native.def'))" />
-    <WriteLinesToFile File="$(NativeOutputDirectory)\native-release.txt" Lines="$(NativeRevision)" Overwrite="true"
-                      WriteOnlyWhenDifferent="true" />
+                     DefinitionFile="$([MSBuild]::NormalizePath('$(NativeIntermediateDirectory)/Native.def'))" />
   </Target>
 
-  <Target Name="Clean">
+  <Target Name="CollectNativeBinaries">
+    <ResolveNativeReleaseTask ReleaseTag="$(DawnTag)"
+        MetadataFile="$([MSBuild]::NormalizePath('$(NativeArtifactsDirectory)', '$(DawnTag).json'))">
+      <Output TaskParameter="Revision" PropertyName="NativeRevision" />
+      <Output TaskParameter="HeaderAsset" ItemName="_NativeHeaderAsset" />
+    </ResolveNativeReleaseTask>
+    <PropertyGroup>
+      <NativeRuntimeDirectory Condition="'$(NativeRuntimeDirectory)' == ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseOutputPath)', 'dawn-runtimes'))</NativeRuntimeDirectory>
+      <NativeHeaderRoot>$(NativeReleaseDirectory)/headers</NativeHeaderRoot>
+      <_NativeHeaderArchive>$(NativeReleaseDirectory)/@(_NativeHeaderAsset)</_NativeHeaderArchive>
+    </PropertyGroup>
+    <DownloadNativeAssetTask SourceUrl="%(_NativeHeaderAsset.Url)" Digest="%(_NativeHeaderAsset.Digest)"
+                             DestinationFile="$(_NativeHeaderArchive)" />
+    <ExtractNativeArchiveTask ArchiveFile="$(_NativeHeaderArchive)" DestinationDirectory="$(NativeHeaderRoot)"
+                              RequiredFiles="include/webgpu/webgpu.h;include/dawn/webgpu.h;include/dawn/dawn_version.h" />
+    <DownloadFile SourceUrl="https://raw.githubusercontent.com/google/dawn/$(NativeRevision)/LICENSE"
+                  DestinationFolder="$(NativeReleaseDirectory)" DestinationFileName="LICENSE.dawn"
+                  Condition="!Exists('$(NativeReleaseDirectory)/LICENSE.dawn')" />
     <ItemGroup>
-      <_NativeCache Include="$(NativeIntermediateDirectory)\*.obj;$(NativeIntermediateDirectory)\*.o;
-                             $(NativeIntermediateDirectory)\*.inputs;$(NativeIntermediateDirectory)\*.d;
-                             $(NativeIntermediateDirectory)\*.pdb" />
+      <TfmSpecificPackageFile Include="$(NativeReleaseDirectory)/LICENSE.dawn" PackagePath="licenses/" />
+      <_DawnRid Include="$(NativeRuntimeIdentifiers)" />
+      <_NativeRuntime Include="@(_DawnRid->Distinct())">
+        <Library Condition="$([System.String]::Copy('%(Identity)').StartsWith('win-'))">wgpu_native.dll</Library>
+        <Library Condition="$([System.String]::Copy('%(Identity)').StartsWith('linux-'))">libwgpu_native.so</Library>
+        <Library Condition="$([System.String]::Copy('%(Identity)').StartsWith('osx-'))">libwgpu_native.dylib</Library>
+      </_NativeRuntime>
+      <_WindowsRuntime Include="@(_NativeRuntime->WithMetadataValue('Library', 'wgpu_native.dll'))" />
+      <TfmSpecificPackageFile Include="$(NativeHeaderRoot)/include/webgpu/webgpu.h" PackagePath="include/webgpu/webgpu.h" />
+      <TfmSpecificPackageFile Include="$(NativeHeaderRoot)/include/dawn/webgpu.h;$(NativeHeaderRoot)/include/dawn/dawn_version.h" PackagePath="include/dawn/" />
+      <TfmSpecificPackageFile Include="$(NativeRuntimeDirectory)/%(_NativeRuntime.Identity)/native/%(_NativeRuntime.Library)" PackagePath="runtimes/%(_NativeRuntime.Identity)/native/" />
     </ItemGroup>
-    <Delete Files="@(_NativeCache);$(NativeOutputFile);$(NativeOutputFile).inputs;
-                   $(NativeOutputDirectory)\$([System.IO.Path]::GetFileNameWithoutExtension('$(NativeOutputFile)')).pdb" />
+    <ItemGroup Condition="'@(_WindowsRuntime)' != ''">
+      <TfmSpecificPackageFile Include="$(NativeRuntimeDirectory)/%(_WindowsRuntime.Identity)/native/dxcompiler.dll;$(NativeRuntimeDirectory)/%(_WindowsRuntime.Identity)/native/dxil.dll;$(NativeRuntimeDirectory)/%(_WindowsRuntime.Identity)/native/LICENSE.dxc"
+                              PackagePath="runtimes/%(_WindowsRuntime.Identity)/native/" />
+      <TfmSpecificPackageFile Include="$(NativeRuntimeDirectory)/%(_WindowsRuntime.Identity)/native/wgpu_native.lib" PackagePath="build/native/lib/%(_WindowsRuntime.Identity)/" />
+    </ItemGroup>
   </Target>
-
-  <Target Name="Rebuild" DependsOnTargets="Clean;Build" />
 </Project>

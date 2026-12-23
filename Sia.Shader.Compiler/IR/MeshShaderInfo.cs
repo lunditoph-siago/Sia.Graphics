@@ -13,7 +13,7 @@ internal sealed record MeshShaderInfo(GlobalVariable Variable, ShaderType.Struct
             throw Error("Mesh output must be a workgroup structure.");
         int Member(string builtin)
         {
-            int[] indices = structure.Members.Select((m, i) => (m, i)).Where(p => p.m.Binding == new IoBinding(Builtin: builtin)).Select(p => p.i).ToArray();
+            var indices = structure.Members.Select((m, i) => (m, i)).Where(p => p.m.Binding == new IoBinding(Builtin: builtin)).Select(p => p.i).ToArray();
             if (indices.Length != 1) throw Error("Mesh output requires exactly one " + builtin + " member.");
             return indices[0];
         }
@@ -27,7 +27,7 @@ internal sealed record MeshShaderInfo(GlobalVariable Variable, ShaderType.Struct
         var primitive = (ShaderType.Structure)primitives.Element;
         var indices = primitive.Members.Where(m => m.Binding?.Builtin is "point_index" or "line_indices" or "triangle_indices").ToArray();
         if (indices.Length != 1) throw Error("Mesh primitive output requires exactly one index builtin.");
-        uint topology = indices[0].Binding!.Builtin switch { "point_index" => 27u, "line_indices" => 5269u, _ => 5298u };
+        var topology = indices[0].Binding!.Builtin switch { "point_index" => 27u, "line_indices" => 5269u, _ => 5298u };
         ShaderType expected = topology == 27 ? ShaderType.U32 : new ShaderType.Vector(topology == 5269 ? 2 : 3, ShaderType.U32);
         if (indices[0].Type != expected) throw Error("Mesh primitive index has the wrong type.");
         return new(variable, structure, v, p, vc, pc, vertices, primitives, topology);

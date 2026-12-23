@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Sia.Shader.Compiler.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <DxcBin>$(PkgMicrosoft_Direct3D_DXC)/build/native/bin/$(NETCoreSdkRuntimeIdentifier.Replace('win-', ''))</DxcBin>
+  </PropertyGroup>
+
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <PackageReference Include="Microsoft.Direct3D.DXC" Version="[1.9.2602.17]"
+                      GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all" />
+    <Content Include="$(DxcBin)/dxc.exe;$(DxcBin)/dxcompiler.dll;$(DxcBin)/dxil.dll"
+             Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

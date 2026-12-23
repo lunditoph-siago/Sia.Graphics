@@ -4,20 +4,20 @@ namespace Sia.Shader.Compiler.Translation.Legalization;
 
 internal sealed class StructuredHelperInliner
 {
-    private readonly Dictionary<string, ShaderFunction> helpers;
-    private readonly HashSet<string> names = new(StringComparer.Ordinal);
-    private readonly HashSet<string> expanding = new(StringComparer.Ordinal);
-    private readonly IReadOnlyList<DiagnosticFilter> moduleFilters;
-    private int next;
+    private readonly Dictionary<string, ShaderFunction> _helpers;
+    private readonly HashSet<string> _names = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _expanding = new(StringComparer.Ordinal);
+    private readonly IReadOnlyList<DiagnosticFilter> _moduleFilters;
+    private int _next;
     private StructuredHelperInliner(Module module, Func<ShaderFunction, bool> select, IReadOnlySet<string>? rewriteFunctions = null)
     {
-        moduleFilters = module.DiagnosticFilters;
-        helpers = module.Functions.Where(select).ToDictionary(f => f.Name, StringComparer.Ordinal);
+        _moduleFilters = module.DiagnosticFilters;
+        _helpers = module.Functions.Where(select).ToDictionary(f => f.Name, StringComparer.Ordinal);
         foreach (var name in module.Constants.Select(c => c.Name).Concat(module.Globals.Select(g => g.Name))
-            .Concat(module.Structures.Select(s => s.Name)).Concat(module.Functions.Select(f => f.Name))) names.Add(name);
+            .Concat(module.Structures.Select(s => s.Name)).Concat(module.Functions.Select(f => f.Name))) _names.Add(name);
         foreach (var f in module.Functions) {
-            foreach (var a in f.Arguments) names.Add(a.Name);
-            if (rewriteFunctions is null || rewriteFunctions.Contains(f.Name) || helpers.ContainsKey(f.Name)) Reserve(f.Body);
+            foreach (var a in f.Arguments) _names.Add(a.Name);
+            if (rewriteFunctions is null || rewriteFunctions.Contains(f.Name) || _helpers.ContainsKey(f.Name)) Reserve(f.Body);
         }
     }
 
@@ -31,9 +31,9 @@ internal sealed class StructuredHelperInliner
         IReadOnlySet<string>? rewriteFunctions = null)
     {
         var pass = new StructuredHelperInliner(module, select, rewriteFunctions);
-        if (pass.helpers.Count == 0) return module;
+        if (pass._helpers.Count == 0) return module;
         var output = module.WithFunctions([]);
-        foreach (var f in module.Functions.Where(f => !pass.helpers.ContainsKey(f.Name))) {
+        foreach (var f in module.Functions.Where(f => !pass._helpers.ContainsKey(f.Name))) {
             if (rewriteFunctions is not null && !rewriteFunctions.Contains(f.Name)) { output.Functions.Add(f); continue; }
             var copy = new ShaderFunction(f.Name) {
                 Stage = f.Stage, ReturnType = f.ReturnType, ReturnBinding = f.ReturnBinding,
@@ -46,12 +46,12 @@ internal sealed class StructuredHelperInliner
         return output;
     }
     private ShaderException Error(string message) => new(DiagnosticStage.Validation, message);
-    private string Fresh() { string name; do name = "sia_inline_" + next++; while (!names.Add(name)); return name; }
+    private string Fresh() { string name; do name = "sia_inline_" + _next++; while (!_names.Add(name)); return name; }
     private void Reserve(Block body)
     {
         foreach (var s in body.Statements)
             switch (s) {
-                case Statement.Declare d: names.Add(d.Name); break;
+                case Statement.Declare d: _names.Add(d.Name); break;
                 case Statement.Nested n: Reserve(n.Body); break;
                 case Statement.If i: Reserve(i.Accept); Reserve(i.Reject); break;
                 case Statement.Loop l: Reserve(l.Body); Reserve(l.Continuing); break;
@@ -62,16 +62,16 @@ internal sealed class StructuredHelperInliner
     {
         public bool Rename { get; } = rename;
         public Expression.Reference? ReturnValue, Returned;
-        private readonly Stack<Dictionary<string, string>> scopes = new();
-        private readonly Stack<IReadOnlyList<DiagnosticFilter>> diagnosticScopes = [];
-        public void PushDiagnostics(IReadOnlyList<DiagnosticFilter> filters) => diagnosticScopes.Push(filters);
-        public void PopDiagnostics() => diagnosticScopes.Pop();
-        public DiagnosticSeverity Severity(DiagnosticFilter filter) => diagnosticScopes.SelectMany(s => s).Concat(functionFilters).Concat(moduleFilters)
+        private readonly Stack<Dictionary<string, string>> _scopes = new();
+        private readonly Stack<IReadOnlyList<DiagnosticFilter>> _diagnosticScopes = [];
+        public void PushDiagnostics(IReadOnlyList<DiagnosticFilter> filters) => _diagnosticScopes.Push(filters);
+        public void PopDiagnostics() => _diagnosticScopes.Pop();
+        public DiagnosticSeverity Severity(DiagnosticFilter filter) => _diagnosticScopes.SelectMany(s => s).Concat(functionFilters).Concat(moduleFilters)
             .FirstOrDefault(f => f.Namespace == filter.Namespace && f.Rule == filter.Rule)?.Severity ?? DiagnosticSeverity.Error;
-        public void Push() => scopes.Push(new(StringComparer.Ordinal));
-        public void Pop() => scopes.Pop();
-        public void Add(string old, string name) => scopes.Peek().Add(old, name);
-        public string Name(string name) { foreach (var scope in scopes) if (scope.TryGetValue(name, out string? result)) return result; return name; }
+        public void Push() => _scopes.Push(new(StringComparer.Ordinal));
+        public void Pop() => _scopes.Pop();
+        public void Add(string old, string name) => _scopes.Peek().Add(old, name);
+        public string Name(string name) { foreach (var scope in _scopes) if (scope.TryGetValue(name, out var result)) return result; return name; }
     }
     private static bool HasReturn(Statement s) => s switch {
         Statement.Return => true,
@@ -84,17 +84,17 @@ internal sealed class StructuredHelperInliner
     private static Expression.Reference Place(string name, ShaderType type) => new(name, new ShaderType.Pointer(type, AddressSpace.Function));
     private Expression Capture(Expression value, Block prelude)
     {
-        string name = Fresh(); prelude.Statements.Add(new Statement.Declare(name, value.Type, value, false));
+        var name = Fresh(); prelude.Statements.Add(new Statement.Declare(name, value.Type, value, false));
         return new Expression.Reference(name, value.Type);
     }
     private Expression CapturePlace(Expression place, Block prelude)
     {
         if (place is Expression.Access access && access.Base.Type is ShaderType.Pointer { Base: ShaderType.Vector }) {
-            Expression vector = CapturePlace(access.Base, prelude);
-            Expression index = Capture(access.Index, prelude);
+            var vector = CapturePlace(access.Base, prelude);
+            var index = Capture(access.Index, prelude);
             return access with { Base = vector, Index = index };
         }
-        ShaderType pointer = place.Type is ShaderType.Pointer ? place.Type : new ShaderType.Pointer(place.Type, AddressSpace.Function);
+        var pointer = place.Type is ShaderType.Pointer ? place.Type : new ShaderType.Pointer(place.Type, AddressSpace.Function);
         var address = Capture(new Expression.Unary("&", place, pointer), prelude);
         return new Expression.Unary("*", address, pointer);
     }
@@ -107,11 +107,11 @@ internal sealed class StructuredHelperInliner
             Expression E(Expression e) => Expr(e, context, output);
             switch (statement) {
                 case Statement.Declare d:
-                    Expression? initializer = d.Initializer is null ? null : E(d.Initializer);
-                    string name = context.Rename ? Fresh() : d.Name; context.Add(d.Name, name);
+                    var initializer = d.Initializer is null ? null : E(d.Initializer);
+                    var name = context.Rename ? Fresh() : d.Name; context.Add(d.Name, name);
                     mapped = d with { Name = name, Initializer = initializer }; break;
                 case Statement.Store s:
-                    Expression target = E(s.Target); var valuePrelude = new Block(); Expression value = Expr(s.Value, context, valuePrelude);
+                    var target = E(s.Target); var valuePrelude = new Block(); var value = Expr(s.Value, context, valuePrelude);
                     if (valuePrelude.Statements.Count != 0) target = CapturePlace(target, output);
                     output.Statements.AddRange(valuePrelude.Statements); mapped = s with { Target = target, Value = value }; break;
                 case Statement.Evaluate e:
@@ -123,9 +123,9 @@ internal sealed class StructuredHelperInliner
                     mapped = new Statement.Switch(E(sw.Selector), sw.Cases.Select(c => c with { Body = Body(c.Body, context) }).ToArray()); break;
                 case Statement.Loop l:
                     context.PushDiagnostics(l.Body.DiagnosticFilters);
-                    context.Push(); Block body = Body(l.Body, context, false); context.Push(); Block tail = Body(l.Continuing, context, false);
+                    context.Push(); var body = Body(l.Body, context, false); context.Push(); var tail = Body(l.Continuing, context, false);
                     context.PushDiagnostics(l.Continuing.DiagnosticFilters);
-                    Expression? breakIf = l.BreakIf is null ? null : Expr(l.BreakIf, context, tail);
+                    var breakIf = l.BreakIf is null ? null : Expr(l.BreakIf, context, tail);
                     context.PopDiagnostics(); context.Pop(); context.Pop(); context.PopDiagnostics(); mapped = new Statement.Loop(body, tail, breakIf); break;
                 case Statement.Return r when context.Returned is not null:
                     if (r.Value is not null) output.Statements.Add(new Statement.Store(context.ReturnValue!, E(r.Value)));
@@ -146,25 +146,25 @@ internal sealed class StructuredHelperInliner
     }
     private Expression Inline(Expression.Call call, Expression[] args, Block prelude, Context caller)
     {
-        var f = helpers[call.Function];
-        if (!expanding.Add(f.Name)) throw Error("Recursive pointer helper calls cannot be inlined.");
+        var f = _helpers[call.Function];
+        if (!_expanding.Add(f.Name)) throw Error("Recursive pointer helper calls cannot be inlined.");
         if (f.Stage is not null || args.Length != f.Arguments.Count) throw Error("Invalid pointer helper call.");
-        var context = new Context(true, f.DiagnosticFilters, moduleFilters); context.Push(); context.PushDiagnostics(f.Body.DiagnosticFilters);
+        var context = new Context(true, f.DiagnosticFilters, _moduleFilters); context.Push(); context.PushDiagnostics(f.Body.DiagnosticFilters);
         var body = new Block();
         var defaults = new[] { new DiagnosticFilter(DiagnosticSeverity.Error, "derivative_uniformity"), new DiagnosticFilter(DiagnosticSeverity.Error, "subgroup_uniformity") };
-        foreach (var filter in f.Body.DiagnosticFilters.Concat(f.DiagnosticFilters).Concat(moduleFilters).Concat(defaults).DistinctBy(f => (f.Namespace, f.Rule)))
+        foreach (var filter in f.Body.DiagnosticFilters.Concat(f.DiagnosticFilters).Concat(_moduleFilters).Concat(defaults).DistinctBy(f => (f.Namespace, f.Rule)))
             if (caller.Severity(filter) != filter.Severity || f.Body.DiagnosticFilters.Concat(f.DiagnosticFilters).Any(f => f.Namespace == filter.Namespace && f.Rule == filter.Rule))
                 body.DiagnosticFilters.Add(filter);
-        for (int i = 0; i < args.Length; i++) {
-            string name = Fresh(); context.Add(f.Arguments[i].Name, name);
+        for (var i = 0; i < args.Length; i++) {
+            var name = Fresh(); context.Add(f.Arguments[i].Name, name);
             body.Statements.Add(new Statement.Declare(name, args[i].Type, args[i], false));
         }
         Expression.Reference? result = null;
         if (f.ReturnType is not ShaderType.Void) {
-            string name = Fresh(); result = Place(name, f.ReturnType);
+            var name = Fresh(); result = Place(name, f.ReturnType);
             prelude.Statements.Add(new Statement.Declare(name, f.ReturnType, null));
         }
-        bool tailOnly = !f.Body.Statements.Take(System.Math.Max(0, f.Body.Statements.Count - 1)).Any(HasReturn)
+        var tailOnly = !f.Body.Statements.Take(System.Math.Max(0, f.Body.Statements.Count - 1)).Any(HasReturn)
             && (f.Body.Statements.LastOrDefault() is Statement.Return || !f.Body.Statements.Any(HasReturn));
         if (tailOnly) {
             var prefix = new Block(); prefix.Statements.AddRange(f.Body.Statements.Where((s, i) => i != f.Body.Statements.Count - 1 || s is not Statement.Return));
@@ -174,19 +174,19 @@ internal sealed class StructuredHelperInliner
             prelude.Statements.Add(new Statement.Nested(body));
         }
         else {
-            string name = Fresh(); context.Returned = Place(name, ShaderType.Bool); context.ReturnValue = result;
+            var name = Fresh(); context.Returned = Place(name, ShaderType.Bool); context.ReturnValue = result;
             body.Statements.Add(new Statement.Declare(name, ShaderType.Bool, Expression.Bool(false)));
             var region = Body(f.Body, context, false); region.Statements.Add(new Statement.Break());
             body.Statements.Add(new Statement.Switch(Expression.U32(0), [new([], true, region)]));
             prelude.Statements.Add(new Statement.Nested(body));
         }
-        context.PopDiagnostics(); context.Pop(); expanding.Remove(f.Name);
+        context.PopDiagnostics(); context.Pop(); _expanding.Remove(f.Name);
         return result is null ? new Expression.Construct(new ShaderType.Void(), []) : new Expression.Load(result);
     }
     private Expression[] Values(IReadOnlyList<Expression> values, Context context, Block prelude, bool freeze = false)
     {
         var items = values.Select(e => { var p = new Block(); return (Value: Expr(e, context, p), Prelude: p); }).ToArray();
-        bool capture = freeze || items.Any(i => i.Prelude.Statements.Count != 0);
+        var capture = freeze || items.Any(i => i.Prelude.Statements.Count != 0);
         return items.Select(item => { prelude.Statements.AddRange(item.Prelude.Statements); return capture ? Capture(item.Value, prelude) : item.Value; }).ToArray();
     }
     private Expression Expr(Expression input, Context context, Block prelude)
@@ -203,14 +203,14 @@ internal sealed class StructuredHelperInliner
             case Expression.Swizzle s: result = s with { Vector = E(s.Vector) }; break;
             case Expression.Construct c: result = c with { Components = Values(c.Components, context, prelude) }; break;
             case Expression.Call c:
-                bool inline = c.Binding == CallBinding.Function && helpers.ContainsKey(c.Function);
+                var inline = c.Binding == CallBinding.Function && _helpers.ContainsKey(c.Function);
                 var args = Values(c.Arguments, context, prelude, inline);
                 result = inline ? Inline(c, args, prelude, context) : c with { Arguments = args }; break;
             case Expression.Binary b: {
                     var left = E(b.Left); var rightPrelude = new Block(); var right = Expr(b.Right, context, rightPrelude);
                     if (rightPrelude.Statements.Count == 0) { result = b with { Left = left, Right = right }; break; }
                     if (b.Operator is "&&" or "||") {
-                        string name = Fresh(); var place = Place(name, ShaderType.Bool);
+                        var name = Fresh(); var place = Place(name, ShaderType.Bool);
                         prelude.Statements.Add(new Statement.Declare(name, ShaderType.Bool, left));
                         rightPrelude.Statements.Add(new Statement.Store(place, right));
                         prelude.Statements.Add(new Statement.If(b.Operator == "&&" ? new Expression.Load(place) : new Expression.Unary("!", new Expression.Load(place), ShaderType.Bool), rightPrelude, new()));
@@ -220,7 +220,7 @@ internal sealed class StructuredHelperInliner
                     break;
                 }
             case Expression.Access a: {
-                    Expression parent = E(a.Base); var indexPrelude = new Block(); var index = Expr(a.Index, context, indexPrelude);
+                    var parent = E(a.Base); var indexPrelude = new Block(); var index = Expr(a.Index, context, indexPrelude);
                     if (indexPrelude.Statements.Count != 0) parent = parent.Type is ShaderType.Pointer ? CapturePlace(parent, prelude) : Capture(parent, prelude);
                     prelude.Statements.AddRange(indexPrelude.Statements); result = a with { Base = parent, Index = index }; break;
                 }

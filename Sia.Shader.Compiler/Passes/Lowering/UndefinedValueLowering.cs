@@ -10,7 +10,7 @@ internal static class UndefinedValueLowering
         if (!input.Blocks.SelectMany(b => b.Instructions).Any(i => i.Operation is ValueOperation.Undefined)) return input;
         var output = input.Copy();
         foreach (var block in output.Blocks)
-            for (int i = 0; i < block.Instructions.Count; i++)
+            for (var i = 0; i < block.Instructions.Count; i++)
                 if (block.Instructions[i].Operation is ValueOperation.Undefined)
                     block.Instructions[i] = block.Instructions[i] with { Operation = new ValueOperation.Construct([]) };
         return output;
@@ -19,7 +19,7 @@ internal static class UndefinedValueLowering
     internal static CanonicalModule Run(CanonicalModule input)
     {
         var known = new Dictionary<string, Expression>(StringComparer.Ordinal);
-        bool changed = false;
+        var changed = false;
         Expression Changed(Expression value) { changed = true; return value; }
         Expression Value(Expression value) => value switch {
             Expression.Undefined => Changed(new Expression.Construct(value.Type, []) { Span = value.Span }),

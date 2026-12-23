@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PackageId>Sia.Vulkan.Native</PackageId>
+    <Authors>Sieluna</Authors>
+    <RepositoryUrl>https://github.com/lunditoph-siago/Sia.Graphics</RepositoryUrl>
+    <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
+    <PackageDescription>Static Vulkan bindings with typed extension lookups.</PackageDescription>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Sia.Vulkan.Generators/Sia.Vulkan.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <Analyzer Include="$(NuGetPackageRoot)/clangsharp.interop/16.0.0/lib/netstandard2.0/ClangSharp.Interop.dll" />
+    <CompilerVisibleProperty Include="NuGetPackageRoot;VulkanWin32Surface" />
+    <AdditionalFiles Include="Input/Bindings.json;Input/*.h" />
+    <Content Include="Input/LICENSE.Vulkan-Headers.txt" PackagePath="/" />
+  </ItemGroup>
+</Project>

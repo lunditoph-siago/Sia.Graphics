@@ -69,10 +69,10 @@ internal static partial class PointerAliasAnalysis
         bool Written(int parameter) => summary.Writes.Contains(new(parameter));
         void Invalid() => throw new ShaderException(stage,
             $"Pointer alias violation in '{caller}': call '{called}' accesses overlapping root identifiers with a write.", span);
-        for (int i = 0; i < arguments.Length; i++) {
+        for (var i = 0; i < arguments.Length; i++) {
             if (!pointers[i]) continue;
             if (arguments[i].Count == 0) throw new ShaderException(stage, "Pointer argument root identity is not representable for WGSL alias analysis.", span);
-            for (int j = 0; j < i; j++)
+            for (var j = 0; j < i; j++)
                 if (arguments[i].Overlaps(arguments[j]) && (Written(i) || Written(j))) Invalid();
             foreach (var root in arguments[i].Where(r => r.Global is not null))
                 if (Written(i) && (summary.Reads.Contains(root) || summary.Writes.Contains(root))
@@ -85,21 +85,21 @@ internal static partial class PointerAliasAnalysis
     private sealed class Analysis(Module module, ShaderFunction function, Func<string, Summary> callee,
         Func<string, bool> userFunction, DiagnosticStage stage)
     {
-        private readonly Dictionary<string, Binding> names = new(StringComparer.Ordinal);
-        private readonly HashSet<string> globals = module.Globals.Where(g => g.Space != AddressSpace.Handle).Select(g => g.Name).ToHashSet(StringComparer.Ordinal);
-        private readonly HashSet<Root> reads = []; private readonly HashSet<Root> writes = [];
-        private int local;
+        private readonly Dictionary<string, Binding> _names = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _globals = module.Globals.Where(g => g.Space != AddressSpace.Handle).Select(g => g.Name).ToHashSet(StringComparer.Ordinal);
+        private readonly HashSet<Root> _reads = []; private readonly HashSet<Root> _writes = [];
+        private int _local;
         public Summary Run()
         {
-            for (int i = 0; i < function.Arguments.Count; i++) {
+            for (var i = 0; i < function.Arguments.Count; i++) {
                 var argument = function.Arguments[i];
-                names.Add(argument.Name, new(argument.Type is ShaderType.Pointer ? [new(i)] : [], false));
+                _names.Add(argument.Name, new(argument.Type is ShaderType.Pointer ? [new(i)] : [], false));
             }
             Body(function.Body);
-            return new(reads.Where(r => r.Local == 0).ToHashSet(), writes.Where(r => r.Local == 0).ToHashSet());
+            return new(_reads.Where(r => r.Local == 0).ToHashSet(), _writes.Where(r => r.Local == 0).ToHashSet());
         }
         private HashSet<Root> Origins(Expression expression) => expression switch {
-            Expression.Reference r => names.TryGetValue(r.Name, out var binding) ? binding.Roots : globals.Contains(r.Name) ? [new(Global: r.Name)] : [],
+            Expression.Reference r => _names.TryGetValue(r.Name, out var binding) ? binding.Roots : _globals.Contains(r.Name) ? [new(Global: r.Name)] : [],
             Expression.Unary { Operator: "&" or "*" } u => Origins(u.Operand),
             Expression.Load l when l.Type is ShaderType.Pointer => Origins(l.Pointer),
             Expression.Access a => Origins(a.Base),
@@ -109,7 +109,7 @@ internal static partial class PointerAliasAnalysis
             _ => []
         };
         private bool Place(Expression expression) => expression switch {
-            Expression.Reference r => names.TryGetValue(r.Name, out var binding) ? binding.Place : globals.Contains(r.Name),
+            Expression.Reference r => _names.TryGetValue(r.Name, out var binding) ? binding.Place : _globals.Contains(r.Name),
             Expression.Unary { Operator: "*" } => true,
             Expression.Access a => a.Base.Type is ShaderType.Pointer || Place(a.Base),
             Expression.Member m => m.Base.Type is ShaderType.Pointer || Place(m.Base),
@@ -131,8 +131,8 @@ internal static partial class PointerAliasAnalysis
         {
             switch (expression) {
                 case Expression.Reference r:
-                    if (r.Type is not ShaderType.Pointer && Place(r)) reads.UnionWith(Origins(r)); break;
-                case Expression.Load l: Address(l.Pointer); reads.UnionWith(Origins(l.Pointer)); break;
+                    if (r.Type is not ShaderType.Pointer && Place(r)) _reads.UnionWith(Origins(r)); break;
+                case Expression.Load l: Address(l.Pointer); _reads.UnionWith(Origins(l.Pointer)); break;
                 case Expression.Unary { Operator: "&" or "*" } u: Address(u); break;
                 case Expression.Unary u: Value(u.Operand); break;
                 case Expression.Binary b: Value(b.Left); Value(b.Right); break;
@@ -140,7 +140,7 @@ internal static partial class PointerAliasAnalysis
                 case Expression.Convert c: Value(c.Operand); break;
                 case Expression.Construct c: foreach (var part in c.Components) Value(part); break;
                 case Expression.Access or Expression.Member or Expression.Swizzle when Place(expression):
-                    Address(expression); if (expression.Type is not ShaderType.Pointer) reads.UnionWith(Origins(expression)); break;
+                    Address(expression); if (expression.Type is not ShaderType.Pointer) _reads.UnionWith(Origins(expression)); break;
                 case Expression.Access a: Value(a.Base); Value(a.Index); break;
                 case Expression.Member m: Value(m.Base); break;
                 case Expression.Swizzle s: Value(s.Vector); break;
@@ -150,7 +150,7 @@ internal static partial class PointerAliasAnalysis
         private void Call(Expression.Call call)
         {
             var arguments = new HashSet<Root>[call.Arguments.Count];
-            for (int i = 0; i < arguments.Length; i++) {
+            for (var i = 0; i < arguments.Length; i++) {
                 var argument = call.Arguments[i];
                 if (argument.Type is ShaderType.Pointer) { Address(argument); arguments[i] = Origins(argument); }
                 else { Value(argument); arguments[i] = []; }
@@ -158,37 +158,37 @@ internal static partial class PointerAliasAnalysis
             if (call.Binding == CallBinding.Builtin) {
                 var effects = PointerEffects(call.Function);
                 foreach (var roots in arguments) {
-                    if ((effects & ShaderEffects.ReadMemory) != 0) reads.UnionWith(roots);
-                    if ((effects & ShaderEffects.WriteMemory) != 0) writes.UnionWith(roots);
+                    if ((effects & ShaderEffects.ReadMemory) != 0) _reads.UnionWith(roots);
+                    if ((effects & ShaderEffects.WriteMemory) != 0) _writes.UnionWith(roots);
                 }
                 return;
             }
             if (!userFunction(call.Function)) throw new ShaderException(stage, "Unknown resolved function call.", call.Span);
             ApplyCall(function.Name, call.Function, call.Arguments.Select(a => a.Type is ShaderType.Pointer).ToArray(),
-                arguments, callee(call.Function), reads, writes, stage, call.Span);
+                arguments, callee(call.Function), _reads, _writes, stage, call.Span);
         }
         private void Body(Block body, bool scoped = true)
         {
-            var saved = names.ToArray();
+            var saved = _names.ToArray();
             foreach (var statement in body.Statements) {
                 switch (statement) {
                     case Statement.Declare d:
                         if (d.Initializer is { } initial) { if (d.Type is ShaderType.Pointer) Address(initial); else Value(initial); }
-                        names[d.Name] = new(d.Type is ShaderType.Pointer && d.Initializer is { } pointer ? Origins(pointer)
-                            : d.Mutable ? [new(Local: ++local)] : [], d.Mutable); break;
-                    case Statement.Store s: Address(s.Target); Value(s.Value); writes.UnionWith(Origins(s.Target)); break;
+                        _names[d.Name] = new(d.Type is ShaderType.Pointer && d.Initializer is { } pointer ? Origins(pointer)
+                            : d.Mutable ? [new(Local: ++_local)] : [], d.Mutable); break;
+                    case Statement.Store s: Address(s.Target); Value(s.Value); _writes.UnionWith(Origins(s.Target)); break;
                     case Statement.Evaluate e: Value(e.Value); break;
                     case Statement.Return { Value: { } value }: Value(value); break;
                     case Statement.Nested n: Body(n.Body); break;
                     case Statement.If i: Value(i.Condition); Body(i.Accept); Body(i.Reject); break;
                     case Statement.Switch s: Value(s.Selector); foreach (var arm in s.Cases) Body(arm.Body); break;
                     case Statement.Loop l:
-                        var before = names.ToArray(); Body(l.Body, false); Body(l.Continuing, false);
+                        var before = _names.ToArray(); Body(l.Body, false); Body(l.Continuing, false);
                         if (l.BreakIf is { } condition) Value(condition);
-                        names.Clear(); foreach (var pair in before) names.Add(pair.Key, pair.Value); break;
+                        _names.Clear(); foreach (var pair in before) _names.Add(pair.Key, pair.Value); break;
                 }
             }
-            if (scoped) { names.Clear(); foreach (var pair in saved) names.Add(pair.Key, pair.Value); }
+            if (scoped) { _names.Clear(); foreach (var pair in saved) _names.Add(pair.Key, pair.Value); }
         }
     }
 }

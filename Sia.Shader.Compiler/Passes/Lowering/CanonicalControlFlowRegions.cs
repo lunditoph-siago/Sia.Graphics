@@ -19,8 +19,8 @@ internal static class CanonicalControlFlowRegions
         var backedges = graph.Blocks.SelectMany(b => b.Terminator!.Edges.Where(e => dominance[b.Id].Contains(e.Target)).Select(e => (Source: b.Id, Target: e.Target))).ToHashSet();
         var degrees = graph.Blocks.ToDictionary(b => b.Id, _ => 0);
         foreach (var block in graph.Blocks) foreach (var edge in block.Terminator!.Edges) if (!backedges.Contains((block.Id, edge.Target))) degrees[edge.Target]++;
-        var pending = new Queue<int>(degrees.Where(p => p.Value == 0).Select(p => p.Key)); int count = 0;
-        while (pending.TryDequeue(out int id)) {
+        var pending = new Queue<int>(degrees.Where(p => p.Value == 0).Select(p => p.Key)); var count = 0;
+        while (pending.TryDequeue(out var id)) {
             count++;
             foreach (var edge in blocks[id].Terminator!.Edges) if (!backedges.Contains((id, edge.Target)) && --degrees[edge.Target] == 0) pending.Enqueue(edge.Target);
         }
@@ -28,8 +28,8 @@ internal static class CanonicalControlFlowRegions
         graph.Loops.Clear(); graph.SelectionMerges.Clear();
         var loops = new Dictionary<int, HashSet<int>>();
         foreach (var group in backedges.GroupBy(e => e.Target)) {
-            int header = group.Key; var nodes = new HashSet<int> { header }; var todo = new Stack<int>(group.Select(e => e.Source));
-            while (todo.TryPop(out int id)) if (nodes.Add(id)) foreach (var predecessor in predecessors[id]) todo.Push(predecessor.Block.Id);
+            var header = group.Key; var nodes = new HashSet<int> { header }; var todo = new Stack<int>(group.Select(e => e.Source));
+            while (todo.TryPop(out var id)) if (nodes.Add(id)) foreach (var predecessor in predecessors[id]) todo.Push(predecessor.Block.Id);
             var continuing = graph.Block();
             foreach (var parameter in blocks[header].Parameters) continuing.Parameters.Add(graph.Value(parameter.Type));
             continuing.Terminator = new ControlFlowTerminator.Branch(new(header, continuing.Parameters));
@@ -83,7 +83,7 @@ internal static class CanonicalControlFlowRegions
                     || block.Instructions.Any(i => i.Operation is ValueOperation.Local)) continue;
                 var common = new HashSet<int>(dominance[incoming[0].Block.Id]);
                 foreach (var predecessor in incoming.Skip(1)) common.IntersectWith(dominance[predecessor.Block.Id]);
-                int header = common.OrderByDescending(id => dominance[id].Count).First();
+                var header = common.OrderByDescending(id => dominance[id].Count).First();
                 if (postdominators[header].Contains(block.Id)) continue;
                 var definitions = block.Parameters.Concat(block.Instructions.Where(i => i.Result is not null).Select(i => i.Result!.Value)).Select(v => v.Id).ToHashSet();
                 if (graph.Blocks.Where(b => b.Id != block.Id).SelectMany(b => b.Instructions.SelectMany(i => i.Operation.Operands)
@@ -120,7 +120,7 @@ internal static class CanonicalControlFlowRegions
             changed = false;
             foreach (var (id, outgoing) in successors) if (outgoing.Any(terminating.Contains) && terminating.Add(id)) changed = true;
         } while (changed);
-        foreach (int id in scope.Where(id => !terminating.Contains(id))) successors[id] = [exit];
+        foreach (var id in scope.Where(id => !terminating.Contains(id))) successors[id] = [exit];
         successors.Add(exit, []);
         return ControlFlowAnalysis.IntersectDominators(scope.Append(exit).ToArray(), successors, exit);
     }

@@ -8,7 +8,6 @@
     <PackageId>Sia.WebGPU</PackageId>
     <PackageDescription>WebGPU commands, rendering, browser presentation and Sia integration.</PackageDescription>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <DefaultItemExcludes>$(DefaultItemExcludes);Example/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../Sia.Shader/Sia.Shader.csproj" />
+    <PackageReference Include="Sia.Math" Version="0.0.4" />
+  </ItemGroup>
+</Project>

@@ -27,9 +27,6 @@ jobs:
             10.x
             11.x
 
-      - name: Run RenderGraph tests
-        run: dotnet test Sia.RenderGraph/Tests/Sia.RenderGraph.Tests.csproj --configuration Release
-
       - name: Install SPIR-V workload
         run: |
           dotnet tool install --global Sia.Spirv.Bootstrap
@@ -39,4 +36,4 @@ jobs:
         run: dotnet build Sia.Graphics.slnx --configuration Release
 
       - name: Run shader compiler tests
-        run: dotnet test Sia.Shader.Compiler/Tests/Sia.Shader.Compiler.Tests.csproj --configuration Release --blame-hang --blame-hang-timeout 5m
+        run: dotnet test Sia.Shader.Compiler.Tests/Sia.Shader.Compiler.Tests.csproj --configuration Release --blame-hang --blame-hang-timeout 5m

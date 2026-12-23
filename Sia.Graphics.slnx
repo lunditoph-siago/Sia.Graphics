@@ -1,7 +1,10 @@
 <Solution>
   <Project Path="Sia.Shader/Sia.Shader.csproj" />
   <Project Path="Sia.Shader.Compiler/Sia.Shader.Compiler.csproj" />
+  <Project Path="Sia.Shader.Compiler/Tool/Sia.Shader.Compiler.Tool.csproj" />
   <Project Path="Sia.Graphics/Sia.Graphics.csproj" />
+  <Project Path="Sia.Graphics.Example/Sia.Graphics.Example.csproj" />
+  <Project Path="Sia.Graphics.Example/Kernels/Kernels.csproj" />
   <Project Path="Sia.RenderGraph/Sia.RenderGraph.csproj" />
   <Project Path="Sia.WebGPU/Sia.WebGPU.csproj" />
   <Project Path="Sia.WebGPU.Generators/Sia.WebGPU.Generators.csproj" />

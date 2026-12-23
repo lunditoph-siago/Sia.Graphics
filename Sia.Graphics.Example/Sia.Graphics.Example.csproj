@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+    <DefaultItemExcludes>$(DefaultItemExcludes);CornellBox/**;Kernels/**;wwwroot/**</DefaultItemExcludes>
+    <SiaShaderProject>Kernels/Kernels.csproj</SiaShaderProject>
+    <SiaShaderTargets Condition="!$([MSBuild]::IsOSPlatform('Windows'))">wgsl,spirv</SiaShaderTargets>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Sia.WebGPU/Sia.WebGPU.csproj" />
+    <ProjectReference Include="../Sia.Vulkan/Sia.Vulkan.csproj" />
+    <ProjectReference Include="../Sia.D3D12/Sia.D3D12.csproj" />
+    <PackageReference Include="Sia.GLFW" Version="0.0.8" />
+    <PackageReference Include="Sia.GLFW.Native" Version="0.0.8" />
+  </ItemGroup>
+
+  <Import Project="../Sia.Shader.Compiler/Tool/build/Sia.Shader.Compiler.targets" />
+</Project>

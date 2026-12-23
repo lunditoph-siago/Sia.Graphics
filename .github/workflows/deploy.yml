@@ -18,7 +18,7 @@ jobs:
     env:
       BUILD_CONFIG: Release
       SOLUTION: Sia.Graphics.slnx
-      EXAMPLES_PROJECT: Sia.WebGPU/Example/Sia.WebGPU.Example.Browser.csproj
+      EXAMPLES_PROJECT: Sia.Graphics.Example/Sia.Graphics.Example.Browser.csproj
       PUBLISH_OUTPUT: ${{ github.workspace }}/artifacts/examples
 
     steps:
@@ -29,11 +29,6 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.x
-
-      - name: Install SPIR-V workload
-        run: |
-          dotnet tool install --global Sia.Spirv.Bootstrap
-          dotnet spirv install
 
       - name: Restore WebAssembly workload
         run: dotnet workload restore "$EXAMPLES_PROJECT"

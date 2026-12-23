@@ -68,6 +68,18 @@ public static partial class RenderGraphHooks
         return order.Value;
     }
 
+    // Keep pipeline ownership across changes to the pass arguments and target size.
+    private static long UsePipelineOrder(ref Hooks hooks, RenderGraphRegistry graph)
+    {
+        var order = UsePassOrder(ref hooks, graph);
+        hooks.UseEffect(new PipelinePass(graph, order),
+            static (in PipelinePass pass) => pass,
+            static (in PipelinePass pass) => pass.Graph.ReleasePipeline(pass.Order));
+        return order;
+    }
+
+    private readonly record struct PipelinePass(RenderGraphRegistry Graph, long Order);
+
     public static void UseComputeRenderGraphPass(
         this ref Hooks hooks,
         RenderGraphDeclarations registry,

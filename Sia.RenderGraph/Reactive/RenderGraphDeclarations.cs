@@ -50,6 +50,10 @@ public abstract partial class RenderGraphDeclarations : IAddon, IDisposable
             CompilationCount++;
             return _graph;
         }
+        catch {
+            ReleaseResources();
+            throw;
+        }
         finally {
             _compiling = false;
         }
@@ -105,6 +109,8 @@ public abstract partial class RenderGraphDeclarations : IAddon, IDisposable
 
     protected abstract void OnDispose();
     protected abstract void Invalidate();
+    private protected virtual void ReleaseResources() => Invalidate();
+
     protected virtual void CheckMutable()
     {
         ThrowIfDisposed();

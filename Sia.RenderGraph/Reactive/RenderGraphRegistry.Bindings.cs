@@ -4,7 +4,7 @@ namespace Sia.Graphics.Reactive;
 
 public sealed partial class RenderGraphRegistry
 {
-    private PassBindings[] PrepareBindings(CompiledRenderGraph graph)
+    private Func<RenderGraphRegistry, RenderGraphPassHandler>[] CollectHandlers(CompiledRenderGraph graph)
     {
         var prepare = new Func<RenderGraphRegistry, RenderGraphPassHandler>[graph.Passes.Count];
         foreach (var (key, handler) in _handlers) {
@@ -25,7 +25,13 @@ public sealed partial class RenderGraphRegistry
             if (!_importedTextures.ContainsKey(key))
                 throw new InvalidOperationException($"Texture '{key}' is not an import.");
         }
+        return prepare;
+    }
+
+    private PassBindings[] PrepareBindings(CompiledRenderGraph graph)
+    {
         try {
+            var prepare = CollectHandlers(graph);
             foreach (var (key, handle) in _bufferHandles) {
                 var resource = graph.GetBuffer(handle);
                 if (!resource.Lifetime.IsUsed) continue;
@@ -41,6 +47,7 @@ public sealed partial class RenderGraphRegistry
                 _boundBuffers[handle] = Buffer(key);
             }
             foreach (var (key, handle) in _textureHandles) {
+                if (handle == _frameHandle) continue;
                 var resource = graph.GetTexture(handle);
                 if (!resource.Lifetime.IsUsed) continue;
                 var desc = Describe(resource);
@@ -52,18 +59,26 @@ public sealed partial class RenderGraphRegistry
                 else if (!_ownedTextures.ContainsKey(key)) {
                     _ownedTextures.Add(key, Device.CreateTexture(desc));
                 }
-                _boundTextures[handle] = Texture(key);
+                var owner = resource.IsImported ? _texturesIn[key].Value : _ownedTextures[key];
+                _boundTextures[handle] = (owner.Id, owner.Desc);
             }
-            // Only live passes acquire pipelines, after resource formats are known and before Begin.
+            // Recount live users after culling and format resolution. Resizing preserves matching pipelines.
+            _passPipelines.Clear();
+            foreach (var pipeline in _pipelines.Values) pipeline.Users = 0;
             var handlers = new PassBindings[prepare.Length];
             foreach (var pass in graph.Passes) {
                 var index = pass.ExecutionIndex;
                 handlers[index] = new(this, pass, prepare[index](this));
             }
+            foreach (var pipeline in _pipelines.Values) {
+                if (pipeline.Users != 0) continue;
+                _pipelines.Remove(pipeline.Key);
+                pipeline.Owner.Dispose();
+            }
             return handlers;
         }
         catch {
-            Invalidate();
+            ReleaseResources();
             throw;
         }
     }

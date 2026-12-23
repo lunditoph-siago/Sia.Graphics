@@ -36,33 +36,39 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (id.Device != Id || !_textures.TryGetValue(id.Slot, out var owner) || id != owner.Id)
             throw new ArgumentException("The texture is stale or belongs to a different device.", nameof(id));
+        if (owner.Chain?.Submitted == true)
+            throw new InvalidOperationException("The frame has already been submitted.");
         return owner;
     }
 
-    private void ValidateTarget(in RenderTarget target)
+    private TextureOwner ValidateTarget(in RenderTarget target)
     {
-        var desc = Resolve(target.Color.Id).Desc;
+        var color = Resolve(target.Color.Id);
+        var desc = color.Desc;
         var range = target.Color.Range;
         if (!desc.Usage.HasFlag(TextureUsage.Attachment) || desc.Format == Format.Depth32Float
             || range.Aspect != Aspect.Color || range.LayerCount != 1 || range.MipCount != 1
             || range.FirstLayer >= desc.Layers || range.FirstMip >= desc.Mips
             || !Enum.IsDefined(target.Load) || !Enum.IsDefined(target.Store))
             throw new ArgumentException("Expected a single color attachment.", nameof(target));
+        return color;
     }
 
     private sealed class TextureOwner(GraphicsDevice<TBuffer, TCommands, TTexture> device,
-        TextureId id, TextureDesc desc, TTexture texture) : ITextureOwner
+        TextureId id, TextureDesc desc, TTexture texture, SwapChainBase? chain = null) : ITextureOwner
     {
-        public TextureId Id => id;
-        public TextureDesc Desc => desc;
-        public TTexture Texture => texture;
+        public TextureId Id { get; set; } = id;
+        public TextureDesc Desc { get; set; } = desc;
+        public TTexture Texture { get; set; } = texture;
+        public SwapChainBase? Chain => chain;
 
         public void Dispose()
         {
-            if (device._disposed || !device._textures.ContainsKey(id.Slot)) return;
+            if (chain != null) throw new InvalidOperationException("The swap chain owns this image.");
+            if (device._disposed || !device._textures.ContainsKey(Id.Slot)) return;
             device.CheckIdle();
-            device._textures.Remove(id.Slot);
-            device.Retire(() => device.DestroyTextureCore(texture));
+            device._textures.Remove(Id.Slot);
+            device.Retire(() => device.DestroyTextureCore(Texture));
         }
     }
 }

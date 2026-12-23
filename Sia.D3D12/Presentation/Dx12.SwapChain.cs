@@ -2,6 +2,12 @@ namespace Sia.D3D12;
 
 public static unsafe partial class Dx12
 {
+    public static void MakeWindowAssociation(ComPtr<IDXGIFactory4> factory, nint window, uint flags)
+    {
+        using var source = factory.Borrow();
+        Check(source.Pointer->MakeWindowAssociation(window, flags));
+    }
+
     public static ComPtr<IDXGISwapChain3> CreateSwapChainForHwnd(
         ComPtr<IDXGIFactory4> factory,
         ComPtr<ID3D12CommandQueue> queue,

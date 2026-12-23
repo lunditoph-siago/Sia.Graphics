@@ -49,6 +49,20 @@ public static unsafe partial class Dx12
         return CheckCompletion(point.Pointer);
     }
 
+    internal static void SetEventOnCompletion(ComPtr<ID3D12Fence> fence, ulong value, EventWaitHandle signal)
+    {
+        using var point = fence.Borrow();
+        var handle = signal.SafeWaitHandle;
+        var held = false;
+        try {
+            handle.DangerousAddRef(ref held);
+            Check(point.Pointer->SetEventOnCompletion(value, handle.DangerousGetHandle()));
+        }
+        finally {
+            if (held) handle.DangerousRelease();
+        }
+    }
+
     private static ulong CheckCompletion(ID3D12Fence* fence)
     {
         var value = fence->GetCompletedValue();

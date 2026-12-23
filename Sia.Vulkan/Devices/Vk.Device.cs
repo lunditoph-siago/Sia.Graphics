@@ -6,6 +6,10 @@ public static unsafe partial class Vk
         => CreateDevice(physicalDevice, queueFamilyIndex, default);
 
     public static VkDevice CreateDevice(VkPhysicalDevice physicalDevice, uint queueFamilyIndex, VkPhysicalDeviceFeatures features)
+        => CreateDevice(physicalDevice, queueFamilyIndex, features, false);
+
+    internal static VkDevice CreateDevice(VkPhysicalDevice physicalDevice, uint queueFamilyIndex,
+        VkPhysicalDeviceFeatures features, bool swapchain)
     {
         var priority = 1f;
         var queue = new VkDeviceQueueCreateInfo {
@@ -20,7 +24,13 @@ public static unsafe partial class Vk
             QueueCreateInfos = &queue,
             EnabledFeatures = &features
         };
-        return CreateDevice(physicalDevice, in info);
+        if (!swapchain) return CreateDevice(physicalDevice, in info);
+        fixed (byte* extension = "VK_KHR_swapchain"u8) {
+            var name = extension;
+            info.EnabledExtensionCount = 1;
+            info.EnabledExtensionNames = &name;
+            return CreateDevice(physicalDevice, in info);
+        }
     }
 
     public static VkDevice CreateDevice(VkPhysicalDevice physicalDevice, in VkDeviceCreateInfo info)

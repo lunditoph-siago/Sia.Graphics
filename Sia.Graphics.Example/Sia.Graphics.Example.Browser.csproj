@@ -14,6 +14,7 @@
     <IsPackable>false</IsPackable>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;CornellBox/**;Kernels/**</DefaultItemExcludes>
     <SiaShaderProject>Kernels/Kernels.csproj</SiaShaderProject>
+    <SiaShaderGraph>true</SiaShaderGraph>
     <SiaShaderTargets>wgsl</SiaShaderTargets>
   </PropertyGroup>
 

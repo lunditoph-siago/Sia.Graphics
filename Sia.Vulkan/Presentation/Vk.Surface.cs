@@ -17,6 +17,36 @@ public static unsafe partial class Vk
     }
 #endif
 
+    public static VkSurfaceKHR CreateXlibSurface(VkInstance instance, nint display, ulong window)
+    {
+        if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+        var create = VkUnsafe.GetCreateXlibSurfaceKHR(instance);
+        if (create == null) throw new NotSupportedException("VK_KHR_xlib_surface is unavailable.");
+        var info = new VkXlibSurfaceCreateInfoKHR {
+            SType = VkStructureType.VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR,
+            Dpy = display,
+            Window = checked((nuint)window)
+        };
+        VkSurfaceKHR surface;
+        Check(create(instance, &info, null, &surface));
+        return surface;
+    }
+
+    public static VkSurfaceKHR CreateWaylandSurface(VkInstance instance, nint display, nint window)
+    {
+        if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+        var create = VkUnsafe.GetCreateWaylandSurfaceKHR(instance);
+        if (create == null) throw new NotSupportedException("VK_KHR_wayland_surface is unavailable.");
+        var info = new VkWaylandSurfaceCreateInfoKHR {
+            SType = VkStructureType.VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
+            Display = display,
+            Surface = window
+        };
+        VkSurfaceKHR surface;
+        Check(create(instance, &info, null, &surface));
+        return surface;
+    }
+
     public static void DestroySurface(VkInstance instance, VkSurfaceKHR surface)
         => VkUnsafe.vkDestroySurfaceKHR(instance, surface, null);
 

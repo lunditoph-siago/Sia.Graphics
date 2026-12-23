@@ -4,10 +4,10 @@
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsPackable>false</IsPackable>
     <DefaultItemExcludes>$(DefaultItemExcludes);CornellBox/**;Kernels/**;wwwroot/**</DefaultItemExcludes>
     <SiaShaderProject>Kernels/Kernels.csproj</SiaShaderProject>
+    <SiaShaderGraph>true</SiaShaderGraph>
     <SiaShaderTargets Condition="!$([MSBuild]::IsOSPlatform('Windows'))">wgsl,spirv</SiaShaderTargets>
   </PropertyGroup>
 

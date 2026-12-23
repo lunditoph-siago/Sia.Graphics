@@ -1,39 +1,58 @@
-using System.Numerics;
+using Sia.Graphics.Reactive;
+using Sia.Reactive;
+using Sia.RenderGraph;
 
 namespace Sia.Graphics.Example;
 
-internal static class Scene
+internal sealed partial class Scene : IDisposable
 {
-    public const int Width = 960;
-    public const int Height = 540;
+    private static readonly RenderGraphTextureKey s_Surface = new("surface");
+    private readonly ISwapChain _chain;
+    private readonly IPipelineOwner<RenderPipeline<RenderArgs>>? _pipeline;
+    private readonly World? _world;
+    private ReactiveMount<TextureDesc>? _mount;
 
-    public static async Task<uint[]> RenderAsync(IGraphicsDevice device)
+    public Scene(ISwapChain chain, bool reactive)
     {
-        const int count = Width * Height;
-        const int bytes = count * sizeof(uint);
-        using var color = device.CreateTexture(new(Width, Height, 1, 1, Format.Rgba8Unorm,
-            TextureUsage.Attachment | TextureUsage.Sampled));
-        using var pixels = device.CreateBuffer(new(bytes, BufferUsage.Storage | BufferUsage.CopySrc));
-        using var staging = device.CreateBuffer(new(bytes, BufferUsage.CopyDst | BufferUsage.Readback));
-        using var sunset = device.CreateRenderPipeline(Shaders.Render, new(Format.Rgba8Unorm));
-        using var pack = device.CreateComputePipeline(Shaders.Pack);
-
-        Ticket ready;
-        using (var batch = device.Queue.Begin()) {
-            if (!batch.TryRender(out var render) || !batch.TryCompute(out var compute) || !batch.TryCopy(out var copy))
-                throw new NotSupportedException("The scene requires render, compute and copy commands.");
-
-            var target = new RenderTarget(new(color.Id, new(Aspect.Color, 0, 1, 0, 1)),
-                LoadOp.Clear, StoreOp.Store, Vector4.Zero);
-            render.Draw(target, sunset.Pipeline, new RenderArgs(Width, Height), new(3, 1, 0, 0));
-            compute.Dispatch(pack.Pipeline, new PackArgs(target.Color, pixels.Slice<uint>(), Width, count),
-                invocations: count);
-            copy.Copy(pixels.Slice<uint>(), staging.Slice<uint>());
-            ready = batch.Submit([]);
+        _chain = chain;
+        if (reactive) {
+            _world = new World();
+            _world.ConfigureRenderGraph(chain.Device);
         }
+        else {
+            _pipeline = chain.Device.CreateRenderPipeline(Shaders.Render, new(chain.Format));
+        }
+    }
 
-        var image = new uint[count];
-        await device.ReadAsync(staging.Slice<uint>(), image, ready);
-        return image;
+    public FrameStatus Draw(PixelSize size)
+        => _pipeline is { } pipeline
+            ? _chain.Draw(size, pipeline.Pipeline, static pixels => new RenderArgs(pixels.Width, pixels.Height), new(3, 1, 0, 0))
+            : _chain.RenderFrame(size, this, SubmitGraph);
+
+    private static Ticket SubmitGraph(Scene scene, scoped in SurfaceFrame frame)
+    {
+        var world = scene._world!;
+        var desc = frame.Desc;
+        if (scene._mount is not { } mount)
+            scene._mount = world.Mount(Declare, desc);
+        else if (mount.Props != desc)
+            mount.Update(desc);
+
+        return world.ExecuteRenderGraph(s_Surface, in frame);
+    }
+
+    private static ReactiveNode Declare(in TextureDesc target, ref Hooks hooks)
+    {
+        var graph = hooks.UseRenderGraph();
+        hooks.UseSurfaceTexture(graph, s_Surface, target);
+        hooks.UseRenderPass(graph, new("sunset"), Shaders.Render,
+            new RenderGraphArgs(target.Width, target.Height), s_Surface, new(3, 1, 0, 0));
+        return Sia.Reactive.Reactive.None;
+    }
+
+    public void Dispose()
+    {
+        _world?.Dispose();
+        _pipeline?.Dispose();
     }
 }

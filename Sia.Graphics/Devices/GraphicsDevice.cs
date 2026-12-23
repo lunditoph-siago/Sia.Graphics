@@ -30,6 +30,9 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
     protected abstract ValueTask ReadCoreAsync<T>(TBuffer buffer, ulong byteOffset, Memory<T> data, CancellationToken cancellation) where T : unmanaged;
     protected abstract void DisposeCore();
     protected virtual Task CompletionCore() => Task.CompletedTask;
+    protected virtual void PollCore() { }
+    protected virtual Task WaitCoreAsync(Task completion, CancellationToken cancellation)
+        => completion.WaitAsync(cancellation);
 
     public IBufferOwner CreateBuffer(in BufferDesc desc)
     {
@@ -80,6 +83,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         where T : unmanaged
     {
         CheckIdle();
+        if (IsLost) throw new DeviceLostException("Cannot upload to a lost device.");
         var view = destination.AsBytes();
         var owner = Validate(view, BufferUsage.CopyDst);
         if (owner.Desc.Usage.HasFlag(BufferUsage.Readback) || (ulong)source.Length != destination.Length)
@@ -95,11 +99,13 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         CheckIdle();
         var view = source.AsBytes();
         var owner = Validate(view, BufferUsage.Readback);
+        if (ready.Value < owner.LastWrite)
+            throw new ArgumentException("The readback buffer has a newer write.", nameof(ready));
         if ((ulong)destination.Length != source.Length)
             throw new ArgumentException("Readback length mismatch.", nameof(destination));
         _busy = true;
         try {
-            await WaitAsync(ready, cancellation).ConfigureAwait(false);
+            await WaitForTicketAsync(ready, cancellation).ConfigureAwait(false);
             await ReadCoreAsync(owner.Buffer, view.First, destination, cancellation).ConfigureAwait(false);
         }
         finally {
@@ -130,23 +136,36 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
     public bool IsComplete(Ticket ticket)
     {
         ValidateTicket(ticket);
+        if (!_busy) PollCore();
         return !_pending.TryGetValue(ticket.Value, out var task) || task.IsCompleted;
     }
 
-    public ValueTask WaitAsync(Ticket ticket, CancellationToken cancellation = default)
+    public async ValueTask WaitAsync(Ticket ticket, CancellationToken cancellation = default)
+    {
+        CheckIdle();
+        _busy = true;
+        try {
+            await WaitForTicketAsync(ticket, cancellation).ConfigureAwait(false);
+        }
+        finally {
+            _busy = false;
+        }
+    }
+
+    private ValueTask WaitForTicketAsync(Ticket ticket, CancellationToken cancellation)
     {
         ValidateTicket(ticket);
         cancellation.ThrowIfCancellationRequested();
         return _pending.TryGetValue(ticket.Value, out var task)
-            ? new(task.WaitAsync(cancellation))
+            ? new(WaitCoreAsync(task, cancellation))
             : ValueTask.CompletedTask;
     }
 
-    private void CheckIdle()
+    protected void CheckIdle()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_busy)
-            throw new InvalidOperationException("Finish the current batch or read before using the device.");
+            throw new InvalidOperationException("Finish the current batch, read or wait before using the device.");
         Collect();
     }
 
@@ -154,9 +173,11 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
     {
         if (_disposed) return;
         CheckIdle();
+        if (_surfaceCount != 0)
+            throw new InvalidOperationException("Dispose swap chains and surfaces before disposing the device.");
         _disposed = true;
         try {
-            if (_pending.Count != 0) await Task.WhenAll(_pending.Values).ConfigureAwait(false);
+            if (_pending.Count != 0) await WaitCoreAsync(Task.WhenAll(_pending.Values), default).ConfigureAwait(false);
         }
         finally {
             try {
@@ -183,6 +204,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         public BufferId Id => id;
         public BufferDesc Desc => desc;
         public TBuffer Buffer => buffer;
+        public ulong LastWrite { get; set; }
 
         public void Dispose()
         {

@@ -6,7 +6,8 @@ namespace Sia.Graphics;
 
 public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 {
-    private void ValidateBindings<TArgs>(in TArgs args, IBindingValidation? expected, RenderTarget? target, Span<BoundResource> resources)
+    private void ValidateBindings<TArgs>(in TArgs args, IBindingValidation? expected, RenderTarget? target,
+        Span<BoundResource> resources, SwapChainBase? storedChain)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
         var layout = TArgs.Layout;
@@ -17,7 +18,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             : (rented = ArrayPool<BindingUse>.Shared.Rent(bindings.Length)).AsSpan(0, bindings.Length);
         try {
             uses.Clear();
-            var sink = new BindingValidator(this, bindings, uses, expected, target, resources);
+            var sink = new BindingValidator(this, bindings, uses, expected, target, resources, storedChain);
             args.Visit(ref sink);
             sink.Complete(layout);
         }
@@ -30,7 +31,8 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     private readonly record struct BindingUse(bool Seen, int BufferSlot = 0, ulong Start = 0, ulong End = 0);
 
     private ref struct BindingValidator(GraphicsDevice<TBuffer, TCommands, TTexture> device,
-        ReadOnlySpan<BindingInfo> bindings, Span<BindingUse> uses, IBindingValidation? expected, RenderTarget? target, Span<BoundResource> values)
+        ReadOnlySpan<BindingInfo> bindings, Span<BindingUse> uses, IBindingValidation? expected, RenderTarget? target,
+        Span<BoundResource> values, SwapChainBase? storedChain)
         : IBindingSink<BufferId, TextureId>
     {
         private readonly ReadOnlySpan<BindingInfo> _bindings = bindings;
@@ -77,7 +79,10 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         public void Texture(int slot, in TextureView<TextureId> view, Access access)
         {
             var index = Find(slot, BindingKind.Texture2D, access);
-            var desc = device.Resolve(view.Id).Desc;
+            var texture = device.Resolve(view.Id);
+            if (texture.Chain != null && texture.Chain != storedChain)
+                throw new InvalidOperationException("Render and store the frame before sampling it.");
+            var desc = texture.Desc;
             var range = view.Range;
             if ((desc.Usage & TextureUsage.Sampled) == 0
                 || range.Aspect != (desc.Format == Format.Depth32Float ? Aspect.Depth : Aspect.Color)

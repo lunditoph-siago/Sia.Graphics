@@ -8,11 +8,11 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
     private readonly Dictionary<RenderGraphBufferKey, Entry<IBufferOwner>> _buffersIn = [];
     private readonly Dictionary<RenderGraphTextureKey, Entry<ITextureOwner>> _texturesIn = [];
     private readonly Dictionary<RenderGraphPassKey, Entry<Func<RenderGraphRegistry, RenderGraphPassHandler>>> _handlers = [];
-    private readonly Dictionary<object, IDisposable> _pipelines = [];
     private readonly Dictionary<RenderGraphBufferKey, IBufferOwner> _ownedBuffers = [];
     private readonly Dictionary<RenderGraphTextureKey, ITextureOwner> _ownedTextures = [];
     private readonly Dictionary<RenderGraphBufferHandle, IBufferOwner> _boundBuffers = [];
-    private readonly Dictionary<RenderGraphTextureHandle, ITextureOwner> _boundTextures = [];
+    private readonly Dictionary<RenderGraphTextureHandle, (TextureId Id, TextureDesc Desc)> _boundTextures = [];
+    private RenderGraphTextureHandle _frameHandle;
     private PassBindings[]? _orderedHandlers;
     private IGraphicsDevice? _device;
     private bool _executing;
@@ -25,7 +25,7 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
         ArgumentNullException.ThrowIfNull(device);
         CheckMutable();
         if (ReferenceEquals(_device, device)) return;
-        Invalidate();
+        ReleaseResources();
         _device = device;
     }
 
@@ -49,12 +49,35 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
     }
 
     public Ticket Execute(ReadOnlySpan<Ticket> waits = default)
+        => ExecuteCore(null, default, waits);
+
+    public Ticket Execute(RenderGraphTextureKey key, scoped in SurfaceFrame frame, ReadOnlySpan<Ticket> waits = default)
+        => ExecuteCore(key, in frame, waits);
+
+    private Ticket ExecuteCore(RenderGraphTextureKey? key, scoped in SurfaceFrame frame, ReadOnlySpan<Ticket> waits)
     {
         CheckMutable();
         var device = Device;
         var graph = PrepareGraph();
+        RenderGraphTextureHandle handle = default;
+        if (key is { } surface) {
+            if (!_importedTextures.ContainsKey(surface) || _texturesIn.ContainsKey(surface)
+                || _exportedTextures.ContainsKey(surface))
+                throw new InvalidOperationException($"Expected an unbound, non-exported surface import '{surface}'.");
+            handle = _textureHandles[surface];
+            var resource = graph.GetTexture(handle);
+            var desc = Describe(resource);
+            if (!resource.Lifetime.IsUsed || !desc.Usage.HasFlag(TextureUsage.Attachment)
+                || frame.Color.Id.Device != device.Id || frame.Desc with { Usage = desc.Usage } != desc
+                || (frame.Desc.Usage & desc.Usage) != desc.Usage)
+                throw new InvalidOperationException($"The frame does not match surface import '{surface}'.");
+        }
+        if (_orderedHandlers != null && handle != _frameHandle)
+            throw new InvalidOperationException("The graph requires the same surface import on each execution.");
         _executing = true;
         try {
+            _frameHandle = handle;
+            if (handle.IsValid) _boundTextures[handle] = (frame.Color.Id, frame.Desc);
             var handlers = _orderedHandlers ??= PrepareBindings(graph);
             using var batch = device.Queue.Begin();
             LastSubmission = null;
@@ -68,6 +91,7 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
             return ticket;
         }
         finally {
+            if (handle.IsValid) _boundTextures.Remove(handle);
             _executing = false;
         }
     }
@@ -88,13 +112,13 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
     }
 
     internal IBufferOwner Buffer(RenderGraphBufferHandle handle) => _boundBuffers[handle];
-    internal ITextureOwner Texture(RenderGraphTextureHandle handle) => _boundTextures[handle];
+    internal (TextureId Id, TextureDesc Desc) Texture(RenderGraphTextureHandle handle) => _boundTextures[handle];
 
     internal IBufferOwner Buffer(RenderGraphBufferKey key)
         => _buffersIn.TryGetValue(key, out var owner) ? owner.Value : _ownedBuffers[key];
 
-    internal ITextureOwner Texture(RenderGraphTextureKey key)
-        => _texturesIn.TryGetValue(key, out var owner) ? owner.Value : _ownedTextures[key];
+    internal (TextureId Id, TextureDesc Desc) Texture(RenderGraphTextureKey key)
+        => _boundTextures[_textureHandles[key]];
 
     protected override void CheckMutable()
     {
@@ -106,6 +130,7 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
     {
         _boundBuffers.Clear();
         _boundTextures.Clear();
+        _frameHandle = default;
         _orderedHandlers = null;
         LastSubmission = null;
     }
@@ -113,17 +138,23 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
     protected override void Invalidate()
     {
         BindingsChanged();
-        foreach (var owner in _pipelines.Values) owner.Dispose();
-        _pipelines.Clear();
         foreach (var buffer in _ownedBuffers.Values) buffer.Dispose();
         foreach (var texture in _ownedTextures.Values) texture.Dispose();
         _ownedBuffers.Clear();
         _ownedTextures.Clear();
     }
 
-    protected override void OnDispose()
+    private protected override void ReleaseResources()
     {
         Invalidate();
+        _passPipelines.Clear();
+        foreach (var pipeline in _pipelines.Values) pipeline.Owner.Dispose();
+        _pipelines.Clear();
+    }
+
+    protected override void OnDispose()
+    {
+        ReleaseResources();
         _buffersIn.Clear();
         _texturesIn.Clear();
         _handlers.Clear();

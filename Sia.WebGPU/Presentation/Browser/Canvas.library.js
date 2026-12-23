@@ -13,13 +13,20 @@ addToLibrary({
             if (!record || record.token !== token) return;
             record.closed = true;
             record.port?.close();
-            record.observer.records.delete(record);
-            if (!record.observer.records.size)
+            if (--record.observer.users === 0) {
                 record.device.removeEventListener('uncapturederror', record.observer.listener);
+                this.observers.delete(record.device);
+            }
             this.devices.delete(id);
+#if OFFSCREENCANVAS_SUPPORT
             delete GL.offscreenCanvases[id];
+#endif
         },
     },
+    siaGraphicsFindCanvas__sig: 'ip',
+    siaGraphicsFindCanvas__deps: ['$UTF8ToString'],
+    siaGraphicsFindCanvas: (selector) =>
+        typeof document !== 'undefined' && document.getElementById(UTF8ToString(selector).slice(1)) instanceof HTMLCanvasElement ? 1 : 0,
     siaGraphicsInitCanvasWorker__sig: 'i',
     siaGraphicsInitCanvasWorker__deps: ['$siaGraphicsCanvasBridge', '$GL'],
     siaGraphicsInitCanvasWorker: () => {
@@ -113,20 +120,16 @@ addToLibrary({
         const device = WebGPU.getJsObject(handle);
         let observer = siaGraphicsCanvasBridge.observers.get(device);
         if (!observer) {
-            observer = { records: new Set(), error: '' };
-            observer.listener = (event) => {
-                for (const record of observer.records) record.error ||= event.error.message;
-            };
-            device.lost.then((info) => {
-                observer.error = 'Device lost: ' + info.message;
-                for (const record of observer.records) record.error ||= observer.error;
-            });
+            // Device loss has a separate, persistent native callback. Report a transient
+            // diagnostic once per device even when several canvases share that device.
+            observer = { users: 0, error: '' };
+            observer.listener = (event) => { observer.error ||= event.error.message; };
+            device.addEventListener('uncapturederror', observer.listener);
             siaGraphicsCanvasBridge.observers.set(device, observer);
         }
-        if (!observer.records.size) device.addEventListener('uncapturederror', observer.listener);
+        ++observer.users;
         const record = { device, observer, token: ++siaGraphicsCanvasBridge.nextToken,
-            error: observer.error, closed: false, ready: false, pending: false, port: null };
-        observer.records.add(record);
+            error: '', closed: false, ready: false, pending: false, port: null };
         siaGraphicsCanvasBridge.devices.set(id, record);
         return record.token;
     },
@@ -134,13 +137,16 @@ addToLibrary({
     siaGraphicsCanvasReady__deps: ['$siaGraphicsCanvasBridge', '$UTF8ToString'],
     siaGraphicsCanvasReady: (selector) =>
         siaGraphicsCanvasBridge.devices.get(UTF8ToString(selector).slice(1))?.ready ? 1 : 0,
-    siaGraphicsCanvasUsesRgba__sig: 'i',
-    siaGraphicsCanvasUsesRgba: () => navigator.gpu.getPreferredCanvasFormat() === 'rgba8unorm' ? 1 : 0,
-    siaGraphicsDeviceError__sig: 'pp',
-    siaGraphicsDeviceError__deps: ['$siaGraphicsCanvasBridge', '$UTF8ToString', '$stringToNewUTF8'],
-    siaGraphicsDeviceError: (selector) => {
-        const error = siaGraphicsCanvasBridge.devices.get(UTF8ToString(selector).slice(1))?.error;
-        return error ? stringToNewUTF8(error) : 0;
+    siaGraphicsTakeCanvasError__sig: 'pp',
+    siaGraphicsTakeCanvasError__deps: ['$siaGraphicsCanvasBridge', '$UTF8ToString', '$stringToNewUTF8'],
+    siaGraphicsTakeCanvasError: (selector) => {
+        const record = siaGraphicsCanvasBridge.devices.get(UTF8ToString(selector).slice(1));
+        if (!record) return 0;
+        const source = record.error ? record : record.observer;
+        if (!source.error) return 0;
+        const error = stringToNewUTF8(source.error);
+        source.error = '';
+        return error;
     },
     siaGraphicsReadPixels__sig: 'vppiii',
     siaGraphicsReadPixels__deps: ['$siaGraphicsCanvasBridge', '$UTF8ToString', '$WebGPU', '$runtimeKeepalivePush', '$runtimeKeepalivePop'],

@@ -247,12 +247,12 @@ public static unsafe partial class Wgpu
     }
 
     internal static WgpuException CreateRequestException(string operation, string status, WGPUStringView message)
-    {
-        var details = WgpuStringViewText.ToString(message);
-        return string.IsNullOrWhiteSpace(details)
+        => CreateRequestException(operation, status, WgpuStringViewText.ToString(message));
+
+    private static WgpuException CreateRequestException(string operation, string status, string? details)
+        => string.IsNullOrWhiteSpace(details)
             ? new WgpuException($"{operation} failed with status {status}.")
             : new WgpuException($"{operation} failed with status {status}: {details}");
-    }
 
     internal sealed class AsyncRequestState<T> : IDisposable
     {
@@ -322,37 +322,30 @@ public static partial class Wgpu
         }
     }
 
-    private static Task<WgpuHandle<T>> AwaitHandleAsync<T>(
-        Task<WgpuHandle<T>> nativeTask,
-        CancellationToken cancellationToken)
-        where T : unmanaged, IWgpuReference<T> =>
-        cancellationToken.CanBeCanceled
-            ? AwaitCancelableHandleAsync(nativeTask, cancellationToken)
-            : nativeTask;
+    // Cancellation stops the caller's wait. Native callbacks still transfer ownership.
+    private static Task<T> AwaitRequestAsync<T>(Task<T> nativeTask, CancellationToken cancellationToken, Action<T> release)
+        => cancellationToken.CanBeCanceled ? WaitAsync(nativeTask, cancellationToken, release) : nativeTask;
 
-    private static async Task<WgpuHandle<T>> AwaitCancelableHandleAsync<T>(
-        Task<WgpuHandle<T>> nativeTask,
-        CancellationToken cancellationToken)
-        where T : unmanaged, IWgpuReference<T>
+    private static async Task<T> WaitAsync<T>(Task<T> nativeTask, CancellationToken cancellationToken, Action<T> release)
     {
         try {
             return await nativeTask.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
-            _ = ReleaseWhenCompletedAsync(nativeTask);
+            _ = ReleaseWhenCompletedAsync(nativeTask, release);
             throw;
         }
 
-        static async Task ReleaseWhenCompletedAsync(Task<WgpuHandle<T>> task)
+        static async Task ReleaseWhenCompletedAsync(Task<T> task, Action<T> release)
         {
-            WgpuHandle<T> result;
+            T result;
             try {
-                result = await task.ConfigureAwait(false);
+                result = await task.ConfigureAwait(OperatingSystem.IsBrowser());
             }
             catch {
                 return;
             }
-            Release(ref result);
+            release(result);
         }
     }
 }
@@ -361,6 +354,11 @@ public sealed class WgpuException : Exception
 {
     public WgpuException(string message)
         : base(message)
+    {
+    }
+
+    internal WgpuException(string message, Exception innerException)
+        : base(message, innerException)
     {
     }
 }

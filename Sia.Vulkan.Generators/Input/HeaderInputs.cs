@@ -22,6 +22,11 @@ internal sealed class HeaderInputs
         typedef __UINT64_TYPE__ uint64_t;
         typedef void* HWND;
         typedef void* HINSTANCE;
+        typedef struct _XDisplay Display;
+        typedef __SIZE_TYPE__ Window;
+        typedef __SIZE_TYPE__ VisualID;
+        struct wl_display;
+        struct wl_surface;
         """;
 
     internal static string Compose(Dictionary<string, string?> files, bool win32)
@@ -40,6 +45,8 @@ internal sealed class HeaderInputs
         foreach (var name in Enumerable.Range(0, version.Minor + 1).Select(i => $"VK_VERSION_1_{i}").Concat(input.Extensions))
             AppendSection(core, name);
         if (win32) AppendSection(Require("vulkan_win32.h"), "VK_KHR_win32_surface");
+        AppendSection(Require("vulkan_xlib.h"), "VK_KHR_xlib_surface");
+        AppendSection(Require("vulkan_wayland.h"), "VK_KHR_wayland_surface");
         source.AppendLine($"#if VK_HEADER_VERSION != {version.Build}")
             .AppendLine("#error Vulkan header version does not match Bindings.json")
             .AppendLine("#endif");
@@ -56,7 +63,9 @@ internal sealed class HeaderInputs
                 name.Any(c => c != '_' && !char.IsLetterOrDigit(c)))
                 throw new InvalidDataException($"Unknown Vulkan header section: {name}");
             var next = header.IndexOf(marker, start + guard.Length, StringComparison.Ordinal);
-            var end = next < 0 ? header.Length : header.LastIndexOf('\n', next);
+            var end = next < 0 ? header.LastIndexOf("#ifdef __cplusplus", StringComparison.Ordinal)
+                : header.LastIndexOf('\n', next);
+            if (end < start) end = header.Length;
             source.AppendLine($"#line 1 \"{name}\"").Append(header, start, end - start).AppendLine();
         }
     }

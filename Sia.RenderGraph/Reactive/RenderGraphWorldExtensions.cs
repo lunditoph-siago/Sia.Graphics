@@ -27,6 +27,13 @@ public static class RenderGraphWorldExtensions
         return world.GetAddon<RenderGraphRegistry>().Execute(waits);
     }
 
+    public static Ticket ExecuteRenderGraph(this World world, RenderGraphTextureKey key,
+        scoped in SurfaceFrame frame, ReadOnlySpan<Ticket> waits = default)
+    {
+        world.FlushReactive();
+        return world.GetAddon<RenderGraphRegistry>().Execute(key, in frame, waits);
+    }
+
     public static SystemChain AddRenderGraph(this SystemChain chain)
         => chain.Add<ReactiveRenderGraphSystem>();
 }

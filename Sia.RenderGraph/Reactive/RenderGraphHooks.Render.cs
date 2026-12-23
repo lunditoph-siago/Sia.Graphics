@@ -13,7 +13,7 @@ public static partial class RenderGraphHooks
         where TArgs : struct, IBindings<BufferId, TextureId>
         where TBindings : struct, IGraphBindings<TArgs>, IEquatable<TBindings>
     {
-        var order = UsePassOrder(ref hooks, graph);
+        var order = UsePipelineOrder(ref hooks, graph);
         hooks.UseRenderGraphRegistration(new RenderPass<TArgs, TBindings>(
             graph, key, order, program, args, color, draw, load, store, clearColor),
             static (in RenderPass<TArgs, TBindings> pass) => pass.Register());
@@ -40,7 +40,7 @@ public static partial class RenderGraphHooks
 
         private RenderGraphPassHandler Prepare(RenderGraphRegistry graph)
         {
-            var pipeline = graph.Acquire(Program, Color);
+            var pipeline = graph.Acquire(Order, Program, Color);
             var pass = this;
             return context => {
                 var target = new RenderTarget(context.GetTexture(pass.Color), pass.Load, pass.Store, pass.ClearColor);

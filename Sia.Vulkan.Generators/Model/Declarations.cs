@@ -29,11 +29,13 @@ internal sealed class HeaderSet
     internal Dictionary<string, string> Aliases { get; } = new() {
         ["void"] = "void", ["char"] = "byte", ["uint8_t"] = "byte", ["uint16_t"] = "ushort",
         ["int32_t"] = "int", ["uint32_t"] = "uint", ["uint64_t"] = "ulong", ["float"] = "float",
-        ["size_t"] = "nuint", ["HWND"] = "nint", ["HINSTANCE"] = "nint", ["PFN_vkVoidFunction"] = "nint"
+        ["size_t"] = "nuint", ["HWND"] = "nint", ["HINSTANCE"] = "nint", ["PFN_vkVoidFunction"] = "nint",
+        ["Window"] = "nuint", ["VisualID"] = "nuint"
     };
 
     internal string ManagedType(string type)
     {
+        if (type is "Display*" or "wl_display*" or "wl_surface*") return "nint";
         var name = type.TrimEnd('*');
         var pointers = type.Substring(name.Length);
         if (Aliases.TryGetValue(name, out var primitive)) return primitive + pointers;

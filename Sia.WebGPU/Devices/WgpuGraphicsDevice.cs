@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Sia.Graphics;
 using Sia.Shader.Layout;
@@ -8,18 +9,21 @@ public sealed partial class WgpuGraphicsDevice
     : GraphicsDevice<WgpuHandle<WGPUBuffer>, WgpuGraphicsCommands, WgpuHandle<WGPUTexture>>
 {
     private WgpuHandle<WGPUInstance> _instance;
+    private WgpuHandle<WGPUAdapter> _adapter;
     private WgpuHandle<WGPUDevice> _device;
     private WgpuHandle<WGPUQueue> _queue;
     private readonly WGPULimits _limits;
-    private Task _progress = Task.CompletedTask;
+    private readonly Task _lost;
 
     /// <summary>Borrowed for native pipeline creation. The graphics device owns this reference.</summary>
     public WgpuHandle<WGPUDevice> Device => _device;
 
     public override Limits Limits { get; }
     public override ShaderLimits ShaderLimits { get; }
+    public override bool IsLost => _lost.IsCompleted;
 
-    private WgpuGraphicsDevice(WgpuHandle<WGPUInstance> instance, WgpuHandle<WGPUDevice> device)
+    private WgpuGraphicsDevice(WgpuHandle<WGPUInstance> instance, WgpuHandle<WGPUAdapter> adapter,
+        WgpuHandle<WGPUDevice> device, Task lost)
     {
         var limits = Wgpu.GetLimits(device, out var stages);
         ShaderLimits = GpuTargetProfile.GetShaderLimits(in limits, in stages);
@@ -28,29 +32,80 @@ public sealed partial class WgpuGraphicsDevice
             limits.MinUniformBufferOffsetAlignment, groups, groups, groups);
         _limits = limits;
         _instance = instance;
+        _adapter = adapter;
         _device = device;
+        _lost = lost;
         _queue = Wgpu.GetQueue(device);
     }
 
     public static async Task<WgpuGraphicsDevice> CreateAsync(CancellationToken cancellation = default)
+        => (await CreateCoreAsync(null, cancellation).ConfigureAwait(OperatingSystem.IsBrowser())).Device;
+
+    private static async Task<(WgpuGraphicsDevice Device, ISurface? Surface)> CreateCoreAsync(
+        SurfaceSource? source, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
         var instance = Wgpu.CreateInstance();
         WgpuHandle<WGPUAdapter> adapter = default;
         WgpuHandle<WGPUDevice> device = default;
+        WgpuHandle<WGPUSurface> surface = default;
+        WgpuGraphicsDevice? graphics = null;
         try {
-            adapter = await Wgpu.RequestAdapterAsync(instance, cancellation).ConfigureAwait(false);
-            device = await Wgpu.RequestDeviceAsync(adapter, cancellation).ConfigureAwait(false);
-            return new(instance, device);
+            // Native adapters must be selected for the actual window. A browser binds its canvas
+            // on the render thread after the device exists.
+            if (source != null && !OperatingSystem.IsBrowser())
+                surface = CreateNativeSurface(instance, source);
+            adapter = await Wgpu.RequestDefaultAdapterAsync(instance, surface, cancellation)
+                .ConfigureAwait(OperatingSystem.IsBrowser());
+            device = await RequestDeviceAsync(adapter, cancellation, out var lost).ConfigureAwait(OperatingSystem.IsBrowser());
+            cancellation.ThrowIfCancellationRequested();
+            graphics = new(instance, adapter, device, lost);
+            if (source == null) return (graphics, null);
+            var output = surface.IsNull
+                ? await graphics.CreateSurfaceAsync(source, cancellation)
+                : graphics.WrapSurface(Wgpu.Move(ref surface));
+            return (graphics, output);
         }
         catch {
-            Wgpu.Release(ref device);
-            Wgpu.Release(ref instance);
+            Wgpu.Release(ref surface);
+            if (graphics != null) await graphics.DisposeAsync();
+            else {
+                Wgpu.Release(ref device);
+                Wgpu.Release(ref adapter);
+                Wgpu.Release(ref instance);
+            }
             throw;
         }
-        finally {
-            Wgpu.Release(ref adapter);
+    }
+
+    private static unsafe Task<WgpuHandle<WGPUDevice>> RequestDeviceAsync(
+        WgpuHandle<WGPUAdapter> adapter, CancellationToken cancellation, out Task lost)
+    {
+        var descriptor = WGPUDeviceDescriptor.Default;
+        // The one-shot native callback owns its state even if the caller cancels the device request.
+        var state = Wgpu.AsyncRequestState<bool>.Create();
+        lost = state.Task;
+        descriptor.DeviceLostCallbackInfo = new() {
+            Mode = WGPUCallbackMode.AllowSpontaneous,
+            Callback = (delegate* unmanaged[Cdecl]<WGPUDevice**, WGPUDeviceLostReason, WGPUStringView, void*, void*, void>)
+                (delegate* unmanaged[Cdecl]<WGPUDevice**, WGPUDeviceLostReason, WgpuCallbackMessage, void*, void*, void>)&OnDeviceLost,
+            Userdata1 = state.UserData,
+        };
+        try {
+            return Wgpu.RequestDeviceAsync(adapter, descriptor, cancellation);
         }
+        catch {
+            state.Dispose();
+            throw;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void OnDeviceLost(WGPUDevice** device, WGPUDeviceLostReason reason,
+        WgpuCallbackMessage message, void* userdata1, void* userdata2)
+    {
+        using var state = Wgpu.AsyncRequestState<bool>.FromUserData(userdata1);
+        state.TrySetResult(true);
     }
 
     protected override WgpuHandle<WGPUBuffer> CreateBufferCore(in BufferDesc desc)
@@ -76,11 +131,18 @@ public sealed partial class WgpuGraphicsDevice
         descriptor.Size = new() { Width = desc.Width, Height = desc.Height, DepthOrArrayLayers = desc.Layers };
         descriptor.MipLevelCount = desc.Mips;
         descriptor.Format = ToNative(desc.Format);
-        if (desc.Usage.HasFlag(TextureUsage.Sampled)) descriptor.Usage |= WGPUTextureUsage.TextureBinding;
-        if (desc.Usage.HasFlag(TextureUsage.Attachment)) descriptor.Usage |= WGPUTextureUsage.RenderAttachment;
-        if (desc.Usage.HasFlag(TextureUsage.CopySrc)) descriptor.Usage |= WGPUTextureUsage.CopySrc;
-        if (desc.Usage.HasFlag(TextureUsage.CopyDst)) descriptor.Usage |= WGPUTextureUsage.CopyDst;
+        descriptor.Usage = ToNative(desc.Usage);
         return Wgpu.CreateTexture(_device, in descriptor);
+    }
+
+    private static WGPUTextureUsage ToNative(TextureUsage usage)
+    {
+        var result = WGPUTextureUsage.None;
+        if (usage.HasFlag(TextureUsage.Sampled)) result |= WGPUTextureUsage.TextureBinding;
+        if (usage.HasFlag(TextureUsage.Attachment)) result |= WGPUTextureUsage.RenderAttachment;
+        if (usage.HasFlag(TextureUsage.CopySrc)) result |= WGPUTextureUsage.CopySrc;
+        if (usage.HasFlag(TextureUsage.CopyDst)) result |= WGPUTextureUsage.CopyDst;
+        return result;
     }
 
     private static WGPUTextureFormat ToNative(Format format) => format switch {
@@ -103,8 +165,7 @@ public sealed partial class WgpuGraphicsDevice
         var start = byteOffset & ~7UL;
         var prefix = (int)(byteOffset - start);
         var length = (ulong)MemoryMarshal.AsBytes(data.Span).Length + (ulong)prefix;
-        await _progress.WaitAsync(cancellation).ConfigureAwait(false);
-        await PumpAsync(Wgpu.MapBufferReadAsync(buffer, start, length, cancellation)).ConfigureAwait(false);
+        await WaitCoreAsync(Wgpu.MapBufferReadAsync(buffer, start, length, cancellation), default).ConfigureAwait(false);
         try {
             cancellation.ThrowIfCancellationRequested();
             var words = Wgpu.GetMappedRangeReadOnly<uint>(buffer, start, checked((int)(length / sizeof(uint))));
@@ -146,35 +207,37 @@ public sealed partial class WgpuGraphicsDevice
     protected override void EndCore(WgpuGraphicsCommands commands) => commands.Close();
 
     protected override Task CompletionCore()
-        => _progress = ProgressAsync(_progress, Wgpu.OnSubmittedWorkDoneAsync(_queue));
-
-    private async Task ProgressAsync(Task previous, Task completion)
     {
-        // Keep one event pump per instance and drain each native callback even if an earlier ticket failed.
-        try {
-            await previous.ConfigureAwait(false);
-        }
-        finally {
-            await PumpAsync(completion).ConfigureAwait(false);
-        }
+        var completion = Wgpu.OnSubmittedWorkDoneAsync(_queue);
+        PollCore();
+        return completion;
     }
 
-    private async Task PumpAsync(Task completion)
+    // Keep Dawn event processing on the serialized device stream. A background pump
+    // can race swap-chain presentation or reconfiguration on the window thread.
+    protected override void PollCore()
+    {
+        if (!OperatingSystem.IsBrowser()) Wgpu.ProcessEvents(_instance);
+    }
+
+    protected override async Task WaitCoreAsync(Task completion, CancellationToken cancellation)
     {
         if (!OperatingSystem.IsBrowser()) {
             while (!completion.IsCompleted) {
-                Wgpu.ProcessEvents(_instance);
+                cancellation.ThrowIfCancellationRequested();
+                PollCore();
                 if (!completion.IsCompleted)
-                    await Task.WhenAny(completion, Task.Delay(1)).ConfigureAwait(false);
+                    await Task.WhenAny(completion, Task.Delay(1, cancellation)).ConfigureAwait(false);
             }
         }
-        await completion.ConfigureAwait(false);
+        await completion.WaitAsync(cancellation).ConfigureAwait(false);
     }
 
     protected override void DisposeCore()
     {
         Wgpu.Release(ref _queue);
         Wgpu.Release(ref _device);
+        Wgpu.Release(ref _adapter);
         Wgpu.Release(ref _instance);
     }
 }

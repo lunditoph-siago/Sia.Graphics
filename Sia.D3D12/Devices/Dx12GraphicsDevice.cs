@@ -8,16 +8,15 @@ using static Sia.D3D12.Native.DXGI_FORMAT;
 namespace Sia.D3D12;
 
 /// <summary>
-/// Single direct queue. Commands borrow default resources in COMMON state
-/// and restore that state before handing off to the next command.
+/// Single direct queue. Each draw borrows its attachment in COMMON (PRESENT for
+/// swap-chain buffers) and restores that state before the next command or flip.
 /// </summary>
 public sealed partial class Dx12GraphicsDevice
     : GraphicsDevice<ComPtr<ID3D12Resource>, ComPtr<ID3D12GraphicsCommandList>, ComPtr<ID3D12Resource>>
 {
     private readonly ComPtr<ID3D12CommandQueue> _queue;
     private readonly ComPtr<ID3D12Fence> _fence;
-    private readonly ComPtr<ID3D12CommandAllocator> _allocator;
-    private ulong _value;
+    private volatile bool _lost;
 
     /// <summary>Borrowed for creating pipelines and other native resources.</summary>
     public ComPtr<ID3D12Device> Device { get; }
@@ -26,7 +25,17 @@ public sealed partial class Dx12GraphicsDevice
         MaxUniformBufferBindingSize = 65536,
         MaxStorageBufferBindingSize = 128UL << 20
     };
-    public override bool IsLost => Device.IsClosed || Dx12.GetDeviceRemovedReason(Device) < 0;
+    private bool NativeDeviceLost => _lost || Device.IsClosed || Dx12.GetDeviceRemovedReason(Device) < 0;
+    public override bool IsLost => _quarantined || NativeDeviceLost;
+
+    private bool DeviceRemoved(Exception error)
+    {
+        // DXGI may report removal/reset before GetDeviceRemovedReason is updated.
+        if (error is DeviceLostException ||
+            unchecked((uint)error.HResult) is 0x887A0005 or 0x887A0006 or 0x887A0007 or 0x887A0020)
+            _lost = true;
+        return NativeDeviceLost;
+    }
 
     public static Dx12GraphicsDevice Create() => new(null);
 
@@ -38,7 +47,6 @@ public sealed partial class Dx12GraphicsDevice
         try {
             _queue = Dx12.CreateCommandQueue(Device);
             _fence = Dx12.CreateFence(Device);
-            _allocator = Dx12.CreateCommandAllocator(Device);
         }
         catch {
             _fence?.Dispose();
@@ -103,12 +111,17 @@ public sealed partial class Dx12GraphicsDevice
         scoped ReadOnlySpan<byte> data)
     {
         var length = (ulong)data.Length;
-        using var upload = Dx12.CreateBuffer(Device, length, D3D12_HEAP_TYPE_UPLOAD);
-        Dx12.WriteBuffer(upload, data);
-        using var commands = BeginCore();
-        // A single COPY_DEST use promotes the buffer from COMMON and decays at completion.
-        Dx12.CopyBuffer(commands, upload, buffer, length, destinationByteOffset: byteOffset);
-        SubmitCore(commands);
+        var commands = BeginCore();
+        try {
+            var upload = _recording!.Upload = Dx12.CreateBuffer(Device, length, D3D12_HEAP_TYPE_UPLOAD);
+            Dx12.WriteBuffer(upload, data);
+            // A single COPY_DEST use promotes the buffer from COMMON and decays at completion.
+            Dx12.CopyBuffer(commands, upload, buffer, length, destinationByteOffset: byteOffset);
+            SubmitCore(commands);
+        }
+        finally {
+            EndCore(commands);
+        }
     }
 
     protected override ValueTask ReadCoreAsync<T>(
@@ -119,12 +132,6 @@ public sealed partial class Dx12GraphicsDevice
     {
         Dx12.ReadBuffer(buffer, data.Span, byteOffset);
         return ValueTask.CompletedTask;
-    }
-
-    protected override ComPtr<ID3D12GraphicsCommandList> BeginCore()
-    {
-        Dx12.Reset(_allocator);
-        return Dx12.CreateCommandList(Device, _allocator);
     }
 
     protected override void CopyCore(
@@ -154,21 +161,9 @@ public sealed partial class Dx12GraphicsDevice
     protected override void DrawCore(ComPtr<ID3D12GraphicsCommandList> commands, DrawRange draw)
         => Dx12.Draw(commands, draw.VertexCount, draw.InstanceCount, draw.FirstVertex, draw.FirstInstance);
 
-    protected override void SubmitCore(ComPtr<ID3D12GraphicsCommandList> commands)
-    {
-        Dx12.Close(commands);
-        var value = checked(++_value);
-        Dx12.ExecuteCommandList(_queue, commands);
-        Dx12.EnqueueSignal(_queue, _fence, value);
-        Dx12.Wait(_fence, value);
-    }
-
-    protected override void EndCore(ComPtr<ID3D12GraphicsCommandList> commands)
-        => commands.Dispose();
-
     protected override void DisposeCore()
     {
-        _allocator.Dispose();
+        while (_inFlight.TryDequeue(out var slot)) slot.Dispose();
         _fence.Dispose();
         _queue.Dispose();
         Device.Dispose();

@@ -69,7 +69,7 @@
     "ID3D12Fence": ["GetCompletedValue", "SetEventOnCompletion", "Signal"]
   },
   "Dxgi": {
-    "IDXGIFactory4": ["EnumAdapters1", "EnumWarpAdapter", "CreateSwapChainForHwnd"],
+    "IDXGIFactory4": ["EnumAdapters1", "EnumWarpAdapter", "CreateSwapChainForHwnd", "MakeWindowAssociation"],
     "IDXGIAdapter1": [],
     "IDXGIOutput": [],
     "IDXGISwapChain1": [],

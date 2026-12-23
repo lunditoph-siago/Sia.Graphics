@@ -5,6 +5,19 @@ namespace Sia.Graphics.Reactive;
 
 public static partial class RenderGraphHooks
 {
+    public static void UseSurfaceTexture(this ref Hooks hooks, RenderGraphDeclarations registry,
+        RenderGraphTextureKey key, in TextureDesc target)
+    {
+        var format = target.Format switch {
+            Format.Rgba8Unorm => RenderGraphTextureFormat.RGBA8Unorm,
+            Format.Bgra8Unorm => RenderGraphTextureFormat.BGRA8Unorm,
+            Format.Rgba16Float => RenderGraphTextureFormat.RGBA16Float,
+            _ => throw new NotSupportedException($"Invalid surface format {target.Format}.")
+        };
+        hooks.UseImportedRenderGraphTexture(registry, key,
+            new(key.Value, format, target.Width, target.Height, usage: RenderGraphTextureUsage.RenderAttachment));
+    }
+
     public static void UseRenderGraphTexture(
         this ref Hooks hooks,
         RenderGraphDeclarations registry,

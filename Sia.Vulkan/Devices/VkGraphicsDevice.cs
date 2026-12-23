@@ -13,6 +13,8 @@ public readonly record struct VkTextureAllocation(VkImage Image, VkDeviceMemory 
 public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation, VkCommandBuffer, VkTextureAllocation>
 {
     private readonly VkInstance _instance;
+    private readonly uint _family;
+    private readonly Type? _surfaceKind;
     private readonly VkQueue _queue;
     private readonly VkCommandPool _pool;
     private readonly VkPhysicalDeviceMemoryProperties _memory;
@@ -32,9 +34,12 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
     public override ShaderLimits ShaderLimits { get; }
     public override bool IsLost => _lost;
 
-    private VkGraphicsDevice(VkInstance instance, VkPhysicalDevice physicalDevice, VkDevice device, uint family)
+    private VkGraphicsDevice(VkInstance instance, VkPhysicalDevice physicalDevice, VkDevice device,
+        uint family, Type? surfaceKind)
     {
         _instance = instance;
+        _family = family;
+        _surfaceKind = surfaceKind;
         PhysicalDevice = physicalDevice;
         Device = device;
         _memory = Vk.GetPhysicalDeviceMemoryProperties(physicalDevice);
@@ -62,36 +67,42 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
         _pool = Vk.CreateCommandPool(device, family);
     }
 
-    public static unsafe VkGraphicsDevice Create()
+    public static VkGraphicsDevice Create() => Create(null, out _);
+
+    private static VkGraphicsDevice Create(SurfaceSource? source, out ISurface? surface)
     {
         const VkQueueFlags required = VkQueueFlags.VK_QUEUE_GRAPHICS_BIT | VkQueueFlags.VK_QUEUE_COMPUTE_BIT;
-        var app = new VkApplicationInfo {
-            SType = VkStructureType.VK_STRUCTURE_TYPE_APPLICATION_INFO,
-            ApiVersion = Math.Min(Vk.EnumerateInstanceVersion(), 1u << 22 | 3u << 12)
-        };
-        var instance = Vk.CreateInstance(new VkInstanceCreateInfo {
-            SType = VkStructureType.VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
-            ApplicationInfo = &app
-        });
+        var instance = CreateInstance(source);
         VkDevice device = default;
+        VkSurfaceKHR handle = default;
+        VkGraphicsDevice? owner = null;
+        surface = null;
         try {
+            if (source != null) handle = CreateSurfaceHandle(instance, source);
             foreach (var physical in Vk.EnumeratePhysicalDevices(instance)) {
+                if (source != null && !HasSwapchain(physical)) continue;
                 var families = Vk.GetQueueFamilyProperties(physical);
                 for (var i = 0; i < families.Length; ++i) {
                     if ((families[i].QueueFlags & required) != required) continue;
+                    if (source != null && !CanPresent(physical, (uint)i, handle)) continue;
 
                     var supported = Vk.GetPhysicalDeviceFeatures(physical);
                     device = Vk.CreateDevice(physical, (uint)i, new VkPhysicalDeviceFeatures {
                         RobustBufferAccess = supported.RobustBufferAccess,
                         VertexPipelineStoresAndAtomics = supported.VertexPipelineStoresAndAtomics,
                         FragmentStoresAndAtomics = supported.FragmentStoresAndAtomics
-                    });
-                    return new(instance, physical, device, (uint)i);
+                    }, source != null);
+                    owner = new(instance, physical, device, (uint)i, source?.GetType());
+                    if (source != null) surface = new VulkanSurface(owner, handle);
+                    return owner;
                 }
             }
+            if (source != null) throw new NotSupportedException("No Vulkan graphics and compute queue can present to this surface.");
             throw new NotSupportedException("No Vulkan queue supports both graphics and compute.");
         }
         catch {
+            if (owner != null) Vk.DestroyCommandPool(device, owner._pool);
+            if (handle != default) Vk.DestroySurface(instance, handle);
             if (device != default) Vk.DestroyDevice(device);
             Vk.DestroyInstance(instance);
             throw;
@@ -147,21 +158,25 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
             _ => throw new ArgumentOutOfRangeException(nameof(format))
         };
 
+    private static VkImageUsageFlags ImageUsage(Format format, TextureUsage usage)
+    {
+        var flags = default(VkImageUsageFlags);
+        if ((usage & TextureUsage.CopySrc) != 0)
+            flags |= VkImageUsageFlags.VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        if ((usage & TextureUsage.CopyDst) != 0)
+            flags |= VkImageUsageFlags.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if ((usage & TextureUsage.Sampled) != 0)
+            flags |= VkImageUsageFlags.VK_IMAGE_USAGE_SAMPLED_BIT;
+        if ((usage & TextureUsage.Attachment) != 0)
+            flags |= format == Format.Depth32Float
+                ? VkImageUsageFlags.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+                : VkImageUsageFlags.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        return flags;
+    }
+
     protected override VkTextureAllocation CreateTextureCore(in TextureDesc desc)
     {
         var format = ImageFormat(desc.Format);
-        var usage = default(VkImageUsageFlags);
-        if ((desc.Usage & TextureUsage.CopySrc) != 0)
-            usage |= VkImageUsageFlags.VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-        if ((desc.Usage & TextureUsage.CopyDst) != 0)
-            usage |= VkImageUsageFlags.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        if ((desc.Usage & TextureUsage.Sampled) != 0)
-            usage |= VkImageUsageFlags.VK_IMAGE_USAGE_SAMPLED_BIT;
-        if ((desc.Usage & TextureUsage.Attachment) != 0)
-            usage |= desc.Format == Format.Depth32Float
-                ? VkImageUsageFlags.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
-                : VkImageUsageFlags.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-
         var info = new VkImageCreateInfo {
             SType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             ImageType = VkImageType.VK_IMAGE_TYPE_2D,
@@ -171,7 +186,7 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
             ArrayLayers = desc.Layers,
             Samples = VkSampleCountFlagBits.VK_SAMPLE_COUNT_1_BIT,
             Tiling = VkImageTiling.VK_IMAGE_TILING_OPTIMAL,
-            Usage = usage,
+            Usage = ImageUsage(desc.Format, desc.Usage),
             SharingMode = VkSharingMode.VK_SHARING_MODE_EXCLUSIVE,
             InitialLayout = VkImageLayout.VK_IMAGE_LAYOUT_UNDEFINED
         };
@@ -282,29 +297,9 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
     protected override void DrawCore(VkCommandBuffer commands, DrawRange draw)
         => Vk.Draw(commands, draw.VertexCount, draw.InstanceCount, draw.FirstVertex, draw.FirstInstance);
 
-    protected override void SubmitCore(VkCommandBuffer commands)
-    {
-        try {
-            Synchronize(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_HOST_BIT, VkAccessFlags.VK_ACCESS_HOST_READ_BIT);
-            Vk.EndCommandBuffer(commands);
-            Vk.Submit(_queue, commands);
-            Vk.WaitIdle(_queue);
-            _initializedImages.UnionWith(_pendingImages);
-        }
-        catch (VulkanException ex) when (ex.Result == VkResult.VK_ERROR_DEVICE_LOST) {
-            _lost = true;
-            throw;
-        }
-    }
-
-    protected override void EndCore(VkCommandBuffer commands)
-    {
-        _pendingImages.Clear();
-        Vk.FreeCommandBuffers(Device, _pool, [commands]);
-    }
-
     protected override void DisposeCore()
     {
+        if (_completion != default) Vk.DestroyFence(Device, _completion);
         Vk.DestroyCommandPool(Device, _pool);
         Vk.DestroyDevice(Device);
         Vk.DestroyInstance(_instance);

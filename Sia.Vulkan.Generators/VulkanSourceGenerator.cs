@@ -16,7 +16,8 @@ public sealed class VulkanSourceGenerator : IIncrementalGenerator
     {
         var files = context.AdditionalTextsProvider
             .Where(static file => Path.GetFileName(file.Path) is
-                "Bindings.json" or "vk_platform.h" or "vulkan_core.h" or "vulkan_win32.h")
+                "Bindings.json" or "vk_platform.h" or "vulkan_core.h" or "vulkan_win32.h"
+                or "vulkan_xlib.h" or "vulkan_wayland.h")
             .Select(static (file, token) => (Name: Path.GetFileName(file.Path), Text: file.GetText(token)?.ToString()))
             .Collect();
         var surface = context.AnalyzerConfigOptionsProvider.Select(static (options, _) =>

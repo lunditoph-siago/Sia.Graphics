@@ -90,6 +90,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     public IBatch Begin()
     {
         CheckIdle();
+        if (IsLost) throw new DeviceLostException("Cannot record on a lost device.");
         _busy = true;
         try {
             return new Batch(this, BeginCore());
@@ -105,7 +106,26 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     {
         private bool _ended;
         private bool _submitted;
+        private SwapChainBase? _chain;
+        private bool _stored;
         private List<IDisposable>? _transients;
+        private List<BufferOwner>? _readbacks;
+
+        public SwapChainBase? StoredChain => _stored ? _chain : null;
+
+        public void Attach(SwapChainBase? chain, in RenderTarget target)
+        {
+            if (chain == null) return;
+            if (_chain != null && _chain != chain)
+                throw new InvalidOperationException("Only one presentation image can be written per batch.");
+            if (!_stored && target.Load == LoadOp.Load)
+                throw new InvalidOperationException("Clear the frame before loading its contents.");
+            if (_chain == null) {
+                _chain = chain;
+                chain.BeginRenderCore(commands);
+            }
+            _stored = target.Store == StoreOp.Store;
+        }
 
         public void Keep(IDisposable? item)
         {
@@ -151,6 +171,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 throw new ArgumentException("Copy needs distinct buffers and equal byte counts.");
             Failed = true;
             device.CopyCore(commands, from.Buffer, to.Buffer, source.Length, source.First, target.First, to.Desc.Usage);
+            if (to.Desc.Usage.HasFlag(BufferUsage.Readback)) (_readbacks ??= []).Add(to);
             Failed = false;
         }
 
@@ -194,10 +215,10 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             where TJob : struct, IRenderJob
         {
             CheckOpen();
-            device.ValidateTarget(in target);
+            var color = device.ValidateTarget(in target);
             _recording = true;
             try {
-                var encoder = new Encoder(this, device, commands, target, expected);
+                var encoder = new Encoder(this, device, commands, target, expected, color);
                 job.Record(ref encoder);
             }
             catch {
@@ -216,9 +237,15 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             foreach (var wait in waits) device.ValidateTicket(wait);
             _ended = true;
             try {
+                if (_chain != null && !_stored)
+                    throw new InvalidOperationException("Store the final color attachment before presentation.");
+                _chain?.BeforeSubmitCore(commands);
                 device.SubmitCore(commands);
                 var ticket = device.IssueTicket();
                 _submitted = true;
+                if (_readbacks != null)
+                    foreach (var owner in _readbacks) owner.LastWrite = ticket.Value;
+                _chain?.OnSubmitted(ticket);
                 return ticket;
             }
             finally {
@@ -252,7 +279,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     }
 
     private readonly ref struct Encoder(Batch batch, GraphicsDevice<TBuffer, TCommands, TTexture> device,
-        TCommands commands, RenderTarget target, IBindingValidation? expected) : IComputeCommands, IRenderCommands
+        TCommands commands, RenderTarget target, IBindingValidation? expected, TextureOwner? color = null) : IComputeCommands, IRenderCommands
     {
         private BoundResource[] Prepare<T, TArgs>(PipelineOwner<T> entry, in TArgs args, RenderTarget? attachment)
             where T : struct
@@ -260,7 +287,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         {
             var map = entry.Bindings;
             var values = entry.Resources;
-            device.ValidateBindings(in args, expected, attachment, values);
+            device.ValidateBindings(in args, expected, attachment, values, batch.StoredChain);
             for (var i = 0; i < values.Length; i++) {
                 if (values[i].Info.Kind != BindingKind.StorageBuffer) continue;
                 if (values[i].Buffer.Length < map.Span[i].MinimumSize ||
@@ -308,12 +335,13 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         {
             if (!device._pipelines.TryGetValue(pipeline.Id.Slot, out var owner)
                 || owner is not PipelineOwner<RenderPipeline<TArgs>> entry
-                || entry.Pipeline != pipeline || device.Resolve(target.Color.Id).Desc.Format != pipeline.Color)
+                || entry.Pipeline != pipeline || color == null || color.Desc.Format != pipeline.Color)
                 throw new ArgumentException("Unknown or incompatible render pipeline.", nameof(pipeline));
             var resources = Prepare(entry, in args, target);
             if (batch.Failed) throw new InvalidOperationException("The batch already failed.");
             // A job may catch a binder exception. Never submit the partially recorded commands.
             batch.Failed = true;
+            batch.Attach(color.Chain, target);
             device.PrepareCore(commands);
             try {
                 if (entry.Native is { } native) batch.Keep(native.Bind(commands, resources, target));

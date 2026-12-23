@@ -19,7 +19,7 @@
             header { display: flex; align-items: baseline; justify-content: space-between; }
             h1 { font-size: 1.4rem; font-weight: 500; }
             header span, footer { font-size: 0.9rem; color: #b6b5d4; }
-            canvas { width: 100%; height: auto; display: block; border-radius: 0.6rem; }
+            canvas { width: 100%; aspect-ratio: 16 / 9; display: block; border-radius: 0.6rem; }
             footer { padding-top: 1rem; }
             #status { overflow-wrap: anywhere; }
         </style>
@@ -28,7 +28,7 @@
         <main>
             <header><h1>Sunset</h1><span>Sia.Graphics · WebGPU</span></header>
             <p id="status" role="status">Starting WebGPU…</p>
-            <canvas width="960" height="540" aria-label="Sunset over a mountain lake"></canvas>
+            <canvas id="canvas" width="960" height="540" aria-label="Sunset over a mountain lake"></canvas>
             <footer>Browser · WebGPU &nbsp; / &nbsp; Desktop · WebGPU, Vulkan, D3D12</footer>
         </main>
         <script type="module" src="./main.js"></script>

@@ -1,16 +1,28 @@
-using System.Diagnostics.CodeAnalysis;
-
 namespace Sia.Graphics;
+
+/// <summary>The native window or canvas is no longer available. Reopen the surface before retrying.</summary>
+public sealed class SurfaceLostException(string message, Exception? inner = null)
+    : InvalidOperationException(message, inner);
 
 public interface ISurface : IDisposable
 {
-    public Format Format { get; }
-    public void Resize(uint width, uint height);
-    public bool TryAcquire([NotNullWhen(true)] out IFrame? frame);
+    public IGraphicsDevice Device { get; }
+    public SurfaceCapabilities GetCapabilities();
+    public ISwapChain CreateSwapChain(SwapChainDesc desc = default);
 }
 
-public interface IFrame : IDisposable
+/// <summary>Formats and modes are ordered by preference. Sizes are in framebuffer pixels.</summary>
+public readonly record struct SurfaceCapabilities(
+    ReadOnlyMemory<Format> Formats,
+    ReadOnlyMemory<PresentMode> PresentModes,
+    TextureUsage Usages,
+    PixelSize MinSize,
+    PixelSize MaxSize);
+
+public enum PresentMode
 {
-    public TextureView<TextureId> Color { get; }
-    public void Present(Ticket rendered);
+    Auto,
+    Fifo,
+    Immediate,
+    Mailbox
 }

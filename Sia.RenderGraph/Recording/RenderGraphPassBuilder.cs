@@ -1,3 +1,5 @@
+using Sia.Graphics;
+
 namespace Sia.RenderGraph;
 
 public sealed class RenderGraphPassBuilder
@@ -41,14 +43,16 @@ public sealed class RenderGraphPassBuilder
     public RenderGraphPassBuilder Write(
         RenderGraphTextureHandle texture,
         RenderGraphTextureUsage usage,
-        RenderGraphTextureSubresourceRange subresources = default) =>
-        Add(texture, RenderGraphAccess.Write, usage, subresources);
+        RenderGraphTextureSubresourceRange subresources = default,
+        StoreOp store = StoreOp.Store) =>
+        Add(texture, RenderGraphAccess.Write, usage, subresources, store);
 
     public RenderGraphPassBuilder ReadWrite(
         RenderGraphTextureHandle texture,
         RenderGraphTextureUsage usage,
-        RenderGraphTextureSubresourceRange subresources = default) =>
-        Add(texture, RenderGraphAccess.ReadWrite, usage, subresources);
+        RenderGraphTextureSubresourceRange subresources = default,
+        StoreOp store = StoreOp.Store) =>
+        Add(texture, RenderGraphAccess.ReadWrite, usage, subresources, store);
 
     public RenderGraphPassBuilder DependsOn(RenderGraphPassHandle dependency)
     {
@@ -62,7 +66,7 @@ public sealed class RenderGraphPassBuilder
         return this;
     }
 
-    private RenderGraphPassBuilder Add(
+    internal RenderGraphPassBuilder Add(
         RenderGraphBufferHandle buffer,
         RenderGraphAccess access,
         RenderGraphBufferUsage usage,
@@ -72,13 +76,14 @@ public sealed class RenderGraphPassBuilder
         return this;
     }
 
-    private RenderGraphPassBuilder Add(
+    internal RenderGraphPassBuilder Add(
         RenderGraphTextureHandle texture,
         RenderGraphAccess access,
         RenderGraphTextureUsage usage,
-        RenderGraphTextureSubresourceRange subresources)
+        RenderGraphTextureSubresourceRange subresources,
+        StoreOp store = StoreOp.Store)
     {
-        _graph.AddAccess(Handle, texture, access, usage, subresources);
+        _graph.AddAccess(Handle, texture, access, usage, subresources, store);
         return this;
     }
 }

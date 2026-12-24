@@ -159,7 +159,10 @@ public sealed partial class Dx12GraphicsDevice
         => Dx12.Dispatch(commands, groups);
 
     protected override void DrawCore(ComPtr<ID3D12GraphicsCommandList> commands, DrawRange draw)
-        => Dx12.Draw(commands, draw.VertexCount, draw.InstanceCount, draw.FirstVertex, draw.FirstInstance);
+    {
+        if (_portableDraw) Dx12.PushGraphicsConstants(commands, 0, (draw.FirstVertex, draw.FirstInstance));
+        Dx12.Draw(commands, draw.VertexCount, draw.InstanceCount, draw.FirstVertex, draw.FirstInstance);
+    }
 
     protected override void DisposeCore()
     {

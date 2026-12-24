@@ -4,6 +4,7 @@ namespace Sia.Graphics;
 public abstract class Surface : ISurface
 {
     private readonly ISurfaceDevice? _owner;
+    private bool _attached;
     private bool _disposed;
     private SwapChain? _chain;
 
@@ -13,7 +14,6 @@ public abstract class Surface : ISurface
         Device = device;
         _owner = device as ISurfaceDevice;
         CheckAvailable();
-        _owner?.AttachSurface();
     }
 
     public IGraphicsDevice Device { get; }
@@ -22,15 +22,27 @@ public abstract class Surface : ISurface
     protected abstract SwapChain CreateSwapChainCore(Format format, PresentMode mode, TextureUsage usage);
     protected abstract void DisposeCore();
 
+    // A derived constructor can still throw after the base constructor.
+    // Device factories attach on return, external surfaces on first use.
+    internal void Attach()
+    {
+        if (_attached) return;
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _owner?.AttachSurface();
+        _attached = true;
+    }
+
     public SurfaceCapabilities GetCapabilities()
     {
         CheckAvailable();
+        Attach();
         return QueryCapabilitiesCore();
     }
 
     public ISwapChain CreateSwapChain(SwapChainDesc desc = default)
     {
         CheckAvailable();
+        Attach();
         if (_chain != null)
             throw new InvalidOperationException("Dispose the existing swap chain before replacing it.");
 
@@ -73,7 +85,7 @@ public abstract class Surface : ISurface
         if (_chain != null)
             throw new InvalidOperationException("Dispose the swap chain before disposing its surface.");
         _disposed = true;
-        _owner?.DetachSurface();
+        if (_attached) _owner?.DetachSurface();
         DisposeCore();
     }
 }

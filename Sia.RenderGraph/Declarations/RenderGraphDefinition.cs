@@ -1,3 +1,5 @@
+using Sia.Graphics;
+
 namespace Sia.RenderGraph;
 
 public sealed class RenderGraphDefinition
@@ -55,7 +57,8 @@ internal readonly record struct RenderGraphTextureUse(
     int TextureIndex,
     RenderGraphAccess Access,
     RenderGraphTextureUsage Usage,
-    RenderGraphTextureSubresourceRange Subresources);
+    RenderGraphTextureSubresourceRange Subresources,
+    StoreOp Store);
 
 internal sealed record RenderGraphPassDefinition(
     string Name,

@@ -112,7 +112,8 @@ public sealed partial class WgpuGraphicsDevice
     {
         var descriptor = WGPUBufferDescriptor.Default;
         descriptor.Size = desc.ByteLength;
-        if (desc.Usage.HasFlag(BufferUsage.Storage)) descriptor.Usage |= WGPUBufferUsage.Storage;
+        // A storage read may need a private snapshot when another slice is writable.
+        if (desc.Usage.HasFlag(BufferUsage.Storage)) descriptor.Usage |= WGPUBufferUsage.Storage | WGPUBufferUsage.CopySrc;
         if (desc.Usage.HasFlag(BufferUsage.CopySrc)) descriptor.Usage |= WGPUBufferUsage.CopySrc;
         if (desc.Usage.HasFlag(BufferUsage.CopyDst)) descriptor.Usage |= WGPUBufferUsage.CopyDst;
         if (desc.Usage.HasFlag(BufferUsage.Readback)) descriptor.Usage |= WGPUBufferUsage.MapRead;
@@ -165,7 +166,8 @@ public sealed partial class WgpuGraphicsDevice
         var start = byteOffset & ~7UL;
         var prefix = (int)(byteOffset - start);
         var length = (ulong)MemoryMarshal.AsBytes(data.Span).Length + (ulong)prefix;
-        await WaitCoreAsync(Wgpu.MapBufferReadAsync(buffer, start, length, cancellation), default).ConfigureAwait(false);
+        await WaitCoreAsync(Wgpu.MapBufferReadAsync(buffer, start, length, cancellation), default)
+            .ConfigureAwait(OperatingSystem.IsBrowser());
         try {
             cancellation.ThrowIfCancellationRequested();
             var words = Wgpu.GetMappedRangeReadOnly<uint>(buffer, start, checked((int)(length / sizeof(uint))));
@@ -190,6 +192,12 @@ public sealed partial class WgpuGraphicsDevice
 
     protected override void DrawCore(WgpuGraphicsCommands commands, DrawRange draw)
         => Wgpu.Draw(commands.RenderPass, draw.VertexCount, draw.InstanceCount, draw.FirstVertex, draw.FirstInstance);
+
+    protected override IDisposable? RenderEmptyCore(WgpuGraphicsCommands commands, in RenderTarget target)
+    {
+        commands.BeginRenderPass(target);
+        return null;
+    }
 
     protected override void FinishPassCore(WgpuGraphicsCommands commands) => commands.EndPass();
 
@@ -230,7 +238,7 @@ public sealed partial class WgpuGraphicsDevice
                     await Task.WhenAny(completion, Task.Delay(1, cancellation)).ConfigureAwait(false);
             }
         }
-        await completion.WaitAsync(cancellation).ConfigureAwait(false);
+        await completion.WaitAsync(cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
     }
 
     protected override void DisposeCore()

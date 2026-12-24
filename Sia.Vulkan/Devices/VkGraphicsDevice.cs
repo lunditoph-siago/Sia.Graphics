@@ -93,7 +93,7 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
                         FragmentStoresAndAtomics = supported.FragmentStoresAndAtomics
                     }, source != null);
                     owner = new(instance, physical, device, (uint)i, source?.GetType());
-                    if (source != null) surface = new VulkanSurface(owner, handle);
+                    if (source != null) surface = AttachSurface(new VulkanSurface(owner, handle));
                     return owner;
                 }
             }

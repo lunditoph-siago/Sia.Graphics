@@ -186,26 +186,31 @@ public sealed partial class WgpuGraphicsDevice
         public override IDisposable? Bind(WgpuGraphicsCommands commands, ReadOnlySpan<BoundResource> resources,
             RenderTarget? target)
         {
-            if (target is { } color)
-                Wgpu.SetRenderPipeline(commands.BeginRenderPass(color), _render);
-            else
-                Wgpu.SetComputePipeline(commands.BeginComputePass(), _compute);
+            // Binding a read slice may record a copy, which must precede the native pass.
+            var handles = stackalloc WgpuHandle<WGPUBindGroup>[_groups.Length];
+            var count = 0;
+            try {
+                for (; count < _groups.Length; count++) {
+                    ref readonly var group = ref _groups[count];
+                    handles[count] = _device.CreateGroup(commands.Encoder, group.Layout, group.Entries, resources);
+                }
+                if (target is { } color)
+                    Wgpu.SetRenderPipeline(commands.BeginRenderPass(color), _render);
+                else
+                    Wgpu.SetComputePipeline(commands.BeginComputePass(), _compute);
 
-            for (var i = 0; i < _groups.Length; i++) {
-                ref readonly var group = ref _groups[i];
-                var handle = _device.CreateGroup(group.Layout, group.Entries, resources);
-                try {
+                for (var i = 0; i < count; i++) {
                     if (target.HasValue)
-                        Wgpu.SetBindGroup(commands.RenderPass, (uint)i, handle);
+                        Wgpu.SetBindGroup(commands.RenderPass, (uint)i, handles[i]);
                     else
-                        Wgpu.SetBindGroup(commands.ComputePass, (uint)i, handle);
+                        Wgpu.SetBindGroup(commands.ComputePass, (uint)i, handles[i]);
                 }
-                finally {
-                    // Encoding retains the group, which in turn retains its resources.
-                    Wgpu.Release(ref handle);
-                }
+                return null;
             }
-            return null;
+            finally {
+                // Encoding retains each group, which in turn retains its resources.
+                for (var i = 0; i < count; i++) Wgpu.Release(ref handles[i]);
+            }
         }
 
         public override void Dispose()

@@ -1,3 +1,4 @@
+using Sia.Graphics;
 using Sia.RenderGraph;
 
 namespace Sia.WebGPU;
@@ -76,7 +77,7 @@ public sealed class WgpuRenderGraphPassContext
         var accesses = Pass.Textures;
         for (var index = 0; index < accesses.Count; index++) {
             var access = accesses[index];
-            if (access.Texture != texture) {
+            if (access.Texture != texture || matchCount > 0 && found.Subresources == access.Subresources) {
                 continue;
             }
             found = access;
@@ -84,7 +85,7 @@ public sealed class WgpuRenderGraphPassContext
         }
         if (matchCount != 1) {
             throw new ArgumentException(
-                $"Pass '{Pass.Name}' must have exactly one access to infer a texture view range.",
+                $"Pass '{Pass.Name}' must have exactly one range to infer a texture view.",
                 nameof(texture));
         }
 
@@ -119,7 +120,7 @@ public sealed class WgpuRenderGraphPassContext
         bool cacheable = true)
     {
         var resource = Plan.Graph.GetTexture(texture);
-        var normalized = Normalize(resource.Descriptor, subresources);
+        var normalized = subresources.Normalize(resource.Descriptor);
         if (!DeclaresSubresources(texture, normalized)) {
             throw new ArgumentException(
                 $"Pass '{Pass.Name}' did not declare the requested texture subresources.",
@@ -200,7 +201,7 @@ public sealed class WgpuRenderGraphPassContext
                 : new WGPURenderPassColorAttachment[colorAttachments.Length];
         for (var index = 0; index < colorAttachments.Length; index++) {
             var attachment = colorAttachments[index];
-            ValidateRenderAttachment(attachment.Texture, attachment.Subresources);
+            ValidateRenderAttachment(attachment.Texture, attachment.Subresources, attachment.LoadOp, attachment.StoreOp);
             var view = GetTextureView(
                 attachment.Texture, attachment.Subresources, attachment.Cacheable);
             lowered[index] = WGPURenderPassColorAttachment.Default;
@@ -212,7 +213,12 @@ public sealed class WgpuRenderGraphPassContext
 
         var loweredDepthStencil = WGPURenderPassDepthStencilAttachment.Default;
         if (depthStencilAttachment is { } depthStencil) {
-            ValidateRenderAttachment(depthStencil.Texture, depthStencil.Subresources);
+            if (depthStencil.DepthStoreOp != WGPUStoreOp.Undefined || depthStencil.DepthReadOnly)
+                ValidateRenderAttachment(depthStencil.Texture, depthStencil.Subresources,
+                    depthStencil.DepthLoadOp, depthStencil.DepthStoreOp, depthStencil.DepthReadOnly);
+            if (depthStencil.StencilStoreOp != WGPUStoreOp.Undefined)
+                ValidateRenderAttachment(depthStencil.Texture, depthStencil.Subresources,
+                    depthStencil.StencilLoadOp, depthStencil.StencilStoreOp, depthStencil.StencilReadOnly);
             var view = GetTextureView(
                 depthStencil.Texture, depthStencil.Subresources, depthStencil.Cacheable);
             loweredDepthStencil.View = (WGPUTextureView*)view.DangerousGetHandle();
@@ -265,15 +271,17 @@ public sealed class WgpuRenderGraphPassContext
         return computePass;
     }
 
-    private void ValidateRenderAttachment(RenderGraphTextureHandle texture, RenderGraphTextureSubresourceRange subresources)
+    private void ValidateRenderAttachment(RenderGraphTextureHandle texture, RenderGraphTextureSubresourceRange subresources,
+        WGPULoadOp load, WGPUStoreOp store, bool readOnly = false)
     {
-        var normalized = Normalize(Plan.Graph.GetTexture(texture).Descriptor, subresources);
+        var normalized = subresources.Normalize(Plan.Graph.GetTexture(texture).Descriptor);
         foreach (var access in Pass.Textures) {
-            if (access.Texture == texture &&
-                (access.Usage & RenderGraphTextureUsage.RenderAttachment) != 0 &&
-                Contains(access.Subresources, normalized)) {
-                return;
-            }
+            if (access.Texture != texture || !access.Usage.HasFlag(RenderGraphTextureUsage.RenderAttachment)
+                || !access.Subresources.Contains(normalized)) continue;
+            if (readOnly && access.Access != RenderGraphAccess.Write) return;
+            if (!readOnly && access.Access != RenderGraphAccess.Read
+                && (load != WGPULoadOp.Load || access.Access == RenderGraphAccess.ReadWrite)
+                && store == (access.Store == StoreOp.Store ? WGPUStoreOp.Store : WGPUStoreOp.Discard)) return;
         }
         throw new ArgumentException($"Pass '{Pass.Name}' did not declare the requested render attachment.", nameof(texture));
     }
@@ -285,7 +293,7 @@ public sealed class WgpuRenderGraphPassContext
         var accesses = Pass.Textures;
         for (var index = 0; index < accesses.Count; index++) {
             var access = accesses[index];
-            if (access.Texture == texture && Contains(access.Subresources, normalized)) {
+            if (access.Texture == texture && access.Subresources.Contains(normalized)) {
                 return true;
             }
         }
@@ -303,56 +311,6 @@ public sealed class WgpuRenderGraphPassContext
         throw new ArgumentException(
             "Render graph texture is not part of the current plan.", nameof(texture));
     }
-
-    private static RenderGraphTextureSubresourceRange Normalize(
-        RenderGraphTextureDescriptor descriptor,
-        RenderGraphTextureSubresourceRange subresources)
-    {
-        if (subresources.BaseMipLevel >= descriptor.MipLevelCount ||
-            subresources.BaseArrayLayer >= descriptor.DepthOrArrayLayers) {
-            throw new ArgumentOutOfRangeException(nameof(subresources));
-        }
-
-        var mipLevelCount = subresources.MipLevelCount == 0
-            ? descriptor.MipLevelCount - subresources.BaseMipLevel
-            : subresources.MipLevelCount;
-        var arrayLayerCount = subresources.ArrayLayerCount == 0
-            ? descriptor.DepthOrArrayLayers - subresources.BaseArrayLayer
-            : subresources.ArrayLayerCount;
-        if (mipLevelCount > descriptor.MipLevelCount - subresources.BaseMipLevel ||
-            arrayLayerCount > descriptor.DepthOrArrayLayers - subresources.BaseArrayLayer) {
-            throw new ArgumentOutOfRangeException(nameof(subresources));
-        }
-        if (descriptor.Dimension == RenderGraphTextureDimension.D3 &&
-            (subresources.BaseArrayLayer != 0 ||
-             arrayLayerCount != descriptor.DepthOrArrayLayers)) {
-            throw new ArgumentException(
-                "3D texture views cannot select individual depth slices.",
-                nameof(subresources));
-        }
-        if (!SupportsAspect(descriptor.Format, subresources.Aspect)) {
-            throw new ArgumentException(
-                "The requested aspect is not present in the texture format.",
-                nameof(subresources));
-        }
-
-        return subresources with {
-            MipLevelCount = mipLevelCount,
-            ArrayLayerCount = arrayLayerCount
-        };
-    }
-
-    private static bool Contains(
-        RenderGraphTextureSubresourceRange declared,
-        RenderGraphTextureSubresourceRange requested) =>
-        requested.BaseMipLevel >= declared.BaseMipLevel &&
-        requested.BaseMipLevel + requested.MipLevelCount <=
-            declared.BaseMipLevel + declared.MipLevelCount &&
-        requested.BaseArrayLayer >= declared.BaseArrayLayer &&
-        requested.BaseArrayLayer + requested.ArrayLayerCount <=
-            declared.BaseArrayLayer + declared.ArrayLayerCount &&
-        (declared.Aspect == RenderGraphTextureAspect.All ||
-         declared.Aspect == requested.Aspect);
 
     private static WGPUTextureViewDimension GetViewDimension(
         RenderGraphTextureDimension dimension,
@@ -372,22 +330,5 @@ public sealed class WgpuRenderGraphPassContext
             RenderGraphTextureAspect.DepthOnly => WGPUTextureAspect.DepthOnly,
             RenderGraphTextureAspect.StencilOnly => WGPUTextureAspect.StencilOnly,
             _ => throw new ArgumentOutOfRangeException(nameof(aspect))
-        };
-
-    private static bool SupportsAspect(
-        RenderGraphTextureFormat format,
-        RenderGraphTextureAspect aspect) =>
-        format switch {
-            RenderGraphTextureFormat.Stencil8 =>
-                aspect is RenderGraphTextureAspect.All or
-                    RenderGraphTextureAspect.StencilOnly,
-            RenderGraphTextureFormat.Depth16Unorm or
-            RenderGraphTextureFormat.Depth24Plus or
-            RenderGraphTextureFormat.Depth32Float =>
-                aspect is RenderGraphTextureAspect.All or
-                    RenderGraphTextureAspect.DepthOnly,
-            RenderGraphTextureFormat.Depth24PlusStencil8 or
-            RenderGraphTextureFormat.Depth32FloatStencil8 => true,
-            _ => aspect == RenderGraphTextureAspect.All
         };
 }

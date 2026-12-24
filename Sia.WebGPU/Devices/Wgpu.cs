@@ -311,7 +311,8 @@ public static partial class Wgpu
         CancellationToken cancellationToken)
     {
         try {
-            await nativeTask.ConfigureAwait(false);
+            // Emdawn keeps the JS buffer table on the Worker that started the map.
+            await nativeTask.ConfigureAwait(OperatingSystem.IsBrowser());
             if (cancellationToken.IsCancellationRequested) {
                 UnmapBuffer(buffer);
                 cancellationToken.ThrowIfCancellationRequested();
@@ -329,7 +330,7 @@ public static partial class Wgpu
     private static async Task<T> WaitAsync<T>(Task<T> nativeTask, CancellationToken cancellationToken, Action<T> release)
     {
         try {
-            return await nativeTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return await nativeTask.WaitAsync(cancellationToken).ConfigureAwait(OperatingSystem.IsBrowser());
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
             _ = ReleaseWhenCompletedAsync(nativeTask, release);

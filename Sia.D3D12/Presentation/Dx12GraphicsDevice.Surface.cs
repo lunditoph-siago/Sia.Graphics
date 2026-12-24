@@ -20,7 +20,7 @@ public sealed partial class Dx12GraphicsDevice
         var window = GetWindow(source);
         var device = Create();
         try {
-            return (device, new Dx12Surface(device, window));
+            return (device, AttachSurface(new Dx12Surface(device, window)));
         }
         catch {
             device.DisposeAsync().AsTask().GetAwaiter().GetResult();
@@ -29,7 +29,7 @@ public sealed partial class Dx12GraphicsDevice
     }
 
     public ISurface CreateSurface(SurfaceSource source)
-        => new Dx12Surface(this, GetWindow(source));
+        => AttachSurface(new Dx12Surface(this, GetWindow(source)));
 
     private static nint GetWindow(SurfaceSource source)
     {

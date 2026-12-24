@@ -7,6 +7,8 @@ public sealed partial class RenderGraphRegistry
     private readonly Dictionary<object, Pipeline> _pipelines = [];
     private readonly Dictionary<long, Pipeline> _passPipelines = [];
 
+    internal void CheckPassUpdate() => CheckMutable();
+
     private sealed class Pipeline(object key, IDisposable owner)
     {
         public object Key => key;
@@ -21,8 +23,8 @@ public sealed partial class RenderGraphRegistry
         try {
             var binding = Bind(_handlers, key, prepare);
             return new(() => {
-                binding.Dispose();
                 pass.Dispose();
+                binding.Dispose();
             });
         }
         catch {
@@ -65,9 +67,12 @@ public sealed partial class RenderGraphRegistry
     {
         if (_passPipelines.Count == 0) return;
         CheckMutable();
-        if (_passPipelines.Remove(order, out var pipeline) && --pipeline.Users == 0) {
-            _pipelines.Remove(pipeline.Key);
+        if (!_passPipelines.TryGetValue(order, out var pipeline)) return;
+        if (pipeline.Users == 1) {
             pipeline.Owner.Dispose();
+            _pipelines.Remove(pipeline.Key);
         }
+        pipeline.Users--;
+        _passPipelines.Remove(order);
     }
 }

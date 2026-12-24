@@ -45,7 +45,7 @@ public sealed partial class WgpuGraphicsDevice
     private WgpuSurface WrapSurface(WgpuHandle<WGPUSurface> surface)
     {
         try {
-            return new WgpuSurface(this, surface);
+            return AttachSurface(new WgpuSurface(this, surface));
         }
         catch {
             Wgpu.Release(ref surface);

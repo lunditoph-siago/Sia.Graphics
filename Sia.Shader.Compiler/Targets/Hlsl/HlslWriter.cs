@@ -10,8 +10,11 @@ public static class HlslWriter
     public static string Write(Module module)
     {
         ArgumentNullException.ThrowIfNull(module);
-        return new Writer(module).Emit();
+        return Write(module, null);
     }
+
+    internal static string Write(Module module, List<IoBinding>? fragmentInputs)
+        => new Writer(module, fragmentInputs).Emit();
 
     private static NotSupportedException Unsupported(string detail)
         => new($"HLSL output does not support {detail}.");
@@ -94,7 +97,7 @@ public static class HlslWriter
         return Convert.ToString(literal.Value, CultureInfo.InvariantCulture) + (scalar.Kind == ScalarKind.Uint ? "u" : "");
     }
 
-    private sealed class Writer(Module module)
+    private sealed class Writer(Module module, List<IoBinding>? fragmentInputs)
     {
         private readonly StringBuilder _text = new();
         private readonly HashSet<string> _wrappers = [];
@@ -131,6 +134,8 @@ public static class HlslWriter
                     throw Unsupported($"unresolved specialization constant {constant.Name}");
                 Line($"static const {Declare(constant.Type, Id(constant.Name))} = {Expr(constant.Value)};");
             }
+            if (fragmentInputs != null)
+                Line("cbuffer SiaDraw : register(b0, space1) { uint firstVertex; uint firstInstance; };");
             foreach (var global in module.Globals) Global(global);
             foreach (var helper in module.Functions.Where(f => f.Stage == null))
                 Line(Signature(helper, false) + ";");
@@ -144,7 +149,16 @@ public static class HlslWriter
             var name = TypeName(structure);
             Open($"struct {name} ");
             uint cursor = 0;
-            foreach (var member in structure.Members) {
+            // DXIL links registers as well as semantics. Keep the fragment's input
+            // prefix intact, leaving unused vertex outputs after it. Constructors
+            // still assign by name in the original, shared IR order.
+            IEnumerable<StructMember> members = structure.Members;
+            if (fragmentInputs != null && module.Functions.Any(f => f.Stage == ShaderStage.Vertex && f.ReturnType == structure))
+                members = members.OrderBy(m => {
+                    var index = fragmentInputs.FindIndex(b => b.Location == m.Binding?.Location && b.Builtin == m.Binding?.Builtin);
+                    return index < 0 ? int.MaxValue : index;
+                });
+            foreach (var member in members) {
                 if (member.Offset is uint offset) {
                     if (offset < cursor || (offset - cursor) % 4 != 0) throw Unsupported("unaligned structure members");
                     for (; cursor < offset; cursor += 4) Line($"uint pad_{cursor};");
@@ -209,6 +223,15 @@ public static class HlslWriter
             else if (function.Stage is ShaderStage.Mesh or ShaderStage.Task) throw Unsupported($"stage {function.Stage}");
             if (function.EarlyDepthTest) Line("[earlydepthstencil]");
             Open(Signature(function, initialize && index == null) + " ");
+            if (fragmentInputs != null && function.Stage == ShaderStage.Vertex) {
+                foreach (var arg in function.Arguments) {
+                    var name = Id(arg.Name);
+                    ApplyDrawOffset(name, arg.Binding);
+                    if (arg.Type is ShaderType.Structure structure)
+                        foreach (var member in structure.Members)
+                            ApplyDrawOffset($"{name}.{Id(member.Name)}", member.Binding);
+                }
+            }
             if (initialize) {
                 Open($"if ({(index == null ? "groupIndex" : Id(index.Name))} == 0) ");
                 foreach (var global in module.Globals.Where(g => g.Space == AddressSpace.Workgroup)) {
@@ -222,6 +245,12 @@ public static class HlslWriter
             }
             Body(function.Body);
             Close();
+        }
+
+        private void ApplyDrawOffset(string name, IoBinding? binding)
+        {
+            if (binding?.Builtin == "vertex_index") Line($"{name} += firstVertex;");
+            if (binding?.Builtin == "instance_index") Line($"{name} += firstInstance;");
         }
 
         private void Body(Block block, Action? continuing = null)

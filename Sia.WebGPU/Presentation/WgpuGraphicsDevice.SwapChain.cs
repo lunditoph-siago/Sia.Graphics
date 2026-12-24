@@ -92,7 +92,12 @@ public sealed partial class WgpuGraphicsDevice
         protected override ValueTask DisposeCoreAsync()
         {
             Unconfigure();
-            return ValueTask.CompletedTask;
+            if (!OperatingSystem.IsWindows() || Device.IsLost) return ValueTask.CompletedTask;
+            // Dawn defers DXGI releases past the last render ticket. Advance
+            // the queue before another surface can reuse the same HWND.
+            var graphics = (WgpuGraphicsDevice)Device;
+            Wgpu.Submit(graphics._queue, []);
+            return new(graphics.WaitCoreAsync(graphics.CompletionCore(), default));
         }
     }
 }

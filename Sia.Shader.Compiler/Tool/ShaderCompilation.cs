@@ -19,11 +19,12 @@ internal static class ShaderCompilation
         var temp = Directory.CreateDirectory(Path.Combine(request.Output, ".generate-" + Guid.NewGuid().ToString("N"))).FullName;
         try {
             var writer = new ShaderCatalogWriter();
+            var linker = new ProgramLinker(assembly, intrinsics);
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, entry, fragment) in programs) {
                 if (!names.Add(name)) throw new InvalidDataException($"Ambiguous program '{name}'. Select a qualified entry.");
                 ArgumentWriter.Identifier(name);
-                var program = PortableProgram.Compile(assembly, intrinsics, entry, fragment);
+                var program = linker.Link(entry, fragment);
                 var stages = new List<string>();
                 foreach (var stage in program.Stages) {
                     var artifacts = new List<string>();
@@ -69,20 +70,17 @@ internal static class ShaderCompilation
             var kernel = Find(entry, ShaderStage.Compute);
             yield return (kernel.Name, kernel, null);
         }
-        else if (request.Render is null) {
+        else {
             foreach (var kernel in kernels.Where(k => k.Stage == ShaderStage.Compute))
                 yield return (kernel.Name, kernel, null);
         }
-        if (request.Render is { } render) {
-            if (render.Split(['=', ',']) is not [var name, var vertex, var fragment])
-                throw new ArgumentException("Expected --render Name=Type.Vertex,Type.Fragment.");
+        foreach (var (name, vertex, fragment) in request.Renders)
             yield return (name, Find(vertex, ShaderStage.Vertex), Find(fragment, ShaderStage.Fragment));
-        }
-        else if (request.Entry is null && kernels.Any(k => k.Stage != ShaderStage.Compute)) {
+        if (request.Renders.Count == 0 && request.Entry is null && kernels.Any(k => k.Stage != ShaderStage.Compute)) {
             var vertices = kernels.Where(k => k.Stage == ShaderStage.Vertex).ToArray();
             var fragments = kernels.Where(k => k.Stage == ShaderStage.Fragment).ToArray();
             if (vertices.Length != 1 || fragments.Length != 1)
-                throw new ArgumentException("Select the render pair with --render Name=Type.Vertex,Type.Fragment.");
+                throw new ArgumentException("Select render pairs with SiaShaderRender items or repeated --render Name=Type.Vertex,Type.Fragment.");
             yield return ("Render", vertices[0], fragments[0]);
         }
     }

@@ -1,13 +1,14 @@
 addToLibrary({
     $siaGraphicsCanvasBridge__deps: ['$GL'],
     $siaGraphicsCanvasBridge__postset: `
-#if PTHREADS
-        if (!ENVIRONMENT_IS_PTHREAD)
-#endif
-            globalThis.__siaGraphicsNextTurn ??= () => new Promise(resolve => setTimeout(resolve, 0));
+        globalThis.__siaGraphicsNextTurn ??= () => new Promise(resolve => setTimeout(resolve, 0));
     `,
     $siaGraphicsCanvasBridge: {
         devices: new Map(), observers: new WeakMap(), hosts: new Map(), nextToken: 0, initialized: false,
+#if PTHREADS
+        // Transferring a DOM canvas is irreversible. Only the active surface owns the GL selector.
+        transfers: new WeakMap(), canvases: new Map(), nextCanvas: 0,
+#endif
         release(id, token) {
             const record = this.devices.get(id);
             if (!record || record.token !== token) return;
@@ -35,14 +36,24 @@ addToLibrary({
         if (siaGraphicsCanvasBridge.initialized) return 1;
         siaGraphicsCanvasBridge.initialized = true;
         self.addEventListener('message', (event) => {
-            if (event.data.siaGraphicsCanvas !== 'bind') return;
+            const { siaGraphicsCanvas: action, id, token, canvas, key, port, error } = event.data;
+            if (action !== 'bind' && action !== 'forget') return;
             event.stopImmediatePropagation();
-            const { id, token, canvas, port, error } = event.data;
+            const canvases = siaGraphicsCanvasBridge.canvases;
+            if (action === 'forget') { canvases.delete(key); return; }
+            // A cancellation can beat the transfer message. Preserve the canvas for a retry.
+            if (canvas) canvases.set(key, canvas);
             const record = siaGraphicsCanvasBridge.devices.get(id);
             if (!record || record.token !== token) { port?.close(); return; }
             if (error) { record.error ||= error; return; }
             record.port = port;
-            if (canvas) GL.offscreenCanvases[id] = { id, offscreenCanvas: canvas };
+            if (key) {
+                const offscreenCanvas = canvases.get(key);
+                if (!offscreenCanvas) { record.error = 'Transferred canvas is unavailable'; return; }
+                GL.offscreenCanvases[id] = { id, offscreenCanvas };
+            } else {
+                port.onmessage = event => { record.error ||= event.data.error; };
+            }
             record.ready = true;
         }, true);
         return 1;
@@ -78,19 +89,36 @@ addToLibrary({
                 if (!owner.context) throw new Error('Ordinary canvas context is unavailable');
                 channel.port1.onmessage = (event) => {
                     if (siaGraphicsCanvasBridge.hosts.get(id) !== owner) return;
-                    const { pixels, width, height } = event.data;
-                    if (canvas.width !== width || canvas.height !== height) {
-                        canvas.width = width; canvas.height = height; owner.image = null;
+                    try {
+                        const { pixels, width, height } = event.data;
+                        if (canvas.width !== width) canvas.width = width;
+                        if (canvas.height !== height) canvas.height = height;
+                        if (owner.image?.width !== width || owner.image.height !== height)
+                            owner.image = new ImageData(width, height);
+                        owner.image.data.set(pixels);
+                        owner.context.putImageData(owner.image, 0, 0);
+                    } catch (error) {
+                        owner.port.postMessage({ error: error.message || String(error) });
                     }
-                    owner.image ??= new ImageData(width, height);
-                    owner.image.data.set(pixels);
-                    owner.context.putImageData(owner.image, 0, 0);
                 };
                 worker.postMessage({ siaGraphicsCanvas: 'bind', id, token, port: channel.port2 }, [channel.port2]);
             } else {
                 if (!canvas.transferControlToOffscreen) throw new Error('OffscreenCanvas is unavailable');
-                const offscreen = canvas.transferControlToOffscreen();
-                worker.postMessage({ siaGraphicsCanvas: 'bind', id, token, canvas: offscreen, port: channel.port2 }, [offscreen, channel.port2]);
+                const bridge = siaGraphicsCanvasBridge;
+                let transfer = bridge.transfers.get(canvas);
+                if (!transfer) {
+                    transfer = { worker, key: ++bridge.nextCanvas, canvas: canvas.transferControlToOffscreen() };
+                    bridge.transfers.set(canvas, transfer);
+                    bridge.cleanup ??= new FinalizationRegistry(({ worker, key }) =>
+                        worker.postMessage({ siaGraphicsCanvas: 'forget', key }));
+                    bridge.cleanup.register(canvas, { worker, key: transfer.key });
+                }
+                if (transfer.worker !== worker)
+                    throw new Error('Canvas belongs to another Worker. Use a new HTML canvas.');
+                const { key, canvas: offscreen } = transfer;
+                worker.postMessage({ siaGraphicsCanvas: 'bind', id, token, key, canvas: offscreen, port: channel.port2 },
+                    offscreen ? [offscreen, channel.port2] : [channel.port2]);
+                transfer.canvas = null;
             }
             siaGraphicsCanvasBridge.hosts.set(id, owner);
         } catch (error) {

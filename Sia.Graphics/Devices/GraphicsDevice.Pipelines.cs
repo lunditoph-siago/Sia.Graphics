@@ -21,7 +21,10 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     }
 
     protected readonly record struct BoundResource(BindingInfo Info, Slice<BufferId, byte> Buffer,
-        TextureView<TextureId> Texture, SamplerDesc Sampler, Memory<byte> Constants);
+        TextureView<TextureId> Texture, SamplerDesc Sampler, Memory<byte> Constants)
+    {
+        public bool ReadAliasesWrite { get; init; }
+    }
 
     public TextureDesc GetTextureDesc(TextureId id) => Resolve(id).Desc;
     public BufferDesc GetBufferDesc(BufferId id) => Resolve(id).Desc;

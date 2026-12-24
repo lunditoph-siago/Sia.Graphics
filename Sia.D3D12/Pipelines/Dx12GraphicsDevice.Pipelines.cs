@@ -10,7 +10,30 @@ namespace Sia.D3D12;
 
 public sealed partial class Dx12GraphicsDevice
 {
+    // Custom BindRender callbacks own their root signature. Only linked
+    // pipelines reserve root parameter zero for the portable draw origin.
+    private bool _portableDraw;
+
     protected override ShaderTarget Target => ShaderTarget.Dxil;
+
+    protected override IDisposable? RenderEmptyCore(Commands commands, in RenderTarget target)
+    {
+        if (target.Load != LoadOp.Clear) return null;
+        var texture = GetTexture(target.Color.Id);
+        var range = target.Color.Range;
+        var subresource = range.FirstLayer * GetTextureDesc(target.Color.Id).Mips + range.FirstMip;
+        var allocation = new Descriptors(this);
+        try {
+            Dx12.Transition(commands, texture, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET, subresource);
+            allocation.BeginRender(commands, target);
+            Dx12.Transition(commands, texture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON, subresource);
+            return allocation;
+        }
+        catch {
+            allocation.Dispose();
+            throw;
+        }
+    }
 
     protected override NativePipeline CreateComputeCore(ShaderArtifact shader)
     {
@@ -43,7 +66,7 @@ public sealed partial class Dx12GraphicsDevice
                     (binding.Data!.Stride % 4 != 0 || binding.Data.Stride > 2048))
                     throw new NotSupportedException($"Invalid D3D12 structure stride for slot {binding.Slot.Index}.");
             }
-            _signature = CreateSignature(device.Device, shader.Bindings.Span, _views, _samplers);
+            _signature = CreateSignature(device.Device, shader.Bindings.Span, _views, _samplers, fragment != null);
             try {
                 _state = fragment is null
                     ? Dx12.CreateComputePipeline(device.Device, _signature, shader.Code.Span)
@@ -59,7 +82,7 @@ public sealed partial class Dx12GraphicsDevice
         // One table per shader-visible heap. Each range maps its logical slot
         // to an explicit register and space, independent of binding order.
         private static unsafe ComPtr<ID3D12RootSignature> CreateSignature(ComPtr<ID3D12Device> device,
-            ReadOnlySpan<PhysicalBinding> bindings, int views, int samplers)
+            ReadOnlySpan<PhysicalBinding> bindings, int views, int samplers, bool render)
         {
             var ranges = new D3D12_DESCRIPTOR_RANGE[bindings.Length];
             int view = 0, sampler = 0;
@@ -81,10 +104,15 @@ public sealed partial class Dx12GraphicsDevice
                 };
             }
             fixed (D3D12_DESCRIPTOR_RANGE* start = ranges) {
-                var tables = stackalloc D3D12_ROOT_PARAMETER[2];
-                var desc = new D3D12_ROOT_SIGNATURE_DESC { pParameters = tables };
-                if (views > 0) tables[desc.NumParameters++] = Table(start, views);
-                if (samplers > 0) tables[desc.NumParameters++] = Table(start + views, samplers);
+                var parameters = stackalloc D3D12_ROOT_PARAMETER[3];
+                var desc = new D3D12_ROOT_SIGNATURE_DESC { pParameters = parameters };
+                if (render) parameters[desc.NumParameters++] = new() {
+                    ParameterType = D3D12_ROOT_PARAMETER_TYPE.D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+                    ShaderVisibility = D3D12_SHADER_VISIBILITY.D3D12_SHADER_VISIBILITY_VERTEX,
+                    Data = new() { Constants = new() { RegisterSpace = 1, Num32BitValues = 2 } }
+                };
+                if (views > 0) parameters[desc.NumParameters++] = Table(start, views);
+                if (samplers > 0) parameters[desc.NumParameters++] = Table(start + views, samplers);
                 return Dx12.CreateRootSignature(device, in desc);
             }
 
@@ -137,7 +165,10 @@ public sealed partial class Dx12GraphicsDevice
                 allocation.Bind(commands, resources, target.HasValue, _views, _samplers, _states);
                 foreach (var (key, state) in _states)
                     Dx12.Transition(commands, key.Resource, D3D12_RESOURCE_STATE_COMMON, state, key.Subresource);
-                if (target is { } render) allocation.BeginRender(commands, render);
+                if (target is { } render) {
+                    allocation.BeginRender(commands, render);
+                    _device._portableDraw = true;
+                }
                 return allocation;
             }
             catch {
@@ -149,6 +180,7 @@ public sealed partial class Dx12GraphicsDevice
 
         public override void End(Commands commands)
         {
+            _device._portableDraw = false;
             try {
                 foreach (var (key, state) in _states)
                     Dx12.Transition(commands, key.Resource, state, D3D12_RESOURCE_STATE_COMMON, key.Subresource);

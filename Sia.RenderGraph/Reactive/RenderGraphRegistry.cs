@@ -10,7 +10,10 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
     private readonly Dictionary<RenderGraphPassKey, Entry<Func<RenderGraphRegistry, RenderGraphPassHandler>>> _handlers = [];
     private readonly Dictionary<RenderGraphBufferKey, IBufferOwner> _ownedBuffers = [];
     private readonly Dictionary<RenderGraphTextureKey, ITextureOwner> _ownedTextures = [];
-    private readonly Dictionary<RenderGraphBufferHandle, IBufferOwner> _boundBuffers = [];
+    private readonly Dictionary<RenderGraphBufferHandle,
+        (IBufferOwner Owner, List<RenderGraphBufferRange>? Initialized)> _boundBuffers = [];
+    private readonly List<(List<RenderGraphBufferRange> Initialized,
+        RenderGraphBufferRange Required, string Name)> _storageExports = [];
     private readonly Dictionary<RenderGraphTextureHandle, (TextureId Id, TextureDesc Desc)> _boundTextures = [];
     private RenderGraphTextureHandle _frameHandle;
     private PassBindings[]? _orderedHandlers;
@@ -81,9 +84,15 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
             var handlers = _orderedHandlers ??= PrepareBindings(graph);
             using var batch = device.Queue.Begin();
             LastSubmission = null;
+            // A cached allocation carries no initialization across executions.
+            foreach (var buffer in _boundBuffers.Values) buffer.Initialized?.Clear();
             foreach (var pass in handlers) {
                 var context = new RenderGraphPassContext(this, pass, batch);
                 pass.Handler(context);
+            }
+            foreach (var (initialized, required, name) in _storageExports) {
+                if (!RenderGraphCompiler.BufferHistory.IsBufferCovered(initialized, required))
+                    throw new InvalidOperationException($"Cannot export uninitialized storage in '{name}'.");
             }
             var ticket = batch.Submit(waits);
             LastSubmission = ticket;
@@ -111,7 +120,8 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
         return Texture(key).Id;
     }
 
-    internal IBufferOwner Buffer(RenderGraphBufferHandle handle) => _boundBuffers[handle];
+    internal (IBufferOwner Owner, List<RenderGraphBufferRange>? Initialized) Buffer(RenderGraphBufferHandle handle)
+        => _boundBuffers[handle];
     internal (TextureId Id, TextureDesc Desc) Texture(RenderGraphTextureHandle handle) => _boundTextures[handle];
 
     internal IBufferOwner Buffer(RenderGraphBufferKey key)
@@ -129,6 +139,7 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
     protected override void BindingsChanged()
     {
         _boundBuffers.Clear();
+        _storageExports.Clear();
         _boundTextures.Clear();
         _frameHandle = default;
         _orderedHandlers = null;
@@ -137,11 +148,21 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
 
     protected override void Invalidate()
     {
-        BindingsChanged();
-        foreach (var buffer in _ownedBuffers.Values) buffer.Dispose();
-        foreach (var texture in _ownedTextures.Values) texture.Dispose();
-        _ownedBuffers.Clear();
-        _ownedTextures.Clear();
+        var owned = _ownedBuffers.Count + _ownedTextures.Count;
+        try {
+            foreach (var (key, buffer) in _ownedBuffers) {
+                buffer.Dispose();
+                _ownedBuffers.Remove(key);
+            }
+            foreach (var (key, texture) in _ownedTextures) {
+                texture.Dispose();
+                _ownedTextures.Remove(key);
+            }
+        }
+        finally {
+            // A busy device refuses the first release. Its previous exports remain valid.
+            if (owned == 0 || owned != _ownedBuffers.Count + _ownedTextures.Count) BindingsChanged();
+        }
     }
 
     private protected override void ReleaseResources()

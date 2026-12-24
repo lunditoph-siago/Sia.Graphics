@@ -30,17 +30,20 @@ internal static class ArgumentWriter
         var args = new string[program.ArgumentOrder.Count];
         var graphArgs = new string[args.Length];
         var values = new string[args.Length];
-        var order = program.ArgumentOrder.Select(Field).ToList();
+        var order = program.ArgumentOrder.ToList();
         var types = new List<(DataLayout Layout, string Type)>();
         var bindings = new StringBuilder();
         var declarations = new StringBuilder();
         var names = new HashSet<string>(StringComparer.Ordinal) { "Layout", "Visit", "Declare", "Resolve" };
 
-        void Argument(string type, string field, string? graphType = null, string? resolve = null)
+        void Argument(string type, string parameter, string? graphType = null, string? resolve = null)
         {
+            var position = order.IndexOf(parameter);
+            if (position < 0) throw new InvalidDataException($"Missing parameter '{parameter}' in {name}.");
+            // A linked scalar may appear at different offsets in the vertex and fragment blocks.
+            if (args[position] != null) return;
+            var field = Field(parameter);
             if (!names.Add(field)) throw new InvalidDataException($"Duplicate argument name '{field}' in {name}.");
-            var position = order.IndexOf(field);
-            if (position < 0) throw new InvalidDataException($"Missing parameter '{field}' in {name}.");
             args[position] = $"{type} {field}";
             graphArgs[position] = $"{graphType ?? type} {field}";
             values[position] = resolve ?? field;
@@ -63,17 +66,17 @@ internal static class ArgumentWriter
             switch (info.Kind) {
                 case BindingKind.StorageBuffer:
                     var element = ElementType(name + field + "Element", info.Data!);
-                    Argument($"Slice<BufferId, {element}>", field, "RenderGraphBufferKey", $"context.GetBuffer<{element}>({field})");
+                    Argument($"Slice<BufferId, {element}>", resource.Name, "RenderGraphBufferKey", $"context.GetBuffer<{element}>({field})");
                     bindings.AppendLine($"        sink.Storage({slot}, {field}, Access.{info.Access});");
                     declarations.AppendLine($"        pass.{info.Access}({field}, Sia.RenderGraph.RenderGraphBufferUsage.Storage);");
                     break;
                 case BindingKind.Texture2D:
-                    Argument("TextureView<TextureId>", field, "RenderGraphTextureKey", $"context.GetTexture({field})");
+                    Argument("TextureView<TextureId>", resource.Name, "RenderGraphTextureKey", $"context.GetTexture({field})");
                     bindings.AppendLine($"        sink.Texture({slot}, {field}, Access.Read);");
                     declarations.AppendLine($"        pass.Read({field}, Sia.RenderGraph.RenderGraphTextureUsage.TextureBinding);");
                     break;
                 case BindingKind.Sampler:
-                    Argument("SamplerDesc", field);
+                    Argument("SamplerDesc", resource.Name);
                     bindings.AppendLine($"        sink.Sampler({slot}, {field});");
                     break;
                 case BindingKind.UniformBuffer when resource.Scalars.Count != 0:
@@ -87,7 +90,7 @@ internal static class ArgumentWriter
                             ShaderScalarType.Boolean => "bool",
                             _ => throw new NotSupportedException(scalar.Type.ToString())
                         };
-                        Argument(type, parameter);
+                        Argument(type, scalar.Name);
                         var suffix = type == "float" ? "Single" : type == "int" ? "Int32" : "UInt32";
                         var value = $"value.{parameter}" + (type == "bool" ? " ? 1u : 0u" : "");
                         bindings.AppendLine($"            BinaryPrimitives.Write{suffix}LittleEndian(bytes[{scalar.ByteOffset}..], {value});");
@@ -96,7 +99,7 @@ internal static class ArgumentWriter
                     break;
                 case BindingKind.UniformBuffer:
                     var uniform = ElementType(name + field + "Data", info.Data!);
-                    Argument(uniform, field);
+                    Argument(uniform, resource.Name);
                     bindings.AppendLine($"        sink.Constants({slot}, {field}, static (in {uniform} value, scoped Span<byte> bytes) => MemoryMarshal.Write(bytes, in value));");
                     break;
                 default:

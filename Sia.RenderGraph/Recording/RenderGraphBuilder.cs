@@ -1,3 +1,5 @@
+using Sia.Graphics;
+
 namespace Sia.RenderGraph;
 
 public sealed class RenderGraphBuilder
@@ -79,11 +81,13 @@ public sealed class RenderGraphBuilder
                 pass.Kind,
                 [.. pass.Buffers.OrderBy(static use => use.BufferIndex)
                     .ThenBy(static use => use.Range.Offset)
-                    .ThenBy(static use => use.Range.Size)],
+                    .ThenBy(static use => use.Range.Size)
+                    .ThenBy(static use => use.Usage)],
                 [.. pass.Textures.OrderBy(static use => use.TextureIndex)
                     .ThenBy(static use => use.Subresources.BaseMipLevel)
                     .ThenBy(static use => use.Subresources.BaseArrayLayer)
-                    .ThenBy(static use => use.Subresources.Aspect)],
+                    .ThenBy(static use => use.Subresources.Aspect)
+                    .ThenBy(static use => use.Usage)],
                 [.. pass.Dependencies.Order()],
                 pass.HasSideEffects))
             .ToArray();
@@ -116,24 +120,18 @@ public sealed class RenderGraphBuilder
             _buffers[buffer.Index].Descriptor,
             range);
         var uses = _passes[pass.Index].Buffers;
+        // Keep access paired with each usage. A copy destination is not a storage write.
         for (var index = 0; index < uses.Count; index++) {
             var use = uses[index];
-            if (use.BufferIndex != buffer.Index || use.Range != normalizedRange) {
-                continue;
-            }
-
-            uses[index] = use with {
-                Access = Merge(use.Access, access),
-                Usage = use.Usage | usage
-            };
-            return;
+            if (use.BufferIndex != buffer.Index || use.Range != normalizedRange || (usage & use.Usage) == 0) continue;
+            uses[index] = use with { Access = Merge(use.Access, access) };
+            usage &= ~use.Usage;
         }
-
-        uses.Add(new RenderGraphBufferUse(
-            buffer.Index,
-            access,
-            usage,
-            normalizedRange));
+        while (usage != 0) {
+            var flag = (RenderGraphBufferUsage)FirstFlag((ulong)usage);
+            uses.Add(new(buffer.Index, access, flag, normalizedRange));
+            usage ^= flag;
+        }
     }
 
     internal void AddAccess(
@@ -141,7 +139,8 @@ public sealed class RenderGraphBuilder
         RenderGraphTextureHandle texture,
         RenderGraphAccess access,
         RenderGraphTextureUsage usage,
-        RenderGraphTextureSubresourceRange subresources)
+        RenderGraphTextureSubresourceRange subresources,
+        StoreOp store)
     {
         EnsureMutable();
         ValidatePass(pass, nameof(pass));
@@ -153,30 +152,36 @@ public sealed class RenderGraphBuilder
                 nameof(usage));
         }
 
-        var normalizedSubresources = RenderGraphValidation.Normalize(
-            _textures[texture.Index].Descriptor,
-            subresources);
+        if (!Enum.IsDefined(store) || store == StoreOp.Discard && !usage.HasFlag(RenderGraphTextureUsage.RenderAttachment))
+            throw new ArgumentException("Only a render attachment can discard its contents.", nameof(store));
+
+        var desc = _textures[texture.Index].Descriptor;
+        var normalizedSubresources = subresources.Normalize(desc);
         var uses = _passes[pass.Index].Textures;
+        foreach (var use in uses) {
+            if (use.TextureIndex != texture.Index) continue;
+            if (use.Store != store && use.Access != RenderGraphAccess.Read && access != RenderGraphAccess.Read
+                && RenderGraphValidation.Overlaps(desc.Format, use.Subresources, normalizedSubresources))
+                throw new ArgumentException("Conflicting stores for overlapping texture writes.", nameof(store));
+        }
         for (var index = 0; index < uses.Count; index++) {
             var use = uses[index];
-            if (use.TextureIndex != texture.Index ||
-                use.Subresources != normalizedSubresources) {
-                continue;
-            }
-
+            if (use.TextureIndex != texture.Index || use.Subresources != normalizedSubresources ||
+                (usage & use.Usage) == 0) continue;
             uses[index] = use with {
                 Access = Merge(use.Access, access),
-                Usage = use.Usage | usage
+                Store = access == RenderGraphAccess.Read ? use.Store : store
             };
-            return;
+            usage &= ~use.Usage;
         }
-
-        uses.Add(new RenderGraphTextureUse(
-            texture.Index,
-            access,
-            usage,
-            normalizedSubresources));
+        while (usage != 0) {
+            var flag = (RenderGraphTextureUsage)FirstFlag((ulong)usage);
+            uses.Add(new(texture.Index, access, flag, normalizedSubresources, store));
+            usage ^= flag;
+        }
     }
+
+    private static ulong FirstFlag(ulong usage) => 1UL << System.Numerics.BitOperations.TrailingZeroCount(usage);
 
     internal void AddDependency(
         RenderGraphPassHandle pass,

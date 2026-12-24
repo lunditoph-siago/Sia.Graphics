@@ -17,34 +17,29 @@ public sealed partial class RenderGraphRegistry
             if (prepare[pass.ExecutionIndex] == null)
                 throw new InvalidOperationException($"Missing handler for live pass '{pass.Name}'.");
         }
-        foreach (var key in _buffersIn.Keys) {
-            if (!_importedBuffers.ContainsKey(key))
-                throw new InvalidOperationException($"Buffer '{key}' is not an import.");
-        }
-        foreach (var key in _texturesIn.Keys) {
-            if (!_importedTextures.ContainsKey(key))
-                throw new InvalidOperationException($"Texture '{key}' is not an import.");
-        }
         return prepare;
     }
 
     private PassBindings[] PrepareBindings(CompiledRenderGraph graph)
     {
         try {
+            ValidateImportedBindings(graph, _buffersIn, _texturesIn, _frameHandle);
             var prepare = CollectHandlers(graph);
             foreach (var (key, handle) in _bufferHandles) {
                 var resource = graph.GetBuffer(handle);
                 if (!resource.Lifetime.IsUsed) continue;
                 var desc = Describe(resource);
                 if (resource.IsImported) {
-                    if (!_buffersIn.TryGetValue(key, out var buffer) || buffer.Value.Id.Device != Device.Id
-                        || buffer.Value.Desc.ByteLength != desc.ByteLength || (buffer.Value.Desc.Usage & desc.Usage) != desc.Usage)
-                        throw new InvalidOperationException($"Missing or incompatible buffer '{key}'.");
+                    var buffer = _buffersIn[key].Value;
+                    if (buffer.Id.Device != Device.Id || buffer.Desc.ByteLength != desc.ByteLength
+                        || (buffer.Desc.Usage & desc.Usage) != desc.Usage)
+                        throw new InvalidOperationException($"Incompatible buffer '{key}'.");
                 }
                 else if (!_ownedBuffers.ContainsKey(key)) {
                     _ownedBuffers.Add(key, Device.CreateBuffer(desc));
                 }
-                _boundBuffers[handle] = Buffer(key);
+                var track = !resource.IsImported && (desc.Usage & BufferUsage.Storage) != 0;
+                _boundBuffers[handle] = (Buffer(key), track ? [] : null);
             }
             foreach (var (key, handle) in _textureHandles) {
                 if (handle == _frameHandle) continue;
@@ -52,9 +47,10 @@ public sealed partial class RenderGraphRegistry
                 if (!resource.Lifetime.IsUsed) continue;
                 var desc = Describe(resource);
                 if (resource.IsImported) {
-                    if (!_texturesIn.TryGetValue(key, out var texture) || texture.Value.Id.Device != Device.Id
-                        || texture.Value.Desc with { Usage = desc.Usage } != desc || (texture.Value.Desc.Usage & desc.Usage) != desc.Usage)
-                        throw new InvalidOperationException($"Missing or incompatible texture '{key}'.");
+                    var texture = _texturesIn[key].Value;
+                    if (texture.Id.Device != Device.Id || texture.Desc with { Usage = desc.Usage } != desc
+                        || (texture.Desc.Usage & desc.Usage) != desc.Usage)
+                        throw new InvalidOperationException($"Incompatible texture '{key}'.");
                 }
                 else if (!_ownedTextures.ContainsKey(key)) {
                     _ownedTextures.Add(key, Device.CreateTexture(desc));
@@ -69,6 +65,11 @@ public sealed partial class RenderGraphRegistry
             foreach (var pass in graph.Passes) {
                 var index = pass.ExecutionIndex;
                 handlers[index] = new(this, pass, prepare[index](this));
+                foreach (var use in pass.Buffers) {
+                    if (use.Access != RenderGraphAccess.Read && use.Usage == RenderGraphBufferUsage.Storage &&
+                        graph.IsExported(use.Buffer) && _boundBuffers[use.Buffer].Initialized is { } initialized)
+                        _storageExports.Add((initialized, use.Range, graph.GetName(use.Buffer)));
+                }
             }
             foreach (var pipeline in _pipelines.Values) {
                 if (pipeline.Users != 0) continue;
@@ -98,13 +99,32 @@ public sealed partial class RenderGraphRegistry
         return new(buffer.Descriptor.Size, usage);
     }
 
+    private static readonly (TextureUsage Device, RenderGraphTextureUsage Graph)[] s_TextureUsages = [
+        (TextureUsage.Attachment, RenderGraphTextureUsage.RenderAttachment),
+        (TextureUsage.Sampled, RenderGraphTextureUsage.TextureBinding),
+        (TextureUsage.CopySrc, RenderGraphTextureUsage.CopySource),
+        (TextureUsage.CopyDst, RenderGraphTextureUsage.CopyDestination)
+    ];
+
+    internal static RenderGraphTextureUsage GraphUsage(TextureUsage usage)
+    {
+        var result = RenderGraphTextureUsage.None;
+        foreach (var (device, graph) in s_TextureUsages) {
+            if (usage.HasFlag(device)) result |= graph;
+        }
+        return result;
+    }
+
     private static TextureDesc Describe(CompiledRenderGraphTexture texture)
     {
         var desc = texture.Descriptor;
         var flags = texture.Usage;
-        const RenderGraphTextureUsage supported = RenderGraphTextureUsage.RenderAttachment | RenderGraphTextureUsage.TextureBinding
-            | RenderGraphTextureUsage.CopySource | RenderGraphTextureUsage.CopyDestination;
-        if (desc.Dimension != RenderGraphTextureDimension.D2 || desc.SampleCount != 1 || (flags & ~supported) != 0)
+        var usage = TextureUsage.None;
+        foreach (var (device, graph) in s_TextureUsages) {
+            if (flags.HasFlag(graph)) usage |= device;
+            flags &= ~graph;
+        }
+        if (desc.Dimension != RenderGraphTextureDimension.D2 || desc.SampleCount != 1 || flags != 0)
             throw new NotSupportedException($"Unsupported portable texture '{desc.Name}'.");
         var format = desc.Format switch {
             RenderGraphTextureFormat.RGBA8Unorm => Format.Rgba8Unorm,
@@ -113,11 +133,6 @@ public sealed partial class RenderGraphRegistry
             RenderGraphTextureFormat.Depth32Float => Format.Depth32Float,
             _ => throw new NotSupportedException($"Unsupported portable format {desc.Format}.")
         };
-        var usage = TextureUsage.None;
-        if (flags.HasFlag(RenderGraphTextureUsage.RenderAttachment)) usage |= TextureUsage.Attachment;
-        if (flags.HasFlag(RenderGraphTextureUsage.TextureBinding)) usage |= TextureUsage.Sampled;
-        if (flags.HasFlag(RenderGraphTextureUsage.CopySource)) usage |= TextureUsage.CopySrc;
-        if (flags.HasFlag(RenderGraphTextureUsage.CopyDestination)) usage |= TextureUsage.CopyDst;
         return new(desc.Width, desc.Height, desc.DepthOrArrayLayers, desc.MipLevelCount, format, usage);
     }
 }

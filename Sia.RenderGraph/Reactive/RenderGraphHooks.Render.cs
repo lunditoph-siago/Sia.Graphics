@@ -11,17 +11,20 @@ public static partial class RenderGraphHooks
         in TBindings args, RenderGraphTextureKey color, DrawRange draw, LoadOp load = LoadOp.Clear,
         StoreOp store = StoreOp.Store, Vector4 clearColor = default)
         where TArgs : struct, IBindings<BufferId, TextureId>
-        where TBindings : struct, IGraphBindings<TArgs>, IEquatable<TBindings>
+        where TBindings : struct, IGraphBindings<TArgs>
     {
         var order = UsePipelineOrder(ref hooks, graph);
+        var state = hooks.UseRef(static () => new PassState<(TBindings Args, DrawRange Draw, Vector4 ClearColor)>()).Value;
+        args.Declare(state.Begin());
+        var layout = state.Update((args, draw, clearColor));
         hooks.UseRenderGraphRegistration(new RenderPass<TArgs, TBindings>(
-            graph, key, order, program, args, color, draw, load, store, clearColor),
+            graph, key, order, program, color, load, store, layout, state),
             static (in RenderPass<TArgs, TBindings> pass) => pass.Register());
     }
 
     private readonly record struct RenderPass<TArgs, TBindings>(RenderGraphRegistry Graph, RenderGraphPassKey Key,
-        long Order, RenderProgram<TArgs> Program, TBindings Args, RenderGraphTextureKey Color, DrawRange Draw,
-        LoadOp Load, StoreOp Store, Vector4 ClearColor)
+        long Order, RenderProgram<TArgs> Program, RenderGraphTextureKey Color, LoadOp Load, StoreOp Store,
+        RenderGraphPassDeclarationBuilder Layout, PassState<(TBindings Args, DrawRange Draw, Vector4 ClearColor)> State)
         where TArgs : struct, IBindings<BufferId, TextureId>
         where TBindings : struct, IGraphBindings<TArgs>
     {
@@ -30,12 +33,12 @@ public static partial class RenderGraphHooks
 
         private void Declare(RenderGraphPassDeclarationBuilder pass)
         {
-            Args.Declare(pass);
+            Layout.AppendTo(pass);
             var range = new RenderGraphTextureSubresourceRange(0, 1, 0, 1);
             if (Load == LoadOp.Load)
-                pass.ReadWrite(Color, RenderGraphTextureUsage.RenderAttachment, range);
+                pass.ReadWrite(Color, RenderGraphTextureUsage.RenderAttachment, range, Store);
             else
-                pass.Write(Color, RenderGraphTextureUsage.RenderAttachment, range);
+                pass.Write(Color, RenderGraphTextureUsage.RenderAttachment, range, Store);
         }
 
         private RenderGraphPassHandler Prepare(RenderGraphRegistry graph)
@@ -43,8 +46,9 @@ public static partial class RenderGraphHooks
             var pipeline = graph.Acquire(Order, Program, Color);
             var pass = this;
             return context => {
-                var target = new RenderTarget(context.GetTexture(pass.Color), pass.Load, pass.Store, pass.ClearColor);
-                context.Draw(target, pipeline, pass.Args.Resolve(context), pass.Draw);
+                var (args, draw, clearColor) = pass.State.Value;
+                var target = new RenderTarget(context.GetTexture(pass.Color), pass.Load, pass.Store, clearColor);
+                context.Draw(target, pipeline, args.Resolve(context), draw);
             };
         }
     }

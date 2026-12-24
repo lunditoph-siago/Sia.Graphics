@@ -47,19 +47,10 @@ public static partial class RenderGraphHooks
                     dependencies.Usage));
     }
 
-    public static void UseImportedRenderGraphBufferBinding(
-        this ref Hooks hooks,
-        RenderGraphRegistry registry,
-        RenderGraphBufferKey key,
-        IBufferOwner buffer)
-    {
-        hooks.UseRenderGraphRegistration(
-            new BufferBindingDependencies(registry, key, buffer),
-            static (in BufferBindingDependencies dependencies) =>
-                dependencies.Registry.BindImportedBuffer(
-                    dependencies.Key,
-                    dependencies.Buffer));
-    }
+    public static void UseImportedRenderGraphBufferBinding(this ref Hooks hooks,
+        RenderGraphRegistry registry, RenderGraphBufferKey key, IBufferOwner buffer)
+        => hooks.UseRenderGraphRegistration((registry, key, buffer),
+            static (in value) => value.registry.BindImportedBuffer(value.key, value.buffer));
 
     private readonly record struct BufferDependencies(
         RenderGraphDeclarations Registry,
@@ -70,9 +61,4 @@ public static partial class RenderGraphHooks
         RenderGraphDeclarations Registry,
         RenderGraphBufferKey Key,
         RenderGraphBufferUsage Usage);
-
-    private readonly record struct BufferBindingDependencies(
-        RenderGraphRegistry Registry,
-        RenderGraphBufferKey Key,
-        IBufferOwner Buffer);
 }

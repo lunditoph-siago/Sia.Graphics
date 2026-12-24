@@ -20,6 +20,7 @@ public readonly record struct RenderTarget(
     StoreOp Store,
     Vector4 ClearColor);
 
+/// <summary>Vertex and instance indices in a portable shader include their respective first offsets.</summary>
 public readonly record struct DrawRange(
     uint VertexCount,
     uint InstanceCount,
@@ -28,6 +29,7 @@ public readonly record struct DrawRange(
 
 public interface IRenderBatch
 {
+    /// <summary>Apply Load once before the job and Store once after all its draws, including an empty job.</summary>
     public void Render<TJob>(in RenderTarget target, in TJob job)
         where TJob : struct, IRenderJob;
 }

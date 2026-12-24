@@ -10,10 +10,7 @@ public abstract partial class RenderGraphDeclarations
     {
         CheckMutable();
         EnsureBufferKeyAvailable(key);
-        var id = NextRegistrationId();
-        _buffers.Add(key, new(id, descriptor));
-        StructureChanged();
-        return new(() => Remove(_buffers, key, id));
+        return Register(_buffers, key, descriptor);
     }
 
     public RenderGraphRegistration RegisterImportedBuffer(
@@ -22,10 +19,7 @@ public abstract partial class RenderGraphDeclarations
     {
         CheckMutable();
         EnsureBufferKeyAvailable(key);
-        var id = NextRegistrationId();
-        _importedBuffers.Add(key, new(id, descriptor));
-        StructureChanged();
-        return new(() => Remove(_importedBuffers, key, id));
+        return Register(_importedBuffers, key, descriptor);
     }
 
     public RenderGraphRegistration RegisterTexture(
@@ -34,10 +28,7 @@ public abstract partial class RenderGraphDeclarations
     {
         CheckMutable();
         EnsureTextureKeyAvailable(key);
-        var id = NextRegistrationId();
-        _textures.Add(key, new(id, descriptor));
-        StructureChanged();
-        return new(() => Remove(_textures, key, id));
+        return Register(_textures, key, descriptor);
     }
 
     public RenderGraphRegistration RegisterImportedTexture(
@@ -46,10 +37,7 @@ public abstract partial class RenderGraphDeclarations
     {
         CheckMutable();
         EnsureTextureKeyAvailable(key);
-        var id = NextRegistrationId();
-        _importedTextures.Add(key, new(id, descriptor));
-        StructureChanged();
-        return new(() => Remove(_importedTextures, key, id));
+        return Register(_importedTextures, key, descriptor);
     }
 
     public RenderGraphRegistration RegisterBufferExport(
@@ -58,10 +46,8 @@ public abstract partial class RenderGraphDeclarations
     {
         CheckMutable();
         Validate(key);
-        var id = NextRegistrationId();
-        AddUnique(_exportedBuffers, key, new(id, usage), "buffer export");
-        StructureChanged();
-        return new(() => Remove(_exportedBuffers, key, id));
+        if (_exportedBuffers.ContainsKey(key)) throw Duplicate("buffer export", key);
+        return Register(_exportedBuffers, key, usage);
     }
 
     public RenderGraphRegistration RegisterTextureExport(
@@ -70,10 +56,18 @@ public abstract partial class RenderGraphDeclarations
     {
         CheckMutable();
         Validate(key);
+        if (_exportedTextures.ContainsKey(key)) throw Duplicate("texture export", key);
+        return Register(_exportedTextures, key, usage);
+    }
+
+    private RenderGraphRegistration Register<TKey, TValue>(
+        Dictionary<TKey, Entry<TValue>> entries, TKey key, TValue value)
+        where TKey : notnull
+    {
+        InvalidateStructure();
         var id = NextRegistrationId();
-        AddUnique(_exportedTextures, key, new(id, usage), "texture export");
-        StructureChanged();
-        return new(() => Remove(_exportedTextures, key, id));
+        entries.Add(key, new(id, value));
+        return new(() => Remove(entries, key, id));
     }
 
     public RenderGraphRegistration RegisterPass(
@@ -101,11 +95,10 @@ public abstract partial class RenderGraphDeclarations
         ArgumentNullException.ThrowIfNull(declaration);
         if (!Enum.IsDefined(kind)) throw new ArgumentOutOfRangeException(nameof(kind));
         Validate(key);
+        if (_passes.ContainsKey(key)) throw Duplicate("pass", key);
+        InvalidateStructure();
         var id = NextRegistrationId();
-        if (!_passes.TryAdd(key, new(id, order, name, declaration, kind))) {
-            throw Duplicate("pass", key);
-        }
-        StructureChanged();
+        _passes.Add(key, new(id, order, name, declaration, kind));
         return new(() => RemovePass(key, id));
     }
 
@@ -127,20 +120,44 @@ public abstract partial class RenderGraphDeclarations
     {
         CheckMutable();
         ArgumentNullException.ThrowIfNull(value);
+        if (entries.ContainsKey(key)) throw Duplicate("binding", key);
+        BindingsChanged();
         var id = NextRegistrationId();
         AddUnique(entries, key, new(id, value), "binding");
         dirty?.Add(key);
-        BindingsChanged();
         return new(() => {
             if (!entries.TryGetValue(key, out var current) || current.Id != id) return;
             CheckMutable();
+            BindingsChanged();
             entries.Remove(key);
             dirty?.Add(key);
-            BindingsChanged();
         });
     }
 
     protected virtual void BindingsChanged() => Invalidate();
+
+    protected void ValidateImportedBindings<TBuffer, TTexture>(CompiledRenderGraph graph,
+        Dictionary<RenderGraphBufferKey, Entry<TBuffer>> buffers,
+        Dictionary<RenderGraphTextureKey, Entry<TTexture>> textures, RenderGraphTextureHandle frame = default)
+    {
+        foreach (var key in buffers.Keys) {
+            if (!_importedBuffers.ContainsKey(key))
+                throw new InvalidOperationException($"Buffer '{key}' is not an import.");
+        }
+        foreach (var key in textures.Keys) {
+            if (!_importedTextures.ContainsKey(key))
+                throw new InvalidOperationException($"Texture '{key}' is not an import.");
+        }
+        foreach (var key in _importedBuffers.Keys) {
+            if (!buffers.ContainsKey(key) && graph.GetLifetime(_bufferHandles[key]).IsUsed)
+                throw new InvalidOperationException($"Imported buffer '{key}' has not been bound.");
+        }
+        foreach (var key in _importedTextures.Keys) {
+            var handle = _textureHandles[key];
+            if (handle != frame && !textures.ContainsKey(key) && graph.GetLifetime(handle).IsUsed)
+                throw new InvalidOperationException($"Imported texture '{key}' has not been bound.");
+        }
+    }
 
     private void EnsureBufferKeyAvailable(RenderGraphBufferKey key)
     {
@@ -164,8 +181,8 @@ public abstract partial class RenderGraphDeclarations
             return;
         }
         CheckMutable();
+        InvalidateStructure();
         _passes.Remove(key);
-        StructureChanged();
     }
 
     private void Remove<TKey, TValue>(Dictionary<TKey, Entry<TValue>> entries, TKey key, long id)
@@ -173,15 +190,17 @@ public abstract partial class RenderGraphDeclarations
     {
         if (_disposed || !entries.TryGetValue(key, out var entry) || entry.Id != id) return;
         CheckMutable();
+        InvalidateStructure();
         entries.Remove(key);
-        StructureChanged();
     }
 
-    private void StructureChanged()
+    // Releasing the old plan can fail while a device is busy. Keep registrations
+    // and their removal tokens intact until invalidation succeeds.
+    private void InvalidateStructure()
     {
+        Invalidate();
         StructureVersion++;
         _graph = null;
-        Invalidate();
     }
 
     private static InvalidOperationException Duplicate<TKey>(string kind, TKey key) =>

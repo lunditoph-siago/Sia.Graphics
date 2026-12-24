@@ -7,7 +7,7 @@ namespace Sia.Graphics;
 public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 {
     private void ValidateBindings<TArgs>(in TArgs args, IBindingValidation? expected, RenderTarget? target,
-        Span<BoundResource> resources, SwapChainBase? storedChain)
+        Span<BoundResource> resources, Batch batch)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
         var layout = TArgs.Layout;
@@ -18,7 +18,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             : (rented = ArrayPool<BindingUse>.Shared.Rent(bindings.Length)).AsSpan(0, bindings.Length);
         try {
             uses.Clear();
-            var sink = new BindingValidator(this, bindings, uses, expected, target, resources, storedChain);
+            var sink = new BindingValidator(this, bindings, uses, expected, target, resources, batch);
             args.Visit(ref sink);
             sink.Complete(layout);
         }
@@ -27,12 +27,17 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         }
     }
 
+    private static bool SamplesAttachment(in TextureView<TextureId> view, in TextureView<TextureId> attachment)
+        => view.Id == attachment.Id && view.Range.FirstLayer == attachment.Range.FirstLayer
+            && attachment.Range.FirstMip >= view.Range.FirstMip
+            && attachment.Range.FirstMip - view.Range.FirstMip < view.Range.MipCount;
+
     // Indexed by the compact layout, independent of logical slot numbers and visit order.
     private readonly record struct BindingUse(bool Seen, int BufferSlot = 0, ulong Start = 0, ulong End = 0);
 
     private ref struct BindingValidator(GraphicsDevice<TBuffer, TCommands, TTexture> device,
         ReadOnlySpan<BindingInfo> bindings, Span<BindingUse> uses, IBindingValidation? expected, RenderTarget? target,
-        Span<BoundResource> values, SwapChainBase? storedChain)
+        Span<BoundResource> values, Batch batch)
         : IBindingSink<BufferId, TextureId>
     {
         private readonly ReadOnlySpan<BindingInfo> _bindings = bindings;
@@ -64,14 +69,22 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 throw new ArgumentException($"Storage stride or alignment mismatch at slot {slot}.");
             expected?.Storage(slot, in view, access);
 
+            if (!_values.IsEmpty) _values[index] = new(_bindings[index], bytes, default, default, default);
+            var read = access == Access.Read;
             var end = bytes.First + bytes.Length;
             for (var i = 0; i < _uses.Length; i++) {
                 ref readonly var use = ref _uses[i];
-                if (use.BufferSlot == bytes.Id.Slot && bytes.First < use.End && use.Start < end
-                    && (access != Access.Read || _bindings[i].Access != BindingAccess.Read))
+                if (use.BufferSlot != bytes.Id.Slot) continue;
+                var previousRead = _bindings[i].Access == BindingAccess.Read;
+                if (read && previousRead) continue;
+                if (bytes.First < use.End && use.Start < end)
                     throw new ArgumentException($"Overlapping writable storage at slot {slot}.");
+                // Backends with whole-buffer usage rules must snapshot the disjoint read slice.
+                if (read != previousRead && !_values.IsEmpty) {
+                    ref var source = ref _values[read ? index : i];
+                    source = source with { ReadAliasesWrite = true };
+                }
             }
-            if (!_values.IsEmpty) _values[index] = new(_bindings[index], bytes, default, default, default);
             _uses[index] = new(true, bytes.Id.Slot, bytes.First, end);
             _resources++;
         }
@@ -80,8 +93,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         {
             var index = Find(slot, BindingKind.Texture2D, access);
             var texture = device.Resolve(view.Id);
-            if (texture.Chain != null && texture.Chain != storedChain)
-                throw new InvalidOperationException("Render and store the frame before sampling it.");
+            batch.CheckSample(texture.Chain, view);
             var desc = texture.Desc;
             var range = view.Range;
             if ((desc.Usage & TextureUsage.Sampled) == 0
@@ -89,8 +101,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 || range.LayerCount != 1 || range.FirstLayer >= desc.Layers
                 || range.MipCount == 0 || range.FirstMip >= desc.Mips || range.MipCount > desc.Mips - range.FirstMip)
                 throw new ArgumentException($"Invalid sampled 2D texture at slot {slot}.");
-            if (target is { } draw && draw.Color.Id == view.Id && draw.Color.Range.FirstLayer == range.FirstLayer
-                && draw.Color.Range.FirstMip >= range.FirstMip && draw.Color.Range.FirstMip < range.FirstMip + range.MipCount)
+            if (target is { } draw && SamplesAttachment(view, draw.Color))
                 throw new ArgumentException($"The sampled texture overlaps the color attachment at slot {slot}.");
             expected?.Texture(slot, in view, access);
             if (!_values.IsEmpty) _values[index] = new(_bindings[index], default, view, default, default);

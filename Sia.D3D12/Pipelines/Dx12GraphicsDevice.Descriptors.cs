@@ -46,7 +46,7 @@ public sealed partial class Dx12GraphicsDevice
             for (uint index = 0; index < count; index++) {
                 D3D12_GPU_DESCRIPTOR_HANDLE start;
                 heaps[index]->GetGPUDescriptorHandleForHeapStart(&start);
-                if (render) list.Pointer->SetGraphicsRootDescriptorTable(index, start);
+                if (render) list.Pointer->SetGraphicsRootDescriptorTable(index + 1, start);
                 else list.Pointer->SetComputeRootDescriptorTable(index, start);
             }
 
@@ -58,23 +58,16 @@ public sealed partial class Dx12GraphicsDevice
             var samplerSize = source.Pointer->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
 
             foreach (ref readonly var resource in resources) {
-                if (resource.Info.Kind == BindingKind.StorageBuffer && resource.Info.Access != BindingAccess.Read)
-                    states[(device.GetBuffer(resource.Buffer.Id), 0)] = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-            }
-            foreach (ref readonly var resource in resources) {
                 switch (resource.Info.Kind) {
                     case BindingKind.StorageBuffer:
                         var buffer = device.GetBuffer(resource.Buffer.Id);
                         var slice = resource.Buffer;
-                        if (resource.Info.Access == BindingAccess.Read) {
-                            // D3D12 tracks the whole buffer. A disjoint read slice cannot be
-                            // in SRV state while another slice is bound as a UAV.
-                            if (states.TryGetValue((buffer, 0), out var state) && state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
-                                buffer = CopySlice(commands, buffer, slice);
-                                slice = slice with { First = 0 };
-                            }
-                            states[(buffer, 0)] = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+                        if (resource.ReadAliasesWrite) {
+                            buffer = CopySlice(commands, buffer, slice);
+                            slice = slice with { First = 0 };
                         }
+                        states[(buffer, 0)] = resource.Info.Access == BindingAccess.Read
+                            ? D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
                         WriteStorage(source.Pointer, view, buffer, slice, resource.Info);
                         break;
                     case BindingKind.UniformBuffer:

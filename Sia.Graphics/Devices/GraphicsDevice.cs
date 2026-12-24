@@ -14,6 +14,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
     private readonly Dictionary<int, BufferOwner> _buffers = [];
     private int _nextSlot;
     private ulong _submitted;
+    private bool _needsCompletion;
     private readonly Dictionary<ulong, Task> _pending = [];
     private bool _busy;
     private bool _disposed;
@@ -29,6 +30,8 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
     protected abstract void UploadCore(TBuffer buffer, ulong byteOffset, scoped ReadOnlySpan<byte> data);
     protected abstract ValueTask ReadCoreAsync<T>(TBuffer buffer, ulong byteOffset, Memory<T> data, CancellationToken cancellation) where T : unmanaged;
     protected abstract void DisposeCore();
+
+    /// <summary>Track the last submission. A synchronous failure is retried before reusing the queue.</summary>
     protected virtual Task CompletionCore() => Task.CompletedTask;
     protected virtual void PollCore() { }
     protected virtual Task WaitCoreAsync(Task completion, CancellationToken cancellation)
@@ -88,8 +91,10 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         var owner = Validate(view, BufferUsage.CopyDst);
         if (owner.Desc.Usage.HasFlag(BufferUsage.Readback) || (ulong)source.Length != destination.Length)
             throw new ArgumentException("Upload needs a GPU destination of the same length as the source.", nameof(destination));
+        var ticket = NextTicket();
         UploadCore(owner.Buffer, view.First, MemoryMarshal.AsBytes(source));
-        return IssueTicket();
+        TrackSubmission(ticket);
+        return ticket;
     }
 
     public async ValueTask ReadAsync<T>(Slice<BufferId, T> source, Memory<T> destination,
@@ -105,25 +110,39 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
             throw new ArgumentException("Readback length mismatch.", nameof(destination));
         _busy = true;
         try {
-            await WaitForTicketAsync(ready, cancellation).ConfigureAwait(false);
-            await ReadCoreAsync(owner.Buffer, view.First, destination, cancellation).ConfigureAwait(false);
+            // Browser GPU objects belong to the JavaScript realm that created them.
+            await WaitForTicketAsync(ready, cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
+            await ReadCoreAsync(owner.Buffer, view.First, destination, cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
         }
         finally {
             _busy = false;
         }
     }
 
-    private Ticket IssueTicket()
+    private Ticket NextTicket() => new(Id, 0, checked(_submitted + 1));
+
+    // The queue has already accepted the work. If notification registration
+    // fails, keep every lease until the same queue point can be tracked.
+    private void TrackSubmission(Ticket ticket)
     {
-        var completion = CompletionCore();
-        var ticket = new Ticket(Id, 0, checked(++_submitted));
+        _submitted = ticket.Value;
+        _needsCompletion = true;
+        var busy = _busy;
+        _busy = true;
+        Task completion;
+        try {
+            completion = CompletionCore();
+        }
+        finally {
+            _busy = busy;
+        }
         if (_pending.Count != 0) {
             foreach (var (value, task) in _pending) {
                 if (task.IsCompletedSuccessfully) _pending.Remove(value);
             }
         }
         if (!completion.IsCompletedSuccessfully) _pending.Add(ticket.Value, completion);
-        return ticket;
+        _needsCompletion = false;
     }
 
     private void ValidateTicket(Ticket ticket)
@@ -137,7 +156,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
     {
         ValidateTicket(ticket);
         if (!_busy) PollCore();
-        return !_pending.TryGetValue(ticket.Value, out var task) || task.IsCompleted;
+        return !IsPending(ticket.Value);
     }
 
     public async ValueTask WaitAsync(Ticket ticket, CancellationToken cancellation = default)
@@ -145,7 +164,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         CheckIdle();
         _busy = true;
         try {
-            await WaitForTicketAsync(ticket, cancellation).ConfigureAwait(false);
+            await WaitForTicketAsync(ticket, cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
         }
         finally {
             _busy = false;
@@ -166,6 +185,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_busy)
             throw new InvalidOperationException("Finish the current batch, read or wait before using the device.");
+        if (_needsCompletion) TrackSubmission(new Ticket(Id, 0, _submitted));
         Collect();
     }
 
@@ -177,7 +197,8 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
             throw new InvalidOperationException("Dispose swap chains and surfaces before disposing the device.");
         _disposed = true;
         try {
-            if (_pending.Count != 0) await WaitCoreAsync(Task.WhenAll(_pending.Values), default).ConfigureAwait(false);
+            if (_pending.Count != 0)
+                await WaitCoreAsync(Task.WhenAll(_pending.Values), default).ConfigureAwait(OperatingSystem.IsBrowser());
         }
         finally {
             try {

@@ -65,7 +65,7 @@ public static partial class Wgpu
         return UnwrapAsync(RequestAdapterOnceAsync(instance, in options, cancellationToken));
 
         static async Task<WgpuHandle<WGPUAdapter>> UnwrapAsync(Task<AdapterResult> request)
-            => (await request.ConfigureAwait(false)).GetOrThrow();
+            => (await request.ConfigureAwait(OperatingSystem.IsBrowser())).GetOrThrow();
     }
 
     private readonly record struct AdapterResult(

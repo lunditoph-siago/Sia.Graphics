@@ -40,12 +40,9 @@ public abstract partial class RenderGraphDeclarations
             passHandles.Add(key, pass.Handle);
         }
         foreach (var (key, entry) in orderedPasses) {
-            var pass = new RenderGraphPassDeclarationBuilder(
-                passBuilders[key],
-                bufferHandles,
-                textureHandles,
-                passHandles);
+            var pass = new RenderGraphPassDeclarationBuilder();
             entry.Declaration(pass);
+            pass.Apply(passBuilders[key], bufferHandles, textureHandles, passHandles);
         }
 
         foreach (var (key, entry) in Ordered(_exportedBuffers)) {

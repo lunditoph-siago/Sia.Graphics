@@ -19,11 +19,11 @@ public sealed partial class WgpuRenderGraphRegistry
             || HasRemoved(_dirtyTextureBindings, _textureBindings)
             || HasRemoved(_dirtyPassHandlers, _passHandlers);
         if (rebuild) {
+            ValidateImportedBindings(plan.Graph, _bufferBindings, _textureBindings);
             bindings.Clear();
             foreach (var (key, entry) in _bufferBindings) { BindBuffer(key, entry); }
             foreach (var (key, entry) in _textureBindings) { BindTexture(key, entry); }
             foreach (var (key, entry) in _passHandlers) { BindHandler(key, entry); }
-            ValidateImportedBindings(plan);
         }
         else {
             foreach (var key in _dirtyBufferBindings) { BindBuffer(key, _bufferBindings[key]); }
@@ -91,25 +91,4 @@ public sealed partial class WgpuRenderGraphRegistry
         _passAdapters[key] = (entry.Id, adapter);
         return adapter;
     }
-
-    private void ValidateImportedBindings(WgpuRenderGraphPlan plan)
-    {
-        foreach (var (key, handle) in _bufferHandles) {
-            if (plan.Graph.IsImported(handle) &&
-                plan.Graph.GetLifetime(handle).IsUsed &&
-                !_bufferBindings.ContainsKey(key)) {
-                throw new InvalidOperationException(
-                    $"Imported render graph buffer '{key}' has not been bound.");
-            }
-        }
-        foreach (var (key, handle) in _textureHandles) {
-            if (plan.Graph.IsImported(handle) &&
-                plan.Graph.GetLifetime(handle).IsUsed &&
-                !_textureBindings.ContainsKey(key)) {
-                throw new InvalidOperationException(
-                    $"Imported render graph texture '{key}' has not been bound.");
-            }
-        }
-    }
-
 }

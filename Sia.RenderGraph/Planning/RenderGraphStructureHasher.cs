@@ -52,6 +52,7 @@ internal static class RenderGraphStructureHasher
                 hash.Add(texture.Subresources.BaseArrayLayer);
                 hash.Add(texture.Subresources.ArrayLayerCount);
                 hash.Add((uint)texture.Subresources.Aspect);
+                hash.Add((uint)texture.Store);
             }
 
             hash.Add((uint)pass.Dependencies.Length);

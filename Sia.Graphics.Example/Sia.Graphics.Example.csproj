@@ -12,6 +12,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../Sia.RenderGraph/Sia.RenderGraph.csproj" />
     <ProjectReference Include="../Sia.WebGPU/Sia.WebGPU.csproj" />
     <ProjectReference Include="../Sia.Vulkan/Sia.Vulkan.csproj" />
     <ProjectReference Include="../Sia.D3D12/Sia.D3D12.csproj" />

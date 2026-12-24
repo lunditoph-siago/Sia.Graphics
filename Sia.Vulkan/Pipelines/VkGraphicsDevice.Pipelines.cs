@@ -7,6 +7,20 @@ namespace Sia.Vulkan;
 
 public sealed partial class VkGraphicsDevice
 {
+    protected override IDisposable RenderEmptyCore(VkCommandBuffer commands, in RenderTarget target)
+    {
+        var bindings = new Bindings(this);
+        try {
+            bindings.BeginRenderPass(commands, target);
+            Vk.EndRenderPass(commands);
+            return bindings;
+        }
+        catch {
+            bindings.Dispose();
+            throw;
+        }
+    }
+
     protected override ShaderTarget Target => ShaderTarget.SpirV;
 
     protected override NativePipeline CreateComputeCore(ShaderArtifact shader)

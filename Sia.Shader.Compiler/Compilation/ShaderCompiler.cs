@@ -47,12 +47,15 @@ public sealed class ShaderCompiler
         => StructuredModuleLowering.Run(Prepare(request));
 
     public Module CompileModule(ShaderCompilationRequest request, ShaderKernel kernel)
+        => CompileModule(request, kernel, out _);
+
+    internal static Module CompileModule(ShaderCompilationRequest request, ShaderKernel kernel, out KernelAbiLayout layout)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(kernel);
         if (kernel.MetadataToken != request.MetadataToken)
             throw new ArgumentException("Kernel token does not match the compilation request.", nameof(kernel));
-        return StructuredModuleLowering.Run(Prepare(request, kernel));
+        return StructuredModuleLowering.Run(Prepare(request, kernel, out _, out layout));
     }
 
     private static CanonicalModule Prepare(ShaderCompilationRequest request, ShaderKernel? kernel = null)

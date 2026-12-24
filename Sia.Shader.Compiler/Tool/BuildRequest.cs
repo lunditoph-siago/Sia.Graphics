@@ -3,11 +3,12 @@ using Target = Sia.Shader.Artifacts.ShaderTarget;
 namespace Sia.Shader.Compiler.Tool;
 
 internal sealed record BuildRequest(string Assembly, string Output, Target[] Targets, bool Graph,
-    string? Dxc, string? Intrinsics, string? Entry, string? Render)
+    string? Dxc, string? Intrinsics, string? Entry, IReadOnlyList<(string Name, string Vertex, string Fragment)> Renders)
 {
     internal static BuildRequest Parse(string[] args)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        var renders = new List<(string Name, string Vertex, string Fragment)>();
         var graph = false;
         for (var i = 0; i < args.Length; i++) {
             var name = args[i];
@@ -15,12 +16,19 @@ internal sealed record BuildRequest(string Assembly, string Output, Target[] Tar
                 graph = true;
                 continue;
             }
-            if (name is not ("--assembly" or "--output" or "--targets" or "--dxc" or "--intrinsics" or "--entry" or "--render")
+            if (name == "--render") {
+                if (++i >= args.Length || args[i].Split('=') is not [var program, var pair]
+                    || pair.Split(',') is not [var vertex, var fragment])
+                    throw new ArgumentException("Expected --render Name=Type.Vertex,Type.Fragment.");
+                renders.Add((program, vertex, fragment));
+                continue;
+            }
+            if (name is not ("--assembly" or "--output" or "--targets" or "--dxc" or "--intrinsics" or "--entry")
                 || ++i >= args.Length || string.IsNullOrWhiteSpace(args[i]) || !values.TryAdd(name, args[i]))
                 throw new ArgumentException($"Missing value, unknown or duplicate argument '{name}'.");
         }
         if (!values.TryGetValue("--assembly", out var assembly) || !values.TryGetValue("--output", out var output))
-            throw new ArgumentException("Expected --assembly Kernels.dll --output <directory> [--targets wgsl,spirv,dxil] [--graph] [--entry Type.Method] [--render Name=Type.Vertex,Type.Fragment] [--dxc path] [--intrinsics Sia.Shader.dll].");
+            throw new ArgumentException("Expected --assembly Kernels.dll --output <directory> [--targets wgsl,spirv,dxil] [--graph] [--entry Type.Method] [--render Name=Type.Vertex,Type.Fragment]... [--dxc path] [--intrinsics Sia.Shader.dll].");
         var targets = values.GetValueOrDefault("--targets", "wgsl,spirv,dxil").Split(',', StringSplitOptions.TrimEntries)
             .Select(static name => name.ToLowerInvariant() switch {
                 "wgsl" => Target.Wgsl,
@@ -30,6 +38,6 @@ internal sealed record BuildRequest(string Assembly, string Output, Target[] Tar
             }).Distinct().ToArray();
         return new(Path.GetFullPath(assembly), Path.GetFullPath(output), targets, graph,
             values.GetValueOrDefault("--dxc"), values.GetValueOrDefault("--intrinsics"),
-            values.GetValueOrDefault("--entry"), values.GetValueOrDefault("--render"));
+            values.GetValueOrDefault("--entry"), renders);
     }
 }

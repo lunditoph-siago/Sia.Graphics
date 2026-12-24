@@ -14,8 +14,8 @@ public static partial class RenderGraphHooks
             Format.Rgba16Float => RenderGraphTextureFormat.RGBA16Float,
             _ => throw new NotSupportedException($"Invalid surface format {target.Format}.")
         };
-        hooks.UseImportedRenderGraphTexture(registry, key,
-            new(key.Value, format, target.Width, target.Height, usage: RenderGraphTextureUsage.RenderAttachment));
+        hooks.UseImportedRenderGraphTexture(registry, key, new(key.Value, format, target.Width, target.Height,
+            target.Layers, target.Mips, usage: RenderGraphRegistry.GraphUsage(target.Usage)));
     }
 
     public static void UseRenderGraphTexture(
@@ -60,19 +60,10 @@ public static partial class RenderGraphHooks
                     dependencies.Usage));
     }
 
-    public static void UseImportedRenderGraphTextureBinding(
-        this ref Hooks hooks,
-        RenderGraphRegistry registry,
-        RenderGraphTextureKey key,
-        ITextureOwner texture)
-    {
-        hooks.UseRenderGraphRegistration(
-            new TextureBindingDependencies(registry, key, texture),
-            static (in TextureBindingDependencies dependencies) =>
-                dependencies.Registry.BindImportedTexture(
-                    dependencies.Key,
-                    dependencies.Texture));
-    }
+    public static void UseImportedRenderGraphTextureBinding(this ref Hooks hooks,
+        RenderGraphRegistry registry, RenderGraphTextureKey key, ITextureOwner texture)
+        => hooks.UseRenderGraphRegistration((registry, key, texture),
+            static (in value) => value.registry.BindImportedTexture(value.key, value.texture));
 
     private readonly record struct TextureDependencies(
         RenderGraphDeclarations Registry,
@@ -83,9 +74,4 @@ public static partial class RenderGraphHooks
         RenderGraphDeclarations Registry,
         RenderGraphTextureKey Key,
         RenderGraphTextureUsage Usage);
-
-    private readonly record struct TextureBindingDependencies(
-        RenderGraphRegistry Registry,
-        RenderGraphTextureKey Key,
-        ITextureOwner Texture);
 }

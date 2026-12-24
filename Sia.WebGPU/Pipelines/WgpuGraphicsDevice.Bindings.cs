@@ -5,8 +5,9 @@ namespace Sia.WebGPU;
 
 public sealed partial class WgpuGraphicsDevice
 {
-    private unsafe WgpuHandle<WGPUBindGroup> CreateGroup(WgpuHandle<WGPUBindGroupLayout> layout,
-        ReadOnlySpan<(int Resource, uint Binding)> map, ReadOnlySpan<BoundResource> resources)
+    private unsafe WgpuHandle<WGPUBindGroup> CreateGroup(WgpuHandle<WGPUCommandEncoder> encoder,
+        WgpuHandle<WGPUBindGroupLayout> layout, ReadOnlySpan<(int Resource, uint Binding)> map,
+        ReadOnlySpan<BoundResource> resources)
     {
         var entries = map.Length <= 16
             ? stackalloc WGPUBindGroupEntry[map.Length]
@@ -23,9 +24,13 @@ public sealed partial class WgpuGraphicsDevice
                     case BindingKind.StorageBuffer:
                         if (resource.Buffer.Length > _limits.MaxStorageBufferBindingSize)
                             throw new ArgumentOutOfRangeException(nameof(resources), "Storage binding exceeds the WebGPU limit.");
-                        entry.Offset = resource.Buffer.First;
+                        var buffer = GetBuffer(resource.Buffer.Id);
+                        if (resource.ReadAliasesWrite)
+                            buffer = CopySlice(encoder, buffer, resource.Buffer);
+                        else
+                            entry.Offset = resource.Buffer.First;
                         entry.Size = resource.Buffer.Length;
-                        entry.Buffer = GetBuffer(resource.Buffer.Id).Pointer;
+                        entry.Buffer = buffer.Pointer;
                         break;
                     case BindingKind.UniformBuffer:
                         entry.Size = (ulong)resource.Constants.Length;
@@ -48,10 +53,11 @@ public sealed partial class WgpuGraphicsDevice
             }
         }
         finally {
-            // Only the storage buffer references are borrowed from user-owned resources.
             for (var i = 0; i < count; i++) {
                 ref readonly var entry = ref entries[i];
-                switch (resources[map[i].Resource].Info.Kind) {
+                ref readonly var resource = ref resources[map[i].Resource];
+                switch (resource.Info.Kind) {
+                    case BindingKind.StorageBuffer when resource.ReadAliasesWrite:
                     case BindingKind.UniformBuffer:
                         WgpuUnsafe.wgpuBufferRelease(entry.Buffer);
                         break;
@@ -63,6 +69,23 @@ public sealed partial class WgpuGraphicsDevice
                         break;
                 }
             }
+        }
+    }
+
+    private WgpuHandle<WGPUBuffer> CopySlice(WgpuHandle<WGPUCommandEncoder> encoder,
+        WgpuHandle<WGPUBuffer> source, Slice<BufferId, byte> slice)
+    {
+        var desc = WGPUBufferDescriptor.Default;
+        desc.Size = slice.Length;
+        desc.Usage = WGPUBufferUsage.Storage | WGPUBufferUsage.CopyDst;
+        var copy = Wgpu.CreateBuffer(_device, desc);
+        try {
+            Wgpu.CopyBuffer(encoder, source, copy, slice.Length, slice.First);
+            return copy;
+        }
+        catch {
+            Wgpu.Release(ref copy);
+            throw;
         }
     }
 

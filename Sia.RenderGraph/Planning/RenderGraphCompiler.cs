@@ -198,7 +198,9 @@ public static partial class RenderGraphCompiler
             var textures = pass.Textures.Length == 0 ? [] : new RenderGraphTextureAccess[pass.Textures.Length];
             for (var i = 0; i < textures.Length; ++i) {
                 ref readonly var use = ref pass.Textures[i];
-                textures[i] = new(new(definition.GraphId, use.TextureIndex), use.Access, use.Usage, use.Subresources);
+                textures[i] = new(new(definition.GraphId, use.TextureIndex), use.Access, use.Usage, use.Subresources) {
+                    Store = use.Store
+                };
             }
 
             result[executionIndex] = new CompiledRenderGraphPass(

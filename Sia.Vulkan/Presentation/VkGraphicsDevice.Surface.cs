@@ -31,7 +31,7 @@ public sealed partial class VkGraphicsDevice
             surface = CreateSurfaceHandle(_instance, source);
             if (!CanPresent(PhysicalDevice, _family, surface))
                 throw new NotSupportedException("The selected Vulkan queue cannot present to this surface.");
-            var result = new VulkanSurface(this, surface);
+            var result = AttachSurface(new VulkanSurface(this, surface));
             surface = default;
             return result;
         }

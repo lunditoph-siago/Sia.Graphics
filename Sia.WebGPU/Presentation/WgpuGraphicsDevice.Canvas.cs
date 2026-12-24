@@ -42,7 +42,7 @@ public sealed partial class WgpuGraphicsDevice
             cancellation.ThrowIfCancellationRequested();
             CheckIdle();
             if (IsLost) throw new DeviceLostException("The WebGPU device was lost.");
-            if (readback) return new ReadbackSurface(this, canvas);
+            if (readback) return AttachSurface(new ReadbackSurface(this, canvas));
             var surface = WrapSurface(Wgpu.CreateCanvasSurface(_instance, selector));
             surface.Canvas = canvas;
             return surface;

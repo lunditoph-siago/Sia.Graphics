@@ -17,6 +17,9 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     protected virtual void PrepareCore(TCommands commands) { }
     protected abstract void DispatchCore(TCommands commands, Grid groups);
     protected abstract void DrawCore(TCommands commands, DrawRange draw);
+    /// <summary>Apply attachment operations without a draw, including a final discard.</summary>
+    protected virtual IDisposable? RenderEmptyCore(TCommands commands, in RenderTarget target)
+        => target.Load == LoadOp.Load ? null : throw new NotSupportedException("Clear-only passes are unavailable.");
     protected virtual void FinishPassCore(TCommands commands) { }
     protected abstract void SubmitCore(TCommands commands);
     protected abstract void EndCore(TCommands commands);
@@ -110,10 +113,20 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         private bool _stored;
         private List<IDisposable>? _transients;
         private List<BufferOwner>? _readbacks;
+        private HashSet<TextureView<TextureId>>? _discarded;
 
-        public SwapChainBase? StoredChain => _stored ? _chain : null;
+        public void CheckSample(SwapChainBase? chain, in TextureView<TextureId> view)
+        {
+            if (chain != null && (chain != _chain || !_stored))
+                throw new InvalidOperationException("Render and store the frame before sampling it.");
+            if (_discarded == null) return;
+            foreach (var color in _discarded) {
+                if (SamplesAttachment(view, color))
+                    throw new InvalidOperationException("Cannot sample a discarded attachment.");
+            }
+        }
 
-        public void Attach(SwapChainBase? chain, in RenderTarget target)
+        private void Attach(SwapChainBase? chain, in RenderTarget target)
         {
             if (chain == null) return;
             if (_chain != null && _chain != chain)
@@ -132,6 +145,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             if (item != null) (_transients ??= []).Add(item);
         }
         public bool Failed { get; set; }
+        public bool Drawn { get; set; }
         private bool _recording;
 
         private void CheckOpen()
@@ -218,14 +232,35 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             var color = device.ValidateTarget(in target);
             _recording = true;
             try {
+                if (target.Load == LoadOp.Load && _discarded?.Contains(target.Color) == true)
+                    throw new InvalidOperationException("Cannot load a discarded attachment.");
+                Attach(color.Chain, target);
                 var encoder = new Encoder(this, device, commands, target, expected, color);
                 job.Record(ref encoder);
+                if (Failed) return;
+
+                // Draws may need separate native passes for barriers and buffer snapshots.
+                // Keep bind callbacks synchronous and discard only after the last draw.
+                if (!Drawn || target.Store == StoreOp.Discard) {
+                    if (!Drawn) expected?.Complete(ShaderLayout.Create([]), target, 0);
+                    var final = Drawn ? target with { Load = LoadOp.Load } : target;
+                    device.PrepareCore(commands);
+                    try {
+                        Keep(device.RenderEmptyCore(commands, final));
+                    }
+                    finally {
+                        device.FinishPassCore(commands);
+                    }
+                }
+                if (target.Store == StoreOp.Discard) (_discarded ??= []).Add(target.Color);
+                else _discarded?.Remove(target.Color);
             }
             catch {
                 Failed = true;
                 throw;
             }
             finally {
+                Drawn = false;
                 _recording = false;
             }
         }
@@ -239,13 +274,18 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             try {
                 if (_chain != null && !_stored)
                     throw new InvalidOperationException("Store the final color attachment before presentation.");
+                var ticket = device.NextTicket();
                 _chain?.BeforeSubmitCore(commands);
                 device.SubmitCore(commands);
-                var ticket = device.IssueTicket();
                 _submitted = true;
-                if (_readbacks != null)
-                    foreach (var owner in _readbacks) owner.LastWrite = ticket.Value;
-                _chain?.OnSubmitted(ticket);
+                try {
+                    if (_readbacks != null)
+                        foreach (var owner in _readbacks) owner.LastWrite = ticket.Value;
+                    _chain?.OnSubmitted(ticket);
+                }
+                finally {
+                    device.TrackSubmission(ticket);
+                }
                 return ticket;
             }
             finally {
@@ -287,7 +327,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         {
             var map = entry.Bindings;
             var values = entry.Resources;
-            device.ValidateBindings(in args, expected, attachment, values, batch.StoredChain);
+            device.ValidateBindings(in args, expected, attachment, values, batch);
             for (var i = 0; i < values.Length; i++) {
                 if (values[i].Info.Kind != BindingKind.StorageBuffer) continue;
                 if (values[i].Buffer.Length < map.Span[i].MinimumSize ||
@@ -341,17 +381,18 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             if (batch.Failed) throw new InvalidOperationException("The batch already failed.");
             // A job may catch a binder exception. Never submit the partially recorded commands.
             batch.Failed = true;
-            batch.Attach(color.Chain, target);
+            var attachment = target with { Load = batch.Drawn ? LoadOp.Load : target.Load, Store = StoreOp.Store };
+            batch.Drawn = true;
             device.PrepareCore(commands);
             try {
-                if (entry.Native is { } native) batch.Keep(native.Bind(commands, resources, target));
-                else ((RenderBinding<TCommands, TArgs>)entry.Bind!)(commands, in target, in args);
+                if (entry.Native is { } native) batch.Keep(native.Bind(commands, resources, attachment));
+                else ((RenderBinding<TCommands, TArgs>)entry.Bind!)(commands, in attachment, in args);
                 try {
                     device.DrawCore(commands, draw);
                 }
                 finally {
                     entry.Native?.End(commands);
-                    (entry.End as RenderBinding<TCommands, TArgs>)?.Invoke(commands, in target, in args);
+                    (entry.End as RenderBinding<TCommands, TArgs>)?.Invoke(commands, in attachment, in args);
                 }
             }
             finally {

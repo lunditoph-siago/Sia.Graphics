@@ -19,11 +19,7 @@
 
   <ItemGroup>
     <PackageReference Include="Sia" Version="2.1.7" />
-    <PackageReference Include="Sia.Input" Version="0.0.4" />
     <PackageReference Include="Sia.Prelude" Version="2.1.7" />
-    <PackageReference Include="Sia.Math" Version="0.0.3" />
-    <PackageReference Include="Sia.CodeGenerators" Version="2.1.7" OutputItemType="Analyzer"
-                      ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

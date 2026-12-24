@@ -19,6 +19,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../Sia.RenderGraph/Sia.RenderGraph.csproj" />
     <ProjectReference Include="../Sia.WebGPU/Sia.WebGPU.csproj" />
   </ItemGroup>
 

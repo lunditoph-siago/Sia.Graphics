@@ -2,6 +2,13 @@ addToLibrary({
     $siaGraphicsCanvasBridge__deps: ['$GL'],
     $siaGraphicsCanvasBridge__postset: `
         globalThis.__siaGraphicsNextTurn ??= () => new Promise(resolve => setTimeout(resolve, 0));
+#if PTHREADS
+        if (typeof document !== 'undefined') addEventListener('pagehide', function onPageHide(event) {
+            if (event.persisted) return;
+            removeEventListener('pagehide', onPageHide);
+            siaGraphicsCanvasBridge.pageClosed = true;
+        });
+#endif
     `,
     $siaGraphicsCanvasBridge: {
         devices: new Map(), observers: new WeakMap(), hosts: new Map(), nextToken: 0, initialized: false,
@@ -36,7 +43,7 @@ addToLibrary({
         if (siaGraphicsCanvasBridge.initialized) return 1;
         siaGraphicsCanvasBridge.initialized = true;
         self.addEventListener('message', (event) => {
-            const { siaGraphicsCanvas: action, id, token, canvas, key, port, error } = event.data;
+            const { siaGraphicsCanvas: action, id, token, canvas, key, port, error, closed } = event.data;
             if (action !== 'bind' && action !== 'forget') return;
             event.stopImmediatePropagation();
             const canvases = siaGraphicsCanvasBridge.canvases;
@@ -45,6 +52,7 @@ addToLibrary({
             if (canvas) canvases.set(key, canvas);
             const record = siaGraphicsCanvasBridge.devices.get(id);
             if (!record || record.token !== token) { port?.close(); return; }
+            if (closed) { record.closed = true; return; }
             if (error) { record.error ||= error; return; }
             record.port = port;
             if (key) {
@@ -79,6 +87,11 @@ addToLibrary({
         let channel;
         try {
             if (!worker) throw new Error('Render Worker is unavailable');
+            // The page can close while the asynchronous bind is queued on the main thread.
+            if (siaGraphicsCanvasBridge.pageClosed) {
+                worker.postMessage({ siaGraphicsCanvas: 'bind', id, token, closed: true });
+                return;
+            }
             if (siaGraphicsCanvasBridge.hosts.has(id)) throw new Error('Canvas already has a render target');
             const canvas = document.getElementById(id);
             if (!(canvas instanceof HTMLCanvasElement)) throw new Error('Canvas was not found: ' + id);
@@ -163,8 +176,10 @@ addToLibrary({
     },
     siaGraphicsCanvasReady__sig: 'ip',
     siaGraphicsCanvasReady__deps: ['$siaGraphicsCanvasBridge', '$UTF8ToString'],
-    siaGraphicsCanvasReady: (selector) =>
-        siaGraphicsCanvasBridge.devices.get(UTF8ToString(selector).slice(1))?.ready ? 1 : 0,
+    siaGraphicsCanvasReady: (selector) => {
+        const record = siaGraphicsCanvasBridge.devices.get(UTF8ToString(selector).slice(1));
+        return record?.closed ? -1 : record?.ready ? 1 : 0;
+    },
     siaGraphicsTakeCanvasError__sig: 'pp',
     siaGraphicsTakeCanvasError__deps: ['$siaGraphicsCanvasBridge', '$UTF8ToString', '$stringToNewUTF8'],
     siaGraphicsTakeCanvasError: (selector) => {

@@ -81,7 +81,13 @@ public sealed partial class WgpuGraphicsDevice
 
         public bool IsReady {
             get {
-                fixed (byte* id = _selector) return NativeCanvasReady(id) != 0;
+                fixed (byte* id = _selector) {
+                    return NativeCanvasReady(id) switch {
+                        < 0 => throw new SurfaceLostException("The page closed before the canvas could be bound."),
+                        0 => false,
+                        _ => true
+                    };
+                }
             }
         }
 

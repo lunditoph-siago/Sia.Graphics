@@ -45,28 +45,28 @@ internal sealed partial class RuntimeShaderLowering
 
     private void Call(CilInstruction instruction, Stack<Value> stack, Block body)
     {
-        int at = instruction.Offset;
+        var at = instruction.Offset;
         var call = calls.Resolve(instruction.Operand.GetInt32(at));
         if (call.Intrinsic is IntrinsicKind.BarrierAsync or IntrinsicKind.StorageBarrierAsync or IntrinsicKind.SuspendAsync)
             throw Error(at, "An async GPU intrinsic requires a direct await in an async compute entry point.");
         var args = new Value[call.ParameterCount];
-        for (int a = args.Length - 1; a >= 0; a--) args[a] = stack.Pop();
-        Value? receiver = call.IsInstance && instruction.OpCode.Name != "newobj" ? stack.Pop() : null;
+        for (var a = args.Length - 1; a >= 0; a--) args[a] = stack.Pop();
+        var receiver = call.IsInstance && instruction.OpCode.Name != "newobj" ? stack.Pop() : null;
         void Push(Expression value) => stack.Push(Snapshot(value, body));
-        if (call.DeclaringType == MetadataNames.UInt3Name && call.Name.StartsWith("get_", StringComparison.Ordinal)) {
+        if (call.DeclaringType == MetadataNames.k_UInt3Name && call.Name.StartsWith("get_", StringComparison.Ordinal)) {
             var vector = Read(receiver ?? throw Error(at, "Missing vector receiver."), body);
             uint component = call.Name switch { "get_X" => 0, "get_Y" => 1, "get_Z" => 2, _ => throw Error(at, "Invalid UInt3 component.") };
             Push(new Expression.Access(vector, Expression.U32(component), ShaderType.U32)); return;
         }
         if (call.Intrinsic is IntrinsicKind.GlobalInvocationId or IntrinsicKind.LocalInvocationId or IntrinsicKind.WorkGroupId
             or IntrinsicKind.VertexIndex or IntrinsicKind.InstanceIndex or IntrinsicKind.GetFragmentPosition) {
-            if (call.Intrinsic is IntrinsicKind.VertexIndex or IntrinsicKind.InstanceIndex && entry.Stage != ShaderStage.Vertex
-                || call.Intrinsic == IntrinsicKind.GetFragmentPosition && entry.Stage != ShaderStage.Fragment)
-                throw Error(at, $"{call.Intrinsic} is unavailable in the {entry.Stage} stage.");
-            uint component = call.Intrinsic == IntrinsicKind.GetFragmentPosition ? ConstantIndex(Read(args[0], body), at) : 0;
+            if (call.Intrinsic is IntrinsicKind.VertexIndex or IntrinsicKind.InstanceIndex && _entry.Stage != ShaderStage.Vertex
+                || call.Intrinsic == IntrinsicKind.GetFragmentPosition && _entry.Stage != ShaderStage.Fragment)
+                throw Error(at, $"{call.Intrinsic} is unavailable in the {_entry.Stage} stage.");
+            var component = call.Intrinsic == IntrinsicKind.GetFragmentPosition ? ConstantIndex(Read(args[0], body), at) : 0;
             if (component > 3) throw Error(at, "Fragment position component must be between 0 and 3.");
-            if (!builtins.TryGetValue(call.Intrinsic.Value, out var expression)) {
-                string name = call.Intrinsic.Value switch {
+            if (!_builtins.TryGetValue(call.Intrinsic.Value, out var expression)) {
+                var name = call.Intrinsic.Value switch {
                     IntrinsicKind.GlobalInvocationId => "global_invocation_id",
                     IntrinsicKind.LocalInvocationId => "local_invocation_id",
                     IntrinsicKind.WorkGroupId => "workgroup_id",
@@ -79,9 +79,9 @@ internal sealed partial class RuntimeShaderLowering
                     IntrinsicKind.GetFragmentPosition => new ShaderType.Vector(4, ShaderType.F32),
                     _ => new ShaderType.Vector(3, ShaderType.U32)
                 };
-                string parameter = "sia_" + name;
-                entry.Arguments.Add(new(parameter, type, new(Builtin: name)));
-                expression = new Expression.Reference(parameter, type); builtins.Add(call.Intrinsic.Value, expression);
+                var parameter = "sia_" + name;
+                _entry.Arguments.Add(new(parameter, type, new(Builtin: name)));
+                expression = new Expression.Reference(parameter, type); _builtins.Add(call.Intrinsic.Value, expression);
             }
             Push(call.Intrinsic == IntrinsicKind.GetFragmentPosition
                 ? new Expression.Access(expression, Expression.U32(component), ShaderType.F32) : expression); return;
@@ -103,37 +103,37 @@ internal sealed partial class RuntimeShaderLowering
         }
         if (call.Intrinsic == IntrinsicKind.MathGetComponent) {
             var vector = Read(receiver ?? throw Error(at, "Missing math receiver."), body);
-            int component = "xyzw".IndexOf(call.Name[^1]);
+            var component = "xyzw".IndexOf(call.Name[^1]);
             if (component < 0 || vector.Type is not ShaderType.Vector shape) throw Error(at, "Invalid math component.");
             Push(new Expression.Access(vector, Expression.U32((uint)component), shape.Component)); return;
         }
-        bool BufferParameter(int index) => call.Signature.ParameterTypes[index].Name is MetadataNames.StorageBufferName or MetadataNames.ReadOnlyStorageBufferName
-            or MetadataNames.UniformBufferName or MetadataNames.WorkgroupMemoryName;
+        bool BufferParameter(int index) => call.Signature.ParameterTypes[index].Name is MetadataNames.k_StorageBufferName or MetadataNames.k_ReadOnlyStorageBufferName
+            or MetadataNames.k_UniformBufferName or MetadataNames.k_WorkgroupMemoryName;
         var values = args.Select((a, i) => call.Intrinsic is null && (call.Signature.ParameterTypes[i].IsByReference || BufferParameter(i))
             ? a.Place ? Address(a.Expression) : throw Error(at, "By-reference helper argument requires an address.")
             : Read(a, body)).ToArray();
         if (call.Intrinsic is IntrinsicKind.GetInput or IntrinsicKind.GetFlatInput) {
-            if (entry.Stage is not (ShaderStage.Vertex or ShaderStage.Fragment))
+            if (_entry.Stage is not (ShaderStage.Vertex or ShaderStage.Fragment))
                 throw Error(at, $"{call.Intrinsic} requires a graphics stage.");
             uint location = ConstantIndex(values[0], at), component = ConstantIndex(values[1], at);
             if (component > 3) throw Error(at, "Stage input component must be between 0 and 3.");
-            bool flat = call.Intrinsic == IntrinsicKind.GetFlatInput;
-            if (!inputs.TryGetValue((location, flat), out var input)) {
+            var flat = call.Intrinsic == IntrinsicKind.GetFlatInput;
+            if (!_inputs.TryGetValue((location, flat), out var input)) {
                 var type = new ShaderType.Vector(4, ShaderType.F32);
-                string parameter = Name("input");
-                entry.Arguments.Add(new(parameter, type, IntrinsicBinding(location, flat)));
-                input = new Expression.Reference(parameter, type); inputs.Add((location, flat), input);
+                var parameter = Name("input");
+                _entry.Arguments.Add(new(parameter, type, IntrinsicBinding(location, flat)));
+                input = new Expression.Reference(parameter, type); _inputs.Add((location, flat), input);
             }
             Push(new Expression.Access(input, Expression.U32(component), ShaderType.F32)); return;
         }
         if (call.Intrinsic is IntrinsicKind.SetOutput or IntrinsicKind.SetFlatOutput or IntrinsicKind.SetPosition) {
             uint? location = call.Intrinsic == IntrinsicKind.SetPosition ? null : ConstantIndex(values[0], at);
             var flat = call.Intrinsic == IntrinsicKind.SetFlatOutput;
-            if (!outputs.TryGetValue((location, flat), out var target)) {
+            if (!_outputs.TryGetValue((location, flat), out var target)) {
                 var type = new ShaderType.Vector(4, ShaderType.F32);
                 target = Place(Name("output"), type);
-                outputs.Add((location, flat), target);
-                entry.Body.Statements.Insert(0, new Statement.Declare(target.Name, type, null));
+                _outputs.Add((location, flat), target);
+                _entry.Body.Statements.Insert(0, new Statement.Declare(target.Name, type, null));
             }
             Store(target, new Expression.Construct(ValueType(target), location.HasValue ? values[1..] : values), body);
             return;
@@ -141,16 +141,16 @@ internal sealed partial class RuntimeShaderLowering
         if (call.Intrinsic == IntrinsicKind.Discard) { body.Statements.Add(new Statement.Kill()); return; }
         if (call.Intrinsic is IntrinsicKind.Texture2DLoad or IntrinsicKind.Texture2DArrayLoad or IntrinsicKind.Texture2DSampleLevel or IntrinsicKind.Texture2DArraySampleLevel) {
             var texture = Read(receiver ?? throw Error(at, "Missing texture receiver."), body);
-            bool arrayed = call.Intrinsic is IntrinsicKind.Texture2DArrayLoad or IntrinsicKind.Texture2DArraySampleLevel;
-            bool sampled = call.Intrinsic is IntrinsicKind.Texture2DSampleLevel or IntrinsicKind.Texture2DArraySampleLevel;
-            int coordinate = sampled ? 1 : 0;
+            var arrayed = call.Intrinsic is IntrinsicKind.Texture2DArrayLoad or IntrinsicKind.Texture2DArraySampleLevel;
+            var sampled = call.Intrinsic is IntrinsicKind.Texture2DSampleLevel or IntrinsicKind.Texture2DArraySampleLevel;
+            var coordinate = sampled ? 1 : 0;
             var coordinateType = sampled ? ShaderType.F32 : ShaderType.I32;
             var coordinates = new Expression.Construct(new ShaderType.Vector(2, coordinateType), values.Skip(coordinate).Take(2).Select(v => Convert(v, coordinateType)).ToArray());
             var operands = new List<Expression> { texture };
             if (sampled) operands.Add(values[0]);
             operands.Add(coordinates);
             if (arrayed) operands.Add(Convert(values[coordinate + 2], ShaderType.I32));
-            int levelIndex = coordinate + (arrayed ? 3 : 2);
+            var levelIndex = coordinate + (arrayed ? 3 : 2);
             operands.Add(levelIndex < values.Length - 1 ? Convert(values[levelIndex], sampled ? ShaderType.F32 : ShaderType.I32) : Zero(sampled ? ShaderType.F32 : ShaderType.I32));
             var texel = new Expression.Call(sampled ? "textureSampleLevel" : "textureLoad", operands, new ShaderType.Vector(4, ShaderType.F32), CallBinding.Builtin);
             Push(new Expression.Access(texel, Expression.U32(ConstantIndex(values[^1], at)), ShaderType.F32)); return;
@@ -173,7 +173,7 @@ internal sealed partial class RuntimeShaderLowering
             return;
         }
         if (call.Intrinsic is IntrinsicKind.MathAdd or IntrinsicKind.MathSubtract or IntrinsicKind.MathMultiply or IntrinsicKind.MathDivide or IntrinsicKind.MathMul) {
-            string op = call.Intrinsic switch { IntrinsicKind.MathAdd => "+", IntrinsicKind.MathSubtract => "-", IntrinsicKind.MathDivide => "/", _ => "*" };
+            var op = call.Intrinsic switch { IntrinsicKind.MathAdd => "+", IntrinsicKind.MathSubtract => "-", IntrinsicKind.MathDivide => "/", _ => "*" };
             var resultType = Type(call.Signature.ReturnType);
             if (call.Intrinsic != IntrinsicKind.MathMul && resultType is ShaderType.Matrix matrix) {
                 var columnType = new ShaderType.Vector(matrix.Rows, matrix.Component);
@@ -193,7 +193,7 @@ internal sealed partial class RuntimeShaderLowering
                 : new Expression.Select(Truth(values[0]), values[1], values[2]);
             Push(value); return;
         }
-        string? builtin = call.Intrinsic switch {
+        var builtin = call.Intrinsic switch {
             IntrinsicKind.InverseSqrt => "inverseSqrt",
             IntrinsicKind.Sqrt => "sqrt",
             IntrinsicKind.Sin => "sin",
@@ -217,7 +217,7 @@ internal sealed partial class RuntimeShaderLowering
         if (call.Intrinsic is not null) throw Error(at, $"Runtime intrinsic {call.Intrinsic} requires further lowering.");
         if (MetadataTokens.EntityHandle(call.MetadataToken).Kind != HandleKind.MethodDefinition)
             throw Error(at, $"Runtime helper {call.DeclaringType}.{call.Name} needs explicit supported shader metadata.");
-        if (call.Name == ".ctor" && structures.TryGetValue(call.DeclaringType, out var constructed)) {
+        if (call.Name == ".ctor" && _structures.TryGetValue(call.DeclaringType, out var constructed)) {
             var constructor = new ShaderFunction(Name("constructor")) { ReturnType = constructed };
             var parameters = call.Signature.ParameterTypes.Select((type, i) => new FunctionArgument("p" + i, Type(type))).ToArray();
             constructor.Arguments.AddRange(parameters);
@@ -225,25 +225,25 @@ internal sealed partial class RuntimeShaderLowering
             constructor.Body.Statements.Add(new Statement.Declare(place.Name, constructed, null));
             var inputs = new[] { new Value(place, true) }.Concat(parameters.Select(p => new Value(new Expression.Reference(p.Name, p.Type)))).ToArray();
             Function(constructor, call.MetadataToken, inputs, returnOverride: new Expression.Load(place));
-            module.Functions.Insert(0, constructor);
+            _module.Functions.Insert(0, constructor);
             var construction = new Expression.Call(constructor.Name, values, constructed, CallBinding.Function);
             if (receiver is not null) Store(receiver.Expression, construction, body); else Push(construction);
             return;
         }
         if (call.IsInstance) throw Error(at, "Instance helpers require a supported shader intrinsic or constructor.");
         var parameterTypes = call.Signature.ParameterTypes.Select((type, i) => BufferParameter(i) ? values[i].Type : Type(type)).ToArray();
-        var variants = helpers.GetValueOrDefault(call.MetadataToken);
+        var variants = _helpers.GetValueOrDefault(call.MetadataToken);
         var helper = variants?.FirstOrDefault(h => h.Arguments.Select(a => a.Type).SequenceEqual(parameterTypes));
         if (helper is null) {
-            if (!activeHelpers.Add(call.MetadataToken)) throw Error(at, "Recursive shader helpers are unsupported.");
+            if (!_activeHelpers.Add(call.MetadataToken)) throw Error(at, "Recursive shader helpers are unsupported.");
             helper = new ShaderFunction(Name("helper")) { ReturnType = Type(call.Signature.ReturnType) };
             var parameters = parameterTypes.Select((type, i) => new FunctionArgument("p" + i, type)).ToArray();
             helper.Arguments.AddRange(parameters);
             var inputs = parameters.Select(p => new Value(new Expression.Reference(p.Name, p.Type), p.Type is ShaderType.Pointer)).ToArray();
             Function(helper, call.MetadataToken, inputs);
-            activeHelpers.Remove(call.MetadataToken);
-            if (variants is null) helpers.Add(call.MetadataToken, variants = []);
-            variants.Add(helper); module.Functions.Insert(0, helper);
+            _activeHelpers.Remove(call.MetadataToken);
+            if (variants is null) _helpers.Add(call.MetadataToken, variants = []);
+            variants.Add(helper); _module.Functions.Insert(0, helper);
         }
         var invocation = new Expression.Call(helper.Name, values.Select((value, i) => Convert(value, helper.Arguments[i].Type, true)).ToArray(), helper.ReturnType, CallBinding.Function);
         if (helper.ReturnType is ShaderType.Void) body.Statements.Add(new Statement.Evaluate(invocation)); else Push(invocation);

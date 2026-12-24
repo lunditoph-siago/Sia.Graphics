@@ -28,11 +28,11 @@ internal static partial class PointerAliasAnalysis
             void Add(SsaValue value, IEnumerable<ShaderType?> incoming)
             {
                 if (!containers.TryGetValue(value.Id, out var current)) return;
-                int before = current.Count; current.UnionWith(incoming); changed |= before != current.Count;
+                var before = current.Count; current.UnionWith(incoming); changed |= before != current.Count;
             }
             foreach (var instruction in instructions) {
                 if (instruction.Result is not { Type: ShaderType.Pointer } result) continue;
-                IEnumerable<ShaderType?> incoming = instruction.Operation switch {
+                var incoming = instruction.Operation switch {
                     ValueOperation.Symbol or ValueOperation.Local or ValueOperation.Construct { Components.Count: 0 } => [null],
                     ValueOperation.Let alias => Of(alias.Value),
                     ValueOperation.Access access => [((ShaderType.Pointer)access.Base.Type).Base],
@@ -45,7 +45,7 @@ internal static partial class PointerAliasAnalysis
                 Add(result, incoming);
             }
             foreach (var edge in graph.Blocks.SelectMany(b => b.Terminator!.Edges))
-                for (int i = 0; i < edge.Arguments.Count; i++) Add(blocks[edge.Target].Parameters[i], Of(edge.Arguments[i]));
+                for (var i = 0; i < edge.Arguments.Count; i++) Add(blocks[edge.Target].Parameters[i], Of(edge.Arguments[i]));
         } while (changed);
         return containers;
     }

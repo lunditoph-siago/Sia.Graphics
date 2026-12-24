@@ -39,7 +39,7 @@ internal static class AggregateReadPromotion
         foreach (var instruction in instructions)
             foreach (var operand in instruction.Operation.Operands) {
                 if (!addresses.TryGetValue(operand.Id, out var address)) continue;
-                bool allowed = instruction.Operation switch {
+                var allowed = instruction.Operation switch {
                     ValueOperation.Let alias => alias.Value == operand,
                     ValueOperation.Access access => access.Base == operand && (dynamicCompositeIndexing
                         || access.Base.Type is not ShaderType.Pointer { Base: ShaderType.Array or ShaderType.Matrix }
@@ -64,7 +64,7 @@ internal static class AggregateReadPromotion
                     }
                     var value = graph.Value(((ShaderType.Pointer)address.Root.Type).Base);
                     block.Instructions.Add(instruction with { Result = value, Operation = new ValueOperation.Load(address.Root) });
-                    for (int index = 0; index < address.Path.Count; index++) {
+                    for (var index = 0; index < address.Path.Count; index++) {
                         var step = address.Path[index];
                         var result = index == address.Path.Count - 1 ? instruction.Result!.Value
                             : graph.Value(((ShaderType.Pointer)step.Result!.Value.Type).Base);

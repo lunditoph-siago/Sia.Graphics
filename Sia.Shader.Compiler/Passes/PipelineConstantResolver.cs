@@ -42,34 +42,34 @@ public static class PipelineConstantResolver
 
     private sealed class Resolver(Module input, IReadOnlyDictionary<string, double> values)
     {
-        private readonly Dictionary<string, ShaderConstant> constants = input.Constants.ToDictionary(c => c.Name, StringComparer.Ordinal);
-        private readonly Dictionary<string, Expression> resolved = new(StringComparer.Ordinal);
-        private readonly HashSet<string> active = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, double> supplied = new(StringComparer.Ordinal);
-        private readonly Dictionary<ShaderType, ShaderType> types = [];
-        private HashSet<string> locals = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, ShaderConstant> _constants = input.Constants.ToDictionary(c => c.Name, StringComparer.Ordinal);
+        private readonly Dictionary<string, Expression> _resolved = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _active = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, double> _supplied = new(StringComparer.Ordinal);
+        private readonly Dictionary<ShaderType, ShaderType> _types = [];
+        private HashSet<string> _locals = new(StringComparer.Ordinal);
         private static ShaderException Error(string message, SourceSpan span = default) => new(DiagnosticStage.Validation, message, span);
 
         public Module Run(CanonicalModule? canonical = null)
         {
             foreach (var pair in values) {
                 var constant = input.Constants.FirstOrDefault(c => c.IsOverride && (c.OverrideId is uint id
-                    ? uint.TryParse(pair.Key, NumberStyles.None, CultureInfo.InvariantCulture, out uint key) && key == id
+                    ? uint.TryParse(pair.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var key) && key == id
                     : pair.Key == c.Name));
                 if (constant is null) throw Error($"Pipeline constant '{pair.Key}' was not found.");
-                if (!supplied.TryAdd(constant.Name, pair.Value)) throw Error($"Pipeline constant '{constant.Name}' was specified more than once.");
+                if (!_supplied.TryAdd(constant.Name, pair.Value)) throw Error($"Pipeline constant '{constant.Name}' was specified more than once.");
             }
             foreach (var constant in input.Constants) Resolve(constant.Name);
             var output = new Module { VulkanMemoryModel = input.VulkanMemoryModel, WorkgroupInitializationRequired = input.WorkgroupInitializationRequired }; output.Enables.UnionWith(input.Enables);
             output.Structures.AddRange(input.Structures.Select(s => (ShaderType.Structure)Type(s)));
             output.DiagnosticFilters.AddRange(input.DiagnosticFilters);
-            output.Constants.AddRange(input.Constants.Select(c => c with { Type = Type(c.Type), Value = resolved[c.Name], IsOverride = false, OverrideId = null, IsSpecialization = false }));
+            output.Constants.AddRange(input.Constants.Select(c => c with { Type = Type(c.Type), Value = _resolved[c.Name], IsOverride = false, OverrideId = null, IsSpecialization = false }));
             foreach (var global in input.Globals)
                 output.Globals.Add(global with { Type = Type(global.Type), Initializer = global.Initializer is null ? null : ConstantEvaluator.Evaluate(Expr(global.Initializer).Value) });
             foreach (var function in input.Functions) {
-                locals = new(StringComparer.Ordinal);
+                _locals = new(StringComparer.Ordinal);
                 var dimensions = function.WorkgroupSize.Select(e => ConstantEvaluator.Evaluate(Expr(e).Value)).ToArray();
-                locals = function.Arguments.Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
+                _locals = function.Arguments.Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
                 var copy = new ShaderFunction(function.Name) {
                     ReturnType = Type(function.ReturnType), ReturnBinding = function.ReturnBinding, Stage = function.Stage,
                     TaskPayload = function.TaskPayload, MeshOutput = function.MeshOutput,
@@ -99,7 +99,7 @@ public static class PipelineConstantResolver
                 var mapped => mapped
             };
             foreach (var block in graph.Blocks) {
-                for (int i = 0; i < block.Parameters.Count; i++) block.Parameters[i] = Value(block.Parameters[i]);
+                for (var i = 0; i < block.Parameters.Count; i++) block.Parameters[i] = Value(block.Parameters[i]);
                 var instructions = block.Instructions.ToArray(); block.Instructions.Clear();
                 void Define(Expression expression, SsaValue result, ControlFlowInstruction origin)
                 {
@@ -120,13 +120,13 @@ public static class PipelineConstantResolver
                         Operation = Operation(instruction.Operation)
                     };
                     if (instruction.Result is { } oldValue && instruction.Operation is ValueOperation.Symbol symbol
-                        && !arguments.Contains(symbol.Name) && constants.ContainsKey(symbol.Name))
-                        Define(resolved[symbol.Name], Value(oldValue), mapped);
+                        && !arguments.Contains(symbol.Name) && _constants.ContainsKey(symbol.Name))
+                        Define(_resolved[symbol.Name], Value(oldValue), mapped);
                     else block.Instructions.Add(mapped);
                 }
                 block.Terminator = block.Terminator!.Map(Value);
                 foreach (var edge in block.Terminator.Edges)
-                    for (int i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Value(edge.Arguments[i]);
+                    for (var i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Value(edge.Arguments[i]);
             }
             return graph;
         }
@@ -137,7 +137,7 @@ public static class PipelineConstantResolver
         {
             if (Resolve(name) is not Expression.Literal literal) throw Error("Array length override did not resolve to an integer.");
             try {
-                uint count = System.Convert.ToUInt32(literal.Value, CultureInfo.InvariantCulture);
+                var count = System.Convert.ToUInt32(literal.Value, CultureInfo.InvariantCulture);
                 return count != 0 ? count : throw Error("Resolved array length must be positive.");
             }
             catch (OverflowException) { throw Error("Resolved array length must be positive and fit in u32."); }
@@ -145,7 +145,7 @@ public static class PipelineConstantResolver
 
         private ShaderType Type(ShaderType input)
         {
-            if (types.TryGetValue(input, out var mapped)) return mapped;
+            if (_types.TryGetValue(input, out var mapped)) return mapped;
             mapped = input switch {
                 ShaderType.Array a => a with { Element = Type(a.Element), Length = a.OverrideLength is string n ? Length(n) : a.Length, OverrideLength = null },
                 ShaderType.BindingArray a => a with { Element = Type(a.Element), Length = a.OverrideLength is string n ? Length(n) : a.Length, OverrideLength = null },
@@ -157,19 +157,19 @@ public static class PipelineConstantResolver
                 try { _ = TypeLayout.Of(array); }
                 catch (OverflowException) { throw Error("Resolved array layout is too large."); }
             }
-            types.Add(input, mapped); return mapped;
+            _types.Add(input, mapped); return mapped;
         }
 
         public Expression Resolve(string name)
         {
-            if (resolved.TryGetValue(name, out var known)) return known;
-            if (!active.Add(name)) throw Error($"Cyclic pipeline constant dependency '{name}'.");
-            var constant = constants[name];
+            if (_resolved.TryGetValue(name, out var known)) return known;
+            if (!_active.Add(name)) throw Error($"Cyclic pipeline constant dependency '{name}'.");
+            var constant = _constants[name];
             Expression value;
-            if (constant.IsOverride && supplied.TryGetValue(name, out double number)) value = Number(number, (ShaderType.Scalar)constant.Type);
+            if (constant.IsOverride && _supplied.TryGetValue(name, out var number)) value = Number(number, (ShaderType.Scalar)constant.Type);
             else if (constant.Value is not null) value = ConstantEvaluator.Evaluate(Expr(constant.Value).Value);
             else throw Error($"Missing value for pipeline constant '{constant.OverrideId?.ToString(CultureInfo.InvariantCulture) ?? name}'.");
-            active.Remove(name); resolved.Add(name, value); return value;
+            _active.Remove(name); _resolved.Add(name, value); return value;
         }
 
         private static Expression Number(double value, ShaderType.Scalar type)
@@ -178,9 +178,9 @@ public static class PipelineConstantResolver
             if (!double.IsFinite(value)) throw Error("Pipeline constant must be finite for a numeric destination.");
             object converted;
             if (type.Kind is ScalarKind.Sint or ScalarKind.Uint) {
-                var integer = new BigInteger(Math.Truncate(value)); int bits = type.Width * 8;
-                BigInteger min = type.Kind == ScalarKind.Sint ? -(BigInteger.One << (bits - 1)) : BigInteger.Zero;
-                BigInteger max = (BigInteger.One << (type.Kind == ScalarKind.Sint ? bits - 1 : bits)) - 1;
+                var integer = new BigInteger(Math.Truncate(value)); var bits = type.Width * 8;
+                var min = type.Kind == ScalarKind.Sint ? -(BigInteger.One << (bits - 1)) : BigInteger.Zero;
+                var max = (BigInteger.One << (type.Kind == ScalarKind.Sint ? bits - 1 : bits)) - 1;
                 if (integer < min || integer > max) throw Error("Pipeline constant is outside its destination type range.");
                 converted = (type.Kind, type.Width) switch {
                     (ScalarKind.Sint, 2) => (object)(short)integer,
@@ -201,10 +201,10 @@ public static class PipelineConstantResolver
 
         private (Expression Value, bool Override) Expr(Expression input)
         {
-            if (input is Expression.Reference r && !locals.Contains(r.Name) && constants.TryGetValue(r.Name, out var constant)) return (Resolve(r.Name), constant.IsOverride || constant.IsSpecialization);
-            bool changed = false;
+            if (input is Expression.Reference r && !_locals.Contains(r.Name) && _constants.TryGetValue(r.Name, out var constant)) return (Resolve(r.Name), constant.IsOverride || constant.IsSpecialization);
+            var changed = false;
             Expression Child(Expression e) { var result = Expr(e); changed |= result.Override; return result.Value; }
-            Expression mapped = input switch {
+            var mapped = input switch {
                 Expression.Literal or Expression.HelperInvocation => input,
                 Expression.Reference reference => new Expression.Reference(reference.Name, Type(reference.Type)),
                 Expression.Load l => new Expression.Load(Child(l.Pointer)) { MemoryAccess = l.MemoryAccess },
@@ -226,8 +226,8 @@ public static class PipelineConstantResolver
 
         private Block Body(Block input, bool nested = true)
         {
-            var outer = locals;
-            if (nested) locals = new(locals, StringComparer.Ordinal);
+            var outer = _locals;
+            if (nested) _locals = new(_locals, StringComparer.Ordinal);
             var output = new Block();
             output.DiagnosticFilters.AddRange(input.DiagnosticFilters);
             Expression E(Expression e) => Expr(e).Value;
@@ -235,12 +235,12 @@ public static class PipelineConstantResolver
                 Statement mapped;
                 if (statement is Statement.Declare d) {
                     mapped = d with { Type = Type(d.Type), Initializer = d.Initializer is null ? null : E(d.Initializer) };
-                    locals.Add(d.Name);
+                    _locals.Add(d.Name);
                 }
                 else if (statement is Statement.Loop l) {
-                    var loopOuter = locals; locals = new(locals, StringComparer.Ordinal);
+                    var loopOuter = _locals; _locals = new(_locals, StringComparer.Ordinal);
                     var body = Body(l.Body, false); var continuing = Body(l.Continuing, false);
-                    mapped = new Statement.Loop(body, continuing, l.BreakIf is null ? null : E(l.BreakIf)); locals = loopOuter;
+                    mapped = new Statement.Loop(body, continuing, l.BreakIf is null ? null : E(l.BreakIf)); _locals = loopOuter;
                 }
                 else mapped = statement switch {
                     Statement.Nested n => new Statement.Nested(Body(n.Body)),
@@ -253,7 +253,7 @@ public static class PipelineConstantResolver
                 };
                 output.Statements.Add(mapped with { Span = statement.Span });
             }
-            if (nested) locals = outer;
+            if (nested) _locals = outer;
             return output;
         }
     }

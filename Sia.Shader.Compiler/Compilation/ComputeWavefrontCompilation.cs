@@ -71,6 +71,10 @@ public sealed class ComputeWavefrontCompilation
         return sources;
     }
 
+    internal Artifacts.WavefrontArtifact Export() =>
+        new(Prepare, Gather, Enumerable.Range(0, PipelineCount).Select(GetStage).ToArray(),
+            MaxStepsPerRound, HeaderSize, ArgumentSize, _target.ResourceLimits.MaxStorageBufferBindingSize);
+
     public uint GetQueueSize(uint capacity)
     {
         var size = checked(HeaderSize + capacity * (Gather is null ? 2u : 3u) * sizeof(uint));

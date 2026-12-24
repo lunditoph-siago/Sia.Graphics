@@ -3,20 +3,30 @@
     <TargetFrameworks>net11.0;net11.0-browser</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <NoWarn>$(NoWarn);CS0649</NoWarn>
+    <Deterministic>true</Deterministic>
     <IsPackable>true</IsPackable>
     <PackageId>Sia.WebGPU</PackageId>
-    <PackageDescription>Generated WebGPU bindings with first-class Sia ECS resource integration.</PackageDescription>
-    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <PackageDescription>WebGPU commands, rendering, browser presentation and Sia integration.</PackageDescription>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="Sia.WebGPU.targets" Pack="true" PackagePath="buildTransitive" />
-    <ProjectReference Include="..\Sia.RenderGraph\Sia.RenderGraph.csproj" />
-    <ProjectReference Include="..\Sia.Shader.Compiler\Sia.Shader.Compiler.csproj" />
-    <ProjectReference Include="..\Sia.WebGPU.Generators\Sia.WebGPU.Generators.csproj" OutputItemType="Analyzer"
-                      ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Sia.Graphics/Sia.Graphics.csproj" />
+    <ProjectReference Include="../Sia.WebGPU.Native/Sia.WebGPU.Native.csproj" />
+    <ProjectReference Include="../Sia.RenderGraph/Sia.RenderGraph.csproj" />
+    <Using Include="Sia.WebGPU.Native" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Sia" Version="2.1.7" />
+    <PackageReference Include="Sia.Prelude" Version="2.1.7" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Devices/Capabilities/gpu-capabilities.json"
+                      LogicalName="Sia.WebGPU.Devices.Capabilities.gpu-capabilities.json" />
+    <Content Include="buildTransitive/Sia.WebGPU.targets" Pack="true" PackagePath="buildTransitive/" />
+    <Content Include="Presentation/Browser/Canvas.c;Presentation/Browser/Canvas.library.js"
+             Pack="true" PackagePath="browser/" />
   </ItemGroup>
 </Project>

@@ -47,16 +47,11 @@ internal abstract class ShaderTargetValidator
             var buffers = module.Globals.Where(g => used.Contains(g.Name) && g.Space is AddressSpace.Storage or AddressSpace.Uniform).ToArray();
             long Count(AddressSpace space) => buffers.Where(g => g.Space == space).Sum(g => g.Type is ShaderType.BindingArray array
                 ? (long)(array.Length ?? throw new ShaderException(DiagnosticStage.Validation, "Resource limits require a resolved descriptor array length.")) : 1L);
-            int storageLimit = entry.Stage switch {
-                ShaderStage.Vertex => System.Math.Min(limits.MaxStorageBuffersPerShaderStage, limits.MaxStorageBuffersInVertexStage),
-                ShaderStage.Fragment => System.Math.Min(limits.MaxStorageBuffersPerShaderStage, limits.MaxStorageBuffersInFragmentStage),
-                _ => limits.MaxStorageBuffersPerShaderStage
-            };
-            if (!limits.SupportsStorageBuffers) storageLimit = 0;
+            var storageLimit = limits.GetStorageBufferLimit(entry.Stage!.Value);
             if (storageLimit != int.MaxValue && Count(AddressSpace.Storage) > storageLimit || limits.MaxUniformBuffersPerShaderStage != int.MaxValue && Count(AddressSpace.Uniform) > limits.MaxUniformBuffersPerShaderStage)
                 throw new ShaderException(DiagnosticStage.Validation, "Target buffer binding limit exceeded by entry " + entry.Name + ".");
             foreach (var buffer in buffers) {
-                ulong limit = buffer.Space == AddressSpace.Storage ? limits.MaxStorageBufferBindingSize : limits.MaxUniformBufferBindingSize;
+                var limit = buffer.Space == AddressSpace.Storage ? limits.MaxStorageBufferBindingSize : limits.MaxUniformBufferBindingSize;
                 if (limit == ulong.MaxValue) continue;
                 var type = buffer.Type is ShaderType.BindingArray array ? array.Element : buffer.Type;
                 if (TypeLayout.Of(type).Size > limit)

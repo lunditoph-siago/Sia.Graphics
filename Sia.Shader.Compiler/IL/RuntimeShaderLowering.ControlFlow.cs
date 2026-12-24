@@ -21,8 +21,8 @@ internal sealed partial class RuntimeShaderLowering
 
     private sealed record CilBlockBody(int Id, Block Body, CilTerminator Terminator);
     private sealed record CilFunctionBody(ShaderFunction Signature, Dictionary<int, Value[]> Incoming, List<CilBlockBody> Blocks);
-    private readonly List<CilFunctionBody> cilFunctions = [];
-    private Expression? entryResult;
+    private readonly List<CilFunctionBody> _cilFunctions = [];
+    private Expression? _entryResult;
 
     private void Function(ShaderFunction function, int token, Value[] arguments, CilControlFlowGraph? inputGraph = null, Expression? returnOverride = null)
     {
@@ -60,15 +60,40 @@ internal sealed partial class RuntimeShaderLowering
             else Store(slot, Read(value, output), output);
         }
         var byOffset = graph.Blocks.ToDictionary(b => b.StartOffset);
-        var frame = function == entry && continuation is not null
-            ? BindFrame(continuation, arguments, localValues) : null;
+        var frame = function == _entry && _continuation is not null
+            ? BindFrame(_continuation, arguments, localValues) : null;
         var start = frame?.Entry ?? 0;
         var incoming = new Dictionary<int, Value[]> { [start] = [] };
+        ILookup<int, int>? predecessors = null;
+        Value[][]? outgoing = null;
         var queue = new Queue<int>(); queue.Enqueue(start);
         var blocks = new List<CilBlockBody>();
         frame?.RestoreStack(incoming, blocks, queue);
-        while (queue.TryDequeue(out int id)) {
-            var native = graph.Blocks[id]; var output = new Block(); var stack = new Stack<Value>(incoming[id]);
+        var deferred = 0;
+        while (queue.TryDequeue(out var id)) {
+            var inputs = incoming[id];
+            if (inputs.Length != 0 && id != start && outgoing != null) {
+                // Later arguments can branch while a literal IO location remains on the stack.
+                // Wait at most one queue pass for all parents. Cycles retain their stack parameters.
+                predecessors ??= graph.Blocks.SelectMany(b => b.Successors.Select(target => (target, b.Id)))
+                    .ToLookup(edge => edge.target, edge => edge.Id);
+                var parents = predecessors[id];
+                var source = parents.FirstOrDefault(-1);
+                if (source >= 0 && parents.All(parent => outgoing[parent] != null)) {
+                    var first = outgoing[source];
+                    inputs = inputs.Select((parameter, i) => first[i].Expression is Expression.Literal { Value: int }
+                        && parents.All(parent => outgoing[parent][i] == first[i]) ? first[i] : parameter).ToArray();
+                }
+                else if (source >= 0 && deferred < queue.Count) {
+                    deferred++;
+                    queue.Enqueue(id);
+                    continue;
+                }
+            }
+            deferred = 0;
+            var stack = new Stack<Value>(inputs);
+            var native = graph.Blocks[id];
+            var output = new Block();
             Expression[]? edgeValues = null;
             CilEdge Edge(int target)
             {
@@ -76,6 +101,10 @@ internal sealed partial class RuntimeShaderLowering
                     var values = stack.Reverse().ToArray();
                     if (values.Any(v => v.Place || v.Expression.Type is ShaderType.Pointer))
                         throw Error(native.StartOffset, "Pointer values across CIL stack edges require address provenance lowering.");
+                    if (values.Length != 0) {
+                        outgoing ??= new Value[graph.Blocks.Count][];
+                        outgoing[id] = values;
+                    }
                     edgeValues = values.Select(v => Snapshot(Read(v, output), output).Expression).ToArray();
                 }
                 if (!incoming.TryGetValue(target, out var parameters)) {
@@ -90,10 +119,10 @@ internal sealed partial class RuntimeShaderLowering
                 var instruction = native.Instructions[index];
                 if (runtimeAsync && instruction.OpCode == OpCodes.Call && TryAwaitBarrier(native, index, output)) {
                     index++;
-                    hasAwait = true;
+                    _hasAwait = true;
                     continue;
                 }
-                string op = instruction.OpCode.Name!; int at = instruction.Offset;
+                var op = instruction.OpCode.Name!; var at = instruction.Offset;
                 if (op is "br" or "br.s") {
                     var edge = Edge(byOffset[instruction.Operand.GetInt32(at)].Id);
                     terminator = new CilTerminator.Jump(edge);
@@ -142,6 +171,6 @@ internal sealed partial class RuntimeShaderLowering
             });
         }
         frame?.Restore(function.Body);
-        cilFunctions.Add(new(function, incoming, blocks));
+        _cilFunctions.Add(new(function, incoming, blocks));
     }
 }

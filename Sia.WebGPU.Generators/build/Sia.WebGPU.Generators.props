@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup>
+    <CompilerVisibleProperty Include="NuGetPackageRoot" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SiaWebGpuHeader" />
+  </ItemGroup>
+</Project>

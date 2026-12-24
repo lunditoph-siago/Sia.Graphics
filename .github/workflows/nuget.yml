@@ -400,25 +400,27 @@ jobs:
 
       - uses: actions/cache@v6
         with:
-          path: artifacts/webgpu
+          path: Sia.WebGPU.Native/obj/dawn
           key: >-
             webgpu-native-${{ matrix.rid }}-${{
-            hashFiles('Sia.WebGPU.Native/Sia.WebGPU.Native.csproj', 'Sia.WebGPU.Native/Build/**') }}
+            hashFiles('Sia.WebGPU.Native/Sia.WebGPU.Native.csproj', 'Sia.WebGPU.Native/build/*.cs', 'Sia.WebGPU.Native/Input/**') }}
           restore-keys: webgpu-native-${{ matrix.rid }}-
 
       - name: Build native WebGPU library
-        shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: >-
           dotnet build Sia.WebGPU.Native/Sia.WebGPU.Native.csproj
-          -c Release
+          -c Release -f net11.0 -t:BuildDawn
           -r '${{ matrix.rid }}'
 
       - uses: actions/upload-artifact@v7
         with:
           name: webgpu-native-${{ matrix.rid }}
-          path: artifacts/webgpu-runtimes
+          path: |
+            Sia.WebGPU.Native/bin/dawn-runtimes
+            !Sia.WebGPU.Native/bin/dawn-runtimes/**/*.exp
+            !Sia.WebGPU.Native/bin/dawn-runtimes/**/*.inputs
           if-no-files-found: error
 
   managed:
@@ -444,7 +446,7 @@ jobs:
         with:
           pattern: webgpu-native-*
           merge-multiple: true
-          path: artifacts/webgpu-runtimes
+          path: Sia.WebGPU.Native/bin/dawn-runtimes
 
       - name: Pack managed packages
         shell: pwsh
@@ -457,6 +459,12 @@ jobs:
             'Sia.RenderGraph/Sia.RenderGraph.csproj',
             'Sia.Shader/Sia.Shader.csproj',
             'Sia.Shader.Compiler/Sia.Shader.Compiler.csproj',
+            'Sia.D3D12.Generators/Sia.D3D12.Generators.csproj',
+            'Sia.D3D12.Native/Sia.D3D12.Native.csproj',
+            'Sia.D3D12/Sia.D3D12.csproj',
+            'Sia.Vulkan.Generators/Sia.Vulkan.Generators.csproj',
+            'Sia.Vulkan.Native/Sia.Vulkan.Native.csproj',
+            'Sia.Vulkan/Sia.Vulkan.csproj',
             'Sia.Spirv.Bootstrap/Sia.Spirv.Bootstrap.csproj',
             'Sia.Spirv.Compiler/Sia.Spirv.Compiler.csproj',
             'Sia.Spirv.Runtime/Sia.Spirv.Runtime.csproj',
@@ -468,9 +476,7 @@ jobs:
           foreach ($project in $projects) {
             $packArguments = @()
             if ($project -eq 'Sia.WebGPU.Native/Sia.WebGPU.Native.csproj') {
-              dotnet restore $project
-              if ($LASTEXITCODE -ne 0) { throw 'Native WebGPU restore failed.' }
-              $packArguments += '--no-build'
+              $packArguments += '-p:IncludeDawnRuntime=true'
             }
             dotnet pack $project @packArguments --configuration Release `
               --output artifacts/packages `
@@ -633,6 +639,12 @@ jobs:
             'Sia.RenderGraph',
             'Sia.Shader',
             'Sia.Shader.Compiler',
+            'Sia.D3D12.Generators',
+            'Sia.D3D12.Native',
+            'Sia.D3D12',
+            'Sia.Vulkan.Generators',
+            'Sia.Vulkan.Native',
+            'Sia.Vulkan',
             'Sia.Spirv.Bootstrap',
             'Sia.Spirv.Compiler',
             'Sia.Spirv.Runtime',

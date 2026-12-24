@@ -17,20 +17,20 @@ namespace Sia.Shader.Compiler.IL;
 
 internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader metadata, CilCallResolver calls)
 {
-    private readonly Module module = new();
-    private readonly Dictionary<int, List<ShaderFunction>> helpers = [];
-    private readonly HashSet<int> activeHelpers = [];
-    private readonly Dictionary<IntrinsicKind, Expression> builtins = [];
-    private readonly Dictionary<string, ShaderType.Structure> structures = [];
-    private readonly Dictionary<(uint? Location, bool Flat), Expression.Reference> outputs = [];
-    private readonly Dictionary<(uint Location, bool Flat), Expression> inputs = [];
-    private ShaderFunction entry = null!;
-    private bool hasAwait;
-    private int next;
+    private readonly Module _module = new();
+    private readonly Dictionary<int, List<ShaderFunction>> _helpers = [];
+    private readonly HashSet<int> _activeHelpers = [];
+    private readonly Dictionary<IntrinsicKind, Expression> _builtins = [];
+    private readonly Dictionary<string, ShaderType.Structure> _structures = [];
+    private readonly Dictionary<(uint? Location, bool Flat), Expression.Reference> _outputs = [];
+    private readonly Dictionary<(uint Location, bool Flat), Expression> _inputs = [];
+    private ShaderFunction _entry = null!;
+    private bool _hasAwait;
+    private int _next;
     private sealed record Value(Expression Expression, bool Place = false, bool ArgumentSlot = false);
     private static InvalidDataException Error(int offset, string message) =>
         new($"Runtime shader lowering at IL_{offset:x4}: {message}");
-    private string Name(string prefix) => "sia_" + prefix + "_" + next++;
+    private string Name(string prefix) => "sia_" + prefix + "_" + _next++;
     private static ShaderType ValueType(Expression expression) => expression.Type is ShaderType.Pointer p ? p.Base : expression.Type;
     private static Expression.Reference Place(string name, ShaderType type) => new(name, new ShaderType.Pointer(type, AddressSpace.Function));
     private static Expression Zero(ShaderType type) => new Expression.Construct(type, []);
@@ -85,11 +85,11 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
     {
         LowerEntryPoint(kernel, layout);
         var graphs = ReadGraphs();
-        var canonical = new CanonicalModule(module, graphs, new Dictionary<string, string>(),
-            ControlFlowAnalysis.EntryFunctions(module, graphs));
+        var canonical = new CanonicalModule(_module, graphs, new Dictionary<string, string>(),
+            ControlFlowAnalysis.EntryFunctions(_module, graphs));
         CallEffectPropagation.Run(canonical);
         ModuleValidator.Validate(canonical, native: true);
-        if (hasAwait || continuation is not null)
+        if (_hasAwait || _continuation is not null)
             UniformityAnalysis.Validate(canonical.Declarations, canonical.Functions);
         return canonical;
     }
@@ -112,18 +112,18 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
     };
     private ShaderType Type(KernelType type)
     {
-        ShaderType result = type.Name switch {
+        var result = type.Name switch {
             "System.Void" => new ShaderType.Void(),
             "System.Boolean" => ShaderType.Bool,
             "System.Int32" => ShaderType.I32,
             "System.UInt32" => ShaderType.U32,
             "System.Single" => ShaderType.F32,
-            MetadataNames.Texture2DName => new ShaderType.Image(ImageDimension.D2, ShaderType.F32),
-            MetadataNames.Texture2DArrayName => new ShaderType.Image(ImageDimension.D2, ShaderType.F32, Arrayed: true),
-            MetadataNames.SamplerName => new ShaderType.Sampler(),
-            MetadataNames.UInt3Name => new ShaderType.Vector(3, ShaderType.U32),
+            MetadataNames.k_Texture2DName => new ShaderType.Image(ImageDimension.D2, ShaderType.F32),
+            MetadataNames.k_Texture2DArrayName => new ShaderType.Image(ImageDimension.D2, ShaderType.F32, Arrayed: true),
+            MetadataNames.k_SamplerName => new ShaderType.Sampler(),
+            MetadataNames.k_UInt3Name => new ShaderType.Vector(3, ShaderType.U32),
             _ when type.Name.StartsWith("Sia.Math.", StringComparison.Ordinal) => MathType(type.Name[9..]),
-            _ when structures.TryGetValue(type.Name, out var structure) => structure,
+            _ when _structures.TryGetValue(type.Name, out var structure) => structure,
             _ => throw Error(0, $"Unsupported runtime local/parameter type {type.Name}.")
         };
         return type.IsByReference ? new ShaderType.Pointer(result, AddressSpace.Function) : result;
@@ -153,7 +153,7 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
     }
     private Value Snapshot(Expression expression, Block body)
     {
-        string name = Name("value");
+        var name = Name("value");
         body.Statements.Add(new Statement.Declare(name, expression.Type, expression, false));
         return new(new Expression.Reference(name, expression.Type));
     }

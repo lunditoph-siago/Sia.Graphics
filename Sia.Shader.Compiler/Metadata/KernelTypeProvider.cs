@@ -17,9 +17,9 @@ internal sealed class KernelTypeProvider : ISignatureTypeProvider<KernelType, ob
     public KernelType GetGenericInstantiation(
         KernelType genericType,
         ImmutableArray<KernelType> typeArguments) =>
-        genericType.Name is MetadataNames.ReadOnlyStorageBufferName or
-            MetadataNames.StorageBufferName or
-            MetadataNames.WorkgroupMemoryName && typeArguments.Length == 1
+        genericType.Name is MetadataNames.k_ReadOnlyStorageBufferName or
+            MetadataNames.k_StorageBufferName or
+            MetadataNames.k_WorkgroupMemoryName && typeArguments.Length == 1
             ? new(genericType.Name, typeArguments[0])
             : new(genericType.Name);
 

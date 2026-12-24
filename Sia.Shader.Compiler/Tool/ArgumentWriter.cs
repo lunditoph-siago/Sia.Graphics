@@ -1,0 +1,167 @@
+using System.Text;
+using System.Text.Json;
+using Sia.Shader.Compiler.Model;
+using Sia.Shader.Layout;
+using Resource = Sia.Shader.Compiler.PortableProgram.Resource;
+
+namespace Sia.Shader.Compiler.Tool;
+
+internal static class ArgumentWriter
+{
+    internal static string Identifier(string name)
+    {
+        if (string.IsNullOrEmpty(name) || !(char.IsLetter(name[0]) || name[0] == '_') ||
+            name.Any(c => !char.IsLetterOrDigit(c) && c != '_'))
+            throw new InvalidDataException($"Unsupported C# identifier '{name}'.");
+        return name;
+    }
+
+    private static string Field(string name) => char.ToUpperInvariant(Identifier(name)[0]) + name[1..];
+
+    private static string TypeName(ScalarKind kind) => kind switch {
+        ScalarKind.Float32 => "float",
+        ScalarKind.Int32 => "int",
+        ScalarKind.UInt32 => "uint",
+        _ => throw new NotSupportedException(kind.ToString())
+    };
+
+    internal static void Write(StringBuilder output, string name, PortableProgram program, bool graph)
+    {
+        var args = new string[program.ArgumentOrder.Count];
+        var graphArgs = new string[args.Length];
+        var values = new string[args.Length];
+        var order = program.ArgumentOrder.ToList();
+        var types = new List<(DataLayout Layout, string Type)>();
+        var bindings = new StringBuilder();
+        var declarations = new StringBuilder();
+        var names = new HashSet<string>(StringComparer.Ordinal) { "Layout", "Visit", "Declare", "Resolve" };
+
+        void Argument(string type, string parameter, string? graphType = null, string? resolve = null)
+        {
+            var position = order.IndexOf(parameter);
+            if (position < 0) throw new InvalidDataException($"Missing parameter '{parameter}' in {name}.");
+            // A linked scalar may appear at different offsets in the vertex and fragment blocks.
+            if (args[position] != null) return;
+            var field = Field(parameter);
+            if (!names.Add(field)) throw new InvalidDataException($"Duplicate argument name '{field}' in {name}.");
+            args[position] = $"{type} {field}";
+            graphArgs[position] = $"{graphType ?? type} {field}";
+            values[position] = resolve ?? field;
+        }
+
+        string ElementType(string type, DataLayout data)
+        {
+            foreach (var known in types) {
+                if (known.Layout.Matches(data)) return known.Type;
+            }
+            var result = DataType(output, type, data);
+            types.Add((data, result));
+            return result;
+        }
+
+        foreach (var resource in program.Resources) {
+            var info = resource.Binding;
+            var slot = info.Slot.Index;
+            var field = resource.Scalars.Count == 0 ? Field(resource.Name) : "Parameters";
+            switch (info.Kind) {
+                case BindingKind.StorageBuffer:
+                    var element = ElementType(name + field + "Element", info.Data!);
+                    Argument($"Slice<BufferId, {element}>", resource.Name, "RenderGraphBufferKey", $"context.GetBuffer<{element}>({field})");
+                    bindings.AppendLine($"        sink.Storage({slot}, {field}, Access.{info.Access});");
+                    declarations.AppendLine($"        pass.{info.Access}({field}, Sia.RenderGraph.RenderGraphBufferUsage.Storage);");
+                    break;
+                case BindingKind.Texture2D:
+                    Argument("TextureView<TextureId>", resource.Name, "RenderGraphTextureKey", $"context.GetTexture({field})");
+                    bindings.AppendLine($"        sink.Texture({slot}, {field}, Access.Read);");
+                    declarations.AppendLine($"        pass.Read({field}, Sia.RenderGraph.RenderGraphTextureUsage.TextureBinding);");
+                    break;
+                case BindingKind.Sampler:
+                    Argument("SamplerDesc", resource.Name);
+                    bindings.AppendLine($"        sink.Sampler({slot}, {field});");
+                    break;
+                case BindingKind.UniformBuffer when resource.Scalars.Count != 0:
+                    bindings.AppendLine($"        sink.Constants({slot}, in this, static (in {name}Args value, scoped Span<byte> bytes) => {{");
+                    foreach (var scalar in resource.Scalars) {
+                        var parameter = Field(scalar.Name);
+                        var type = scalar.Type switch {
+                            ShaderScalarType.Float32 => "float",
+                            ShaderScalarType.Int32 => "int",
+                            ShaderScalarType.UInt32 => "uint",
+                            ShaderScalarType.Boolean => "bool",
+                            _ => throw new NotSupportedException(scalar.Type.ToString())
+                        };
+                        Argument(type, scalar.Name);
+                        var suffix = type == "float" ? "Single" : type == "int" ? "Int32" : "UInt32";
+                        var value = $"value.{parameter}" + (type == "bool" ? " ? 1u : 0u" : "");
+                        bindings.AppendLine($"            BinaryPrimitives.Write{suffix}LittleEndian(bytes[{scalar.ByteOffset}..], {value});");
+                    }
+                    bindings.AppendLine("        });");
+                    break;
+                case BindingKind.UniformBuffer:
+                    var uniform = ElementType(name + field + "Data", info.Data!);
+                    Argument(uniform, resource.Name);
+                    bindings.AppendLine($"        sink.Constants({slot}, {field}, static (in {uniform} value, scoped Span<byte> bytes) => MemoryMarshal.Write(bytes, in value));");
+                    break;
+                default:
+                    throw new NotSupportedException(info.Kind.ToString());
+            }
+        }
+
+        if (args.Any(static a => a == null)) throw new InvalidDataException($"Incomplete argument layout for {name}.");
+        output.AppendLine($$"""
+            public readonly record struct {{name}}Args({{string.Join(", ", args)}}) : IBindings<BufferId, TextureId>
+            {
+                public static ShaderLayout Layout { get; } = ShaderLayout.Create([
+                    {{string.Join(",\n        ", program.Resources.Select(Binding))}}
+                ]);
+
+                public void Visit<TSink>(scoped ref TSink sink)
+                    where TSink : IBindingSink<BufferId, TextureId>, allows ref struct
+                {
+            {{bindings}}    }
+            }
+
+            """);
+        if (graph)
+            output.AppendLine($$"""
+                public readonly record struct {{name}}GraphArgs({{string.Join(", ", graphArgs)}}) : IGraphBindings<{{name}}Args>
+                {
+                    public void Declare(RenderGraphPassDeclarationBuilder pass)
+                    {
+                {{declarations}}    }
+
+                    public {{name}}Args Resolve(RenderGraphPassContext context) => new({{string.Join(", ", values)}});
+                }
+
+                """);
+    }
+
+    private static string Binding(Resource resource)
+    {
+        var info = resource.Binding;
+        var data = "null";
+        if (info.Data is { } layout) {
+            var fields = string.Join(", ", layout.GetFields().ToArray().Select(static f =>
+                $"new FieldLayout({JsonSerializer.Serialize(f.Path)}, ScalarKind.{f.Scalar}, {f.Components}, {f.ByteOffset})"));
+            data = $"DataLayout.Create({layout.ByteSize}, {layout.Alignment}, {layout.Stride}, [{fields}])";
+        }
+        return $"new BindingInfo(new({info.Slot.Index}), BindingKind.{info.Kind}, BindingAccess.{info.Access}, {data})";
+    }
+
+    private static string DataType(StringBuilder output, string name, DataLayout data)
+    {
+        if (data.GetFields() is [{ Components: 1, ByteOffset: 0 } single] && data.Stride == 4)
+            return TypeName(single.Scalar);
+        output.AppendLine($"[StructLayout(LayoutKind.Explicit, Size = {data.Stride})]");
+        output.AppendLine($"public struct {name}\n{{");
+        foreach (var field in data.GetFields()) {
+            var prefix = Field(field.Path.Replace('.', '_'));
+            for (var lane = 0; lane < field.Components; lane++) {
+                var member = field.Components == 1 ? prefix : prefix + "XYZW"[lane];
+                output.AppendLine($"    [FieldOffset({field.ByteOffset + lane * 4})] public {TypeName(field.Scalar)} {member};");
+            }
+        }
+        output.AppendLine("}\n");
+        return name;
+    }
+}

@@ -1,6 +1,12 @@
+using Sia.Shader.Artifacts;
 using Sia.Shader.Compiler.Model;
+using Sia.Shader.Layout;
 
 namespace Sia.Shader.Compiler.Legalization;
+
+/// <summary>Supply byte sizes only for valid representations. A writable or runtime-sized buffer has no uniform form.</summary>
+public readonly record struct ShaderBufferRequirement(
+    string Name, ShaderVisibility Visibility, ulong? StorageBytes, ulong? UniformBytes);
 
 public sealed class ShaderLegalizationPlanner
 {
@@ -17,145 +23,100 @@ public sealed class ShaderLegalizationPlanner
     {
         ArgumentNullException.ThrowIfNull(kernel);
         ArgumentNullException.ThrowIfNull(target);
-        target.Validate();
-
-        var parameters = kernel.Parameters.ToArray();
-        var storageLimit = target.GetStorageBufferLimit(kernel.Stage);
-        var uniformCount = 0;
-        foreach (var parameter in parameters) {
-            if (parameter.Kind != KernelParameterKind.UniformBuffer) {
-                continue;
-            }
-            if (GetMinimumBindingSize(parameter) > target.MaxUniformBufferBindingSize) {
-                throw new InvalidDataException(
-                    $"Resource '{parameter.Name}' exceeds the target uniform-buffer binding size.");
-            }
-            uniformCount++;
-        }
-        var layout = KernelAbiLayout.Create(parameters, kernelAbi);
-        if (layout.PackedParameters is { } packed) {
-            if (packed.ByteSize > target.MaxUniformBufferBindingSize) {
-                throw new InvalidDataException(
-                    $"Resource '{PackedParameters.Name}' exceeds the target uniform-buffer binding size.");
-            }
-            uniformCount++;
-        }
-        if (uniformCount > target.MaxUniformBuffersPerShaderStage) {
-            throw new InvalidDataException(
-                "The target profile cannot provide the required uniform-buffer bindings.");
-        }
-        var resources = new List<ShaderResourceLegalization>();
-        var uniformCandidates = new Dictionary<int, KernelParameter>();
-        foreach (var parameter in parameters) {
-            if (parameter.Kind == KernelParameterKind.ReadOnlyStorageBuffer &&
-                TryCreateUniformParameter(parameter, target, out var uniformParameter)) {
-                uniformCandidates.Add(parameter.Position, uniformParameter);
-            }
-        }
-
-        var mandatoryStorageCount = parameters.Count(parameter =>
-            parameter.Kind is (
-                KernelParameterKind.ReadOnlyStorageBuffer or
-                KernelParameterKind.StorageBuffer) &&
-                !uniformCandidates.ContainsKey(parameter.Position));
-        if (mandatoryStorageCount > storageLimit) {
-            throw new InvalidDataException(
-                "The target profile cannot provide the required storage-buffer bindings.");
-        }
-
-        var mandatoryUniformRemaining = parameters.Count(parameter =>
-            uniformCandidates.ContainsKey(parameter.Position) &&
-            (storageLimit == 0 || GetMinimumBindingSize(parameter) > target.MaxStorageBufferBindingSize));
-        if (mandatoryUniformRemaining > target.MaxUniformBuffersPerShaderStage - uniformCount) {
-            throw new InvalidDataException(
-                "The target profile cannot provide the required uniform-buffer fallbacks.");
-        }
-
-        var storageCount = 0;
-        var mandatoryStorageRemaining = mandatoryStorageCount;
-        for (var index = 0; index < parameters.Length; index++) {
-            var parameter = parameters[index];
-            if (parameter.Kind is not (
-                KernelParameterKind.ReadOnlyStorageBuffer or
-                KernelParameterKind.StorageBuffer)) {
-                continue;
-            }
-
-            var hasUniformFallback = uniformCandidates.TryGetValue(
-                parameter.Position,
-                out var uniformParameter);
-            if (!hasUniformFallback) {
-                mandatoryStorageRemaining--;
-            }
-            var requiresUniform = hasUniformFallback &&
-                (storageLimit == 0 || GetMinimumBindingSize(parameter) > target.MaxStorageBufferBindingSize);
-            if (requiresUniform) {
-                mandatoryUniformRemaining--;
-            }
-            var storageSlotAvailable = hasUniformFallback
-                ? storageCount + mandatoryStorageRemaining < storageLimit
-                : storageCount < storageLimit;
-            var storageAvailable = storageSlotAvailable &&
-                GetMinimumBindingSize(parameter) <= target.MaxStorageBufferBindingSize;
-            var uniformAvailable = hasUniformFallback &&
-                uniformCount + mandatoryUniformRemaining < target.MaxUniformBuffersPerShaderStage;
-            var useUniform = hasUniformFallback &&
-                (target.PreferUniformForBoundedReadOnlyBuffers && uniformAvailable || !storageAvailable);
-            if (useUniform) {
-                if (!uniformAvailable) {
-                    throw new InvalidDataException(
-                        $"Resource '{parameter.Name}' exceeds the target uniform-buffer count.");
-                }
-                parameters[index] = uniformParameter!;
-                uniformCount++;
-                resources.Add(new ShaderResourceLegalization(
-                    parameter.Position,
-                    parameter.Kind,
-                    KernelParameterKind.UniformBuffer,
-                    "buffer.storage_to_uniform"));
-                continue;
-            }
-
-            if (!storageAvailable) {
-                throw new InvalidDataException(
-                    $"Resource '{parameter.Name}' cannot be represented by the target profile.");
-            }
-            storageCount++;
-            resources.Add(new ShaderResourceLegalization(
-                parameter.Position,
-                parameter.Kind,
-                parameter.Kind,
-                "buffer.native_storage"));
-        }
-
-        return (new(kernel with { Parameters = parameters }, resources), layout);
-    }
-
-    private static bool TryCreateUniformParameter(
-        KernelParameter parameter,
-        ShaderResourceLimits target,
-        out KernelParameter uniformParameter)
-    {
-        uniformParameter = null!;
-        if (parameter.BufferLength is not { } length ||
-            parameter.PhysicalLayout is not { } storageLayout) {
-            return false;
-        }
-        var uniformLayout = new ShaderLayoutEngine().Legalize(
-            storageLayout.LogicalType,
-            ShaderAddressSpace.Uniform);
-        var bindingSize = checked((ulong)uniformLayout.ArrayStride * (ulong)length);
-        if (bindingSize > target.MaxUniformBufferBindingSize) {
-            return false;
-        }
-        uniformParameter = parameter with {
-            Kind = KernelParameterKind.UniformBuffer,
-            PhysicalLayout = uniformLayout
+        var visibility = kernel.Stage switch {
+            ShaderStage.Vertex => ShaderVisibility.Vertex,
+            ShaderStage.Fragment => ShaderVisibility.Fragment,
+            ShaderStage.Compute => ShaderVisibility.Compute,
+            _ => throw new ArgumentOutOfRangeException(nameof(kernel))
         };
-        return true;
+        var parameters = kernel.Parameters.ToArray();
+        var layout = KernelAbiLayout.Create(parameters, kernelAbi);
+        var requirements = new List<ShaderBufferRequirement>();
+        var candidates = new List<(int Parameter, int Requirement, KernelParameter? Uniform)>();
+        foreach (var (index, parameter) in parameters.Index()) {
+            if (parameter.Kind == KernelParameterKind.UniformBuffer) {
+                requirements.Add(new(parameter.Name, visibility, null, Size(parameter)));
+                continue;
+            }
+            if (parameter.Kind is not (KernelParameterKind.ReadOnlyStorageBuffer or KernelParameterKind.StorageBuffer))
+                continue;
+
+            KernelParameter? uniform = null;
+            if (parameter is { Kind: KernelParameterKind.ReadOnlyStorageBuffer, BufferLength: not null, PhysicalLayout: { } storage }) {
+                uniform = parameter with {
+                    Kind = KernelParameterKind.UniformBuffer,
+                    PhysicalLayout = new ShaderLayoutEngine().Legalize(storage.LogicalType, ShaderAddressSpace.Uniform)
+                };
+            }
+            candidates.Add((index, requirements.Count, uniform));
+            requirements.Add(new(parameter.Name, visibility, Size(parameter), uniform == null ? null : Size(uniform)));
+        }
+        if (layout.PackedParameters is { } packed)
+            requirements.Add(new(PackedParameters.Name, visibility, null, packed.ByteSize));
+
+        var kinds = ResolveBuffers(requirements.ToArray(), target);
+        var resources = new List<ShaderResourceLegalization>(candidates.Count);
+        foreach (var (index, requirement, uniform) in candidates) {
+            var original = parameters[index];
+            var convert = kinds[requirement] == BindingKind.UniformBuffer;
+            if (convert) parameters[index] = uniform!;
+            resources.Add(new(original.Position, original.Kind, parameters[index].Kind,
+                convert ? "buffer.storage_to_uniform" : "buffer.native_storage"));
+        }
+        return (new(kernel with { Parameters = parameters }, resources), layout);
+
+        static ulong Size(KernelParameter parameter) =>
+            checked((ulong)(parameter.PhysicalLayout?.ArrayStride ?? ShaderTypeLayout.GetArrayStride(parameter.ScalarType))
+                * (ulong)(parameter.BufferLength ?? 1));
     }
 
-    private static ulong GetMinimumBindingSize(KernelParameter parameter) =>
-        checked((ulong)(parameter.PhysicalLayout?.ArrayStride ??
-            ShaderTypeLayout.GetArrayStride(parameter.ScalarType)) * (ulong)(parameter.BufferLength ?? 1));
+    /// <summary>Plan a compute or linked vertex/fragment layout once, preserving input order.</summary>
+    public static BindingKind[] ResolveBuffers(ReadOnlySpan<ShaderBufferRequirement> buffers, ShaderResourceLimits target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        var initial = target.CreateBudget();
+        var remaining = initial;
+        var kinds = new BindingKind[buffers.Length];
+        var shared = new List<int>();
+        var single = new List<int>();
+
+        // Reserve fixed ABI slots and all mandatory fallbacks before flexible resources.
+        for (var i = 0; i < buffers.Length; ++i) {
+            ref readonly var buffer = ref buffers[i];
+            var stages = buffer.Visibility;
+            if ((stages & ShaderVisibility.Compute) != 0 && stages != ShaderVisibility.Compute)
+                throw new ArgumentException("A compute binding cannot belong to a render stage.", nameof(buffers));
+            var probe = initial;
+            var storage = buffer.StorageBytes is { } size &&
+                probe.TryReserve(stages, BindingKind.StorageBuffer, size);
+            var uniform = buffer.UniformBytes is { } packed &&
+                probe.TryReserve(stages, BindingKind.UniformBuffer, packed);
+            if (storage && uniform) {
+                (stages == (ShaderVisibility.Vertex | ShaderVisibility.Fragment) ? shared : single).Add(i);
+                continue;
+            }
+            if (storage && remaining.TryReserve(stages, BindingKind.StorageBuffer, buffer.StorageBytes!.Value))
+                kinds[i] = BindingKind.StorageBuffer;
+            else if (uniform && remaining.TryReserve(stages, BindingKind.UniformBuffer, buffer.UniformBytes!.Value))
+                kinds[i] = BindingKind.UniformBuffer;
+            else throw Unsupported(buffer);
+        }
+
+        // A shared binding needs the same representation in both stages. Fill those
+        // first so independent bindings cannot consume incompatible halves of a pair.
+        foreach (var index in shared.Concat(single)) {
+            ref readonly var buffer = ref buffers[index];
+            var first = target.PreferUniformForBoundedReadOnlyBuffers ? BindingKind.UniformBuffer : BindingKind.StorageBuffer;
+            var second = first == BindingKind.StorageBuffer ? BindingKind.UniformBuffer : BindingKind.StorageBuffer;
+            kinds[index] = Reserve(buffer, first) ? first : Reserve(buffer, second) ? second : throw Unsupported(buffer);
+        }
+        return kinds;
+
+        bool Reserve(in ShaderBufferRequirement buffer, BindingKind kind)
+            => remaining.TryReserve(buffer.Visibility, kind,
+                (kind == BindingKind.StorageBuffer ? buffer.StorageBytes : buffer.UniformBytes)!.Value);
+
+        static InvalidDataException Unsupported(in ShaderBufferRequirement buffer)
+            => new($"Resource '{buffer.Name}' cannot fit the {buffer.Visibility} buffer count or binding-size limits.");
+    }
 }

@@ -40,12 +40,12 @@ internal static class CanonicalControlFlowDispatcher
             var value = output.Value(type); block.Instructions.Add(new(value, operation, span)); return value;
         }
         var slots = new Dictionary<int, SsaValue>();
-        foreach (int id in spill.Order()) {
+        foreach (var id in spill.Order()) {
             if (!CanonicalTypes.Data(types[id])) throw new ShaderException(DiagnosticStage.Validation, "Unstructured opaque or pointer values require further target legalization.");
             slots.Add(id, Emit(prologue, new ShaderType.Pointer(types[id], AddressSpace.Function), new ValueOperation.Local("sia_edge_" + id, false)));
         }
         var initialTarget = topology[start.Edge.Target];
-        for (int i = 0; i < start.Edge.Arguments.Count; i++)
+        for (var i = 0; i < start.Edge.Arguments.Count; i++)
             prologue.Instructions.Add(new(null, new ValueOperation.Store(slots[initialTarget.Parameters[i].Id], start.Edge.Arguments[i])));
         var pc = Emit(prologue, new ShaderType.Pointer(ShaderType.I32, AddressSpace.Function), new ValueOperation.Local("sia_dispatch", false));
         var initial = Emit(prologue, ShaderType.I32, new ValueOperation.Literal(start.Edge.Target));
@@ -69,7 +69,7 @@ internal static class CanonicalControlFlowDispatcher
         {
             var block = output.Block(); var target = input.Blocks.Single(b => b.Id == edge.Target);
             var values = edge.Arguments.Select(v => Use(v, block)).ToArray();
-            for (int i = 0; i < values.Length; i++) block.Instructions.Add(new(null, new ValueOperation.Store(slots[target.Parameters[i].Id], values[i])));
+            for (var i = 0; i < values.Length; i++) block.Instructions.Add(new(null, new ValueOperation.Store(slots[target.Parameters[i].Id], values[i])));
             var next = Emit(block, ShaderType.I32, new ValueOperation.Literal(edge.Target));
             block.Instructions.Add(new(null, new ValueOperation.Store(pc, next)));
             block.Terminator = new ControlFlowTerminator.Branch(new(join)); return new(block.Id);
@@ -82,7 +82,7 @@ internal static class CanonicalControlFlowDispatcher
                     block.Instructions.Add(new(null, new ValueOperation.Store(slot, value), instruction.Span) { DiagnosticFilters = instruction.DiagnosticFilters });
             }
             var terminator = original.Terminator!.Map(v => Use(v, block));
-            int join = continuing.Id;
+            var join = continuing.Id;
             if (terminator is ControlFlowTerminator.Conditional or ControlFlowTerminator.Switch) {
                 var selectionMerge = output.Block(); selectionMerge.Terminator = new ControlFlowTerminator.Branch(new(continuing.Id));
                 join = selectionMerge.Id; output.SelectionMerges.Add(block.Id, join);

@@ -22,63 +22,63 @@ internal sealed partial class MatrixStorageLowering(Module input)
         MatrixStorageLayout? Matrix = null, IReadOnlyList<Node>? Members = null, Node? Element = null);
     private sealed record Projection(Expression Rows, ShaderType.Matrix Matrix, Expression Column);
     private sealed record Location(Expression Pointer, Node Node, Projection? Projection = null);
-    private readonly Module output = new() { VulkanMemoryModel = input.VulkanMemoryModel, WorkgroupInitializationRequired = input.WorkgroupInitializationRequired };
-    private readonly Dictionary<ShaderType, ShaderType> logicalTypes = [];
-    private readonly Dictionary<ShaderType, Node> nodes = [];
-    private readonly HashSet<ShaderType.Array> layoutArrays = [];
-    private readonly HashSet<string> names = new(StringComparer.Ordinal);
-    private Dictionary<string, Location> locations = new(StringComparer.Ordinal);
-    private int nextName;
+    private readonly Module _output = new() { VulkanMemoryModel = input.VulkanMemoryModel, WorkgroupInitializationRequired = input.WorkgroupInitializationRequired };
+    private readonly Dictionary<ShaderType, ShaderType> _logicalTypes = [];
+    private readonly Dictionary<ShaderType, Node> _nodes = [];
+    private readonly HashSet<ShaderType.Array> _layoutArrays = [];
+    private readonly HashSet<string> _names = new(StringComparer.Ordinal);
+    private Dictionary<string, Location> _locations = new(StringComparer.Ordinal);
+    private int _nextName;
     private ShaderException Error(string message) => new(DiagnosticStage.Validation, message);
     private string Name(string prefix)
     {
         string name;
-        do name = prefix + nextName++; while (!names.Add(name));
+        do name = prefix + _nextName++; while (!_names.Add(name));
         return name;
     }
 
     private Module Structured()
     {
-        foreach (var s in input.Structures) names.Add(s.Name);
-        foreach (var g in input.Globals) names.Add(g.Name);
-        foreach (var c in input.Constants) names.Add(c.Name);
-        foreach (var f in input.Functions) { names.Add(f.Name); foreach (var a in f.Arguments) names.Add(a.Name); Reserve(f.Body); }
+        foreach (var s in input.Structures) _names.Add(s.Name);
+        foreach (var g in input.Globals) _names.Add(g.Name);
+        foreach (var c in input.Constants) _names.Add(c.Name);
+        foreach (var f in input.Functions) { _names.Add(f.Name); foreach (var a in f.Arguments) _names.Add(a.Name); Reserve(f.Body); }
         foreach (var member in input.Structures.SelectMany(s => s.Members).Where(m => m.MatrixLayout is not null))
-            for (ShaderType type = member.Type; type is ShaderType.Array array; type = array.Element) layoutArrays.Add(array);
+            for (var type = member.Type; type is ShaderType.Array array; type = array.Element) _layoutArrays.Add(array);
         foreach (var s in input.Structures) Logical(s);
-        output.Enables.UnionWith(input.Enables); output.DiagnosticFilters.AddRange(input.DiagnosticFilters);
+        _output.Enables.UnionWith(input.Enables); _output.DiagnosticFilters.AddRange(input.DiagnosticFilters);
         foreach (var g in input.Globals) {
             var node = Memory(g.Type);
-            output.Globals.Add(g with { Type = node.Physical, Initializer = g.Initializer is null ? null : PhysicalValue(node, Expr(g.Initializer)) });
-            locations.Add(g.Name, new(new Expression.Reference(g.Name, new ShaderType.Pointer(node.Physical, g.Space, g.Access)), node));
+            _output.Globals.Add(g with { Type = node.Physical, Initializer = g.Initializer is null ? null : PhysicalValue(node, Expr(g.Initializer)) });
+            _locations.Add(g.Name, new(new Expression.Reference(g.Name, new ShaderType.Pointer(node.Physical, g.Space, g.Access)), node));
         }
-        foreach (var c in input.Constants) output.Constants.Add(c with { Type = Logical(c.Type), Value = c.Value is null ? null : Expr(c.Value) });
-        var globals = locations;
+        foreach (var c in input.Constants) _output.Constants.Add(c with { Type = Logical(c.Type), Value = c.Value is null ? null : Expr(c.Value) });
+        var globals = _locations;
         foreach (var f in input.Functions) {
-            locations = new(globals, StringComparer.Ordinal);
+            _locations = new(globals, StringComparer.Ordinal);
             var function = new ShaderFunction(f.Name) {
                 ReturnType = Logical(f.ReturnType), ReturnBinding = f.ReturnBinding, Stage = f.Stage,
                 WorkgroupSize = f.WorkgroupSize.Select(Expr).ToArray(), EarlyDepthTest = f.EarlyDepthTest,
                 ConservativeDepth = f.ConservativeDepth, TaskPayload = f.TaskPayload, MeshOutput = f.MeshOutput
             };
             foreach (var a in f.Arguments) {
-                ShaderType type = Logical(a.Type);
+                var type = Logical(a.Type);
                 if (a.Type is ShaderType.Pointer pointer) {
                     var node = Memory(pointer.Space == AddressSpace.Function ? Logical(pointer.Base) : pointer.Base); type = pointer with { Base = node.Physical };
-                    locations[a.Name] = new(new Expression.Reference(a.Name, type), node);
+                    _locations[a.Name] = new(new Expression.Reference(a.Name, type), node);
                 }
                 function.Arguments.Add(a with { Type = type });
             }
             function.DiagnosticFilters.AddRange(f.DiagnosticFilters);
-            function.Body = Body(f.Body); output.Functions.Add(function);
+            function.Body = Body(f.Body); _output.Functions.Add(function);
         }
-        return output;
+        return _output;
     }
 
     private void Reserve(Block block)
     {
         foreach (var s in block.Statements) switch (s) {
-                case Statement.Declare d: names.Add(d.Name); break;
+                case Statement.Declare d: _names.Add(d.Name); break;
                 case Statement.Nested n: Reserve(n.Body); break;
                 case Statement.If i: Reserve(i.Accept); Reserve(i.Reject); break;
                 case Statement.Loop l: Reserve(l.Body); Reserve(l.Continuing); break;
@@ -87,13 +87,13 @@ internal sealed partial class MatrixStorageLowering(Module input)
     }
 
     private bool HasLayout(ShaderType type) => type switch {
-        ShaderType.Array a => layoutArrays.Contains(a) || HasLayout(a.Element),
+        ShaderType.Array a => _layoutArrays.Contains(a) || HasLayout(a.Element),
         ShaderType.Structure s => s.Members.Any(m => m.MatrixLayout is not null || HasLayout(m.Type)),
         _ => false
     };
     private ShaderType Logical(ShaderType type)
     {
-        if (logicalTypes.TryGetValue(type, out var result)) return result;
+        if (_logicalTypes.TryGetValue(type, out var result)) return result;
         result = type switch {
             ShaderType.Structure s when HasLayout(s) => s with {
                 Members = s.Members.Select(m => m with { Type = Logical(m.Type), Offset = null, Alignment = null, Size = null, MemoryDecorations = MemoryDecorations.None, MatrixLayout = null }).ToArray()
@@ -103,16 +103,16 @@ internal sealed partial class MatrixStorageLowering(Module input)
             ShaderType.Pointer p => p with { Base = Logical(p.Base) },
             _ => type
         };
-        logicalTypes.Add(type, result);
-        if (result != type) logicalTypes.TryAdd(result, result);
-        if (result is ShaderType.Structure structure) output.Structures.Add(structure);
+        _logicalTypes.Add(type, result);
+        if (result != type) _logicalTypes.TryAdd(result, result);
+        if (result is ShaderType.Structure structure) _output.Structures.Add(structure);
         return result;
     }
 
     private Node Memory(ShaderType type, MatrixStorageLayout? matrix = null)
     {
-        if (matrix is null && nodes.TryGetValue(type, out var cached)) return cached;
-        ShaderType physical = type; IReadOnlyList<Node>? members = null; Node? element = null;
+        if (matrix is null && _nodes.TryGetValue(type, out var cached)) return cached;
+        var physical = type; IReadOnlyList<Node>? members = null; Node? element = null;
         if (type is ShaderType.Matrix m && matrix is not null) {
             var vector = new ShaderType.Vector(matrix.RowMajor ? m.Columns : m.Rows, m.Component);
             var layout = TypeLayout.Of(vector);
@@ -130,11 +130,11 @@ internal sealed partial class MatrixStorageLowering(Module input)
             members = s.Members.Select(m => Memory(m.Type, m.MatrixLayout)).ToArray();
             if (members.Where((n, i) => n.Physical != s.Members[i].Type).Any()) {
                 physical = s with { Name = Name("SiaMatrixMemory"), Members = s.Members.Select((m, i) => m with { Type = members[i].Physical, MatrixLayout = null }).ToArray() };
-                output.Structures.Add((ShaderType.Structure)physical);
+                _output.Structures.Add((ShaderType.Structure)physical);
             }
         }
         var node = new Node(type, Logical(type), physical, type is ShaderType.Matrix ? matrix : null, members, element);
-        if (matrix is null) nodes.Add(type, node);
+        if (matrix is null) _nodes.Add(type, node);
         return node;
     }
 
@@ -151,7 +151,7 @@ internal sealed partial class MatrixStorageLowering(Module input)
         if (node.Matrix is { } layout && node.Original is ShaderType.Matrix matrix) {
             var column = new ShaderType.Vector(matrix.Rows, matrix.Component);
             Expression Column(int c) => new Expression.Access(value, Expression.U32((uint)c), column);
-            Expression[] vectors = layout.RowMajor
+            var vectors = layout.RowMajor
                 ? Enumerable.Range(0, matrix.Rows).Select(r => (Expression)new Expression.Construct(
                     new ShaderType.Vector(matrix.Columns, matrix.Component), Enumerable.Range(0, matrix.Columns)
                         .Select(c => (Expression)new Expression.Access(Column(c), Expression.U32((uint)r), matrix.Component)).ToArray())).ToArray()
@@ -174,7 +174,7 @@ internal sealed partial class MatrixStorageLowering(Module input)
     private Location Member(Location parent, string name)
     {
         if (parent.Node.Original is not ShaderType.Structure s || parent.Node.Members is null) throw Error("Invalid matrix-layout structure access.");
-        int index = s.Members.ToList().FindIndex(m => m.Name == name);
+        var index = s.Members.ToList().FindIndex(m => m.Name == name);
         if (index < 0) throw Error("Unknown matrix-layout structure member.");
         var child = parent.Node.Members[index];
         return new(Child(parent.Pointer, child.Physical, name), child);
@@ -200,7 +200,7 @@ internal sealed partial class MatrixStorageLowering(Module input)
         return new(Child(parent.Pointer, child, index), Memory(child));
     }
     private Location Place(Expression expression) => expression switch {
-        Expression.Reference r when locations.TryGetValue(r.Name, out var location) => location,
+        Expression.Reference r when _locations.TryGetValue(r.Name, out var location) => location,
         Expression.Reference { Type: ShaderType.Pointer p } r => new(new Expression.Reference(r.Name, p with { Base = Logical(p.Base) }), Memory(p.Base)),
         Expression.Member m => Member(Place(m.Base), m.Name),
         Expression.Access a => Index(Place(a.Base), Expr(a.Index)),
@@ -227,11 +227,11 @@ internal sealed partial class MatrixStorageLowering(Module input)
     private void Write(Block block, Location place, Expression value, SpirvMemoryAccess? memory)
     {
         if (place.Projection is { } p) {
-            for (int r = 0; r < p.Matrix.Rows; r++) Write(block, Index(place, Expression.U32((uint)r)), new Expression.Access(value, Expression.U32((uint)r), p.Matrix.Component), memory?.Leaf());
+            for (var r = 0; r < p.Matrix.Rows; r++) Write(block, Index(place, Expression.U32((uint)r)), new Expression.Access(value, Expression.U32((uint)r), p.Matrix.Component), memory?.Leaf());
             return;
         }
         if (place.Node.Matrix is not null && place.Node.Original is ShaderType.Matrix matrix) {
-            for (int c = 0; c < matrix.Columns; c++) Write(block, Index(place, Expression.U32((uint)c)), new Expression.Access(value, Expression.U32((uint)c), new ShaderType.Vector(matrix.Rows, matrix.Component)), memory?.Leaf());
+            for (var c = 0; c < matrix.Columns; c++) Write(block, Index(place, Expression.U32((uint)c)), new Expression.Access(value, Expression.U32((uint)c), new ShaderType.Vector(matrix.Rows, matrix.Component)), memory?.Leaf());
             return;
         }
         if (place.Node.Physical == place.Node.Logical) { block.Statements.Add(new Statement.Store(place.Pointer, value) { MemoryAccess = memory }); return; }
@@ -256,10 +256,10 @@ internal sealed partial class MatrixStorageLowering(Module input)
     private Expression Expr(Expression expression)
     {
         if (expression.Type is ShaderType.Pointer) return Pointer(expression);
-        ShaderType type = Logical(expression.Type);
+        var type = Logical(expression.Type);
         return expression switch {
             Expression.Load l => Read(Place(l.Pointer), l.MemoryAccess),
-            Expression.Reference r when locations.TryGetValue(r.Name, out var location) && location.Node.Physical != location.Node.Logical => Read(location, null),
+            Expression.Reference r when _locations.TryGetValue(r.Name, out var location) && location.Node.Physical != location.Node.Logical => Read(location, null),
             Expression.Reference r => new Expression.Reference(r.Name, type) { Span = r.Span },
             Expression.Literal l => new Expression.Literal(l.Value, type) { Span = l.Span },
             Expression.Construct c => new Expression.Construct(type, c.Components.Select(Expr).ToArray()) { Span = c.Span },
@@ -279,7 +279,7 @@ internal sealed partial class MatrixStorageLowering(Module input)
     {
         var place = Place(target); value = Expr(value);
         if (place.Projection is not null || place.Node.Physical != place.Node.Logical) {
-            string name = Name("sia_matrix_value");
+            var name = Name("sia_matrix_value");
             block.Statements.Add(new Statement.Declare(name, place.Node.Logical, value, false));
             value = new Expression.Reference(name, place.Node.Logical);
         }
@@ -287,15 +287,15 @@ internal sealed partial class MatrixStorageLowering(Module input)
     }
     private Block Body(Block source)
     {
-        var saved = locations; locations = new(saved, StringComparer.Ordinal); var block = new Block(); block.DiagnosticFilters.AddRange(source.DiagnosticFilters);
+        var saved = _locations; _locations = new(saved, StringComparer.Ordinal); var block = new Block(); block.DiagnosticFilters.AddRange(source.DiagnosticFilters);
         foreach (var statement in source.Statements) switch (statement) {
                 case Statement.Declare d:
-                    if (d.Type is ShaderType.Pointer && d.Initializer is not null) { locations[d.Name] = Place(d.Initializer); break; }
+                    if (d.Type is ShaderType.Pointer && d.Initializer is not null) { _locations[d.Name] = Place(d.Initializer); break; }
                     if (d.Mutable) {
                         var node = Memory(Logical(d.Type));
                         block.Statements.Add(d with { Type = node.Physical, Initializer = null, Initialize = false });
                         var target = new Expression.Reference(d.Name, new ShaderType.Pointer(d.Type, AddressSpace.Function));
-                        locations[d.Name] = new(new Expression.Reference(d.Name, new ShaderType.Pointer(node.Physical, AddressSpace.Function)), node);
+                        _locations[d.Name] = new(new Expression.Reference(d.Name, new ShaderType.Pointer(node.Physical, AddressSpace.Function)), node);
                         if (d.Initializer is not null) Store(block, target, d.Initializer, null);
                     }
                     else block.Statements.Add(d with { Type = Logical(d.Type), Initializer = d.Initializer is null ? null : Expr(d.Initializer), Mutable = false });
@@ -309,6 +309,6 @@ internal sealed partial class MatrixStorageLowering(Module input)
                 case Statement.Return r: block.Statements.Add(r with { Value = r.Value is null ? null : Expr(r.Value) }); break;
                 default: block.Statements.Add(statement); break;
             }
-        locations = saved; return block;
+        _locations = saved; return block;
     }
 }

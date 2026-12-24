@@ -8,7 +8,7 @@ public static partial class ModuleValidator
     {
         private ShaderType Cooperative(Expression.Call call, ShaderType[] args)
         {
-            Restrict(Compute);
+            Restrict(k_Compute);
             if (call.Function == "coopMultiplyAdd") {
                 Require(args.Length == 3, "Cooperative multiply-add requires three matrices.", call.Span);
                 Require(args[0] is ShaderType.CooperativeMatrix { Role: CooperativeRole.A }
@@ -19,11 +19,11 @@ public static partial class ModuleValidator
                     "Cooperative multiply-add dimensions or scopes differ.", call.Span);
                 return c;
             }
-            bool load = call.Function is "coopLoad" or "coopLoadT";
+            var load = call.Function is "coopLoad" or "coopLoadT";
             Require(args.Length == (load ? 2 : 3), "Cooperative memory operation requires a pointer and stride.", call.Span);
-            ShaderType matrix = load ? call.Type : args[0];
+            var matrix = load ? call.Type : args[0];
             Require(matrix is ShaderType.CooperativeMatrix, "Cooperative memory operation requires a cooperative matrix.", call.Span);
-            int pointerIndex = load ? 0 : 1;
+            var pointerIndex = load ? 0 : 1;
             Require(args[pointerIndex] is ShaderType.Pointer p && p.Base is ShaderType.Scalar or ShaderType.Vector
                 && Numeric(p.Base) && Scalar(p.Base)!.Width is 2 or 4, "Cooperative memory pointer must address numeric scalar/vector data.", call.Span);
             var pointer = (ShaderType.Pointer)args[pointerIndex];

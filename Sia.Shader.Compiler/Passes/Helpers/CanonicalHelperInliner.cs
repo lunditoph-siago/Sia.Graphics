@@ -20,7 +20,7 @@ public static class CanonicalHelperInliner
         IReadOnlyDictionary<string, ControlFlowFunction>? frontendGraphs, IReadOnlyDictionary<string, ShaderEffects>? calleeEffects,
         bool expandPointerSlots = false, IReadOnlySet<string>? expandFunctions = null)
     {
-        bool calls = input.Blocks.SelectMany(b => b.Instructions).Any(i => RequiresExpansion(i.Operation, expandPointerSlots, expandFunctions));
+        var calls = input.Blocks.SelectMany(b => b.Instructions).Any(i => RequiresExpansion(i.Operation, expandPointerSlots, expandFunctions));
         if (!calls && input.Signature.ReturnType is not ShaderType.Pointer) return input;
         calleeEffects ??= ShaderEffectAnalysis.Compute(module, frontendGraphs);
         ControlFlowVerifier.Validate(input, module, calleeEffects: calleeEffects);
@@ -55,11 +55,11 @@ public static class CanonicalHelperInliner
             if (site.Instruction.Result is { } result) continuation.Parameters.Add(result);
             continuation.Instructions.AddRange(site.Block.Instructions.Skip(site.Index + 1)); continuation.Terminator = site.Block.Terminator;
             site.Block.Instructions.RemoveRange(site.Index, site.Block.Instructions.Count - site.Index);
-            if (output.SelectionMerges.Remove(site.Block.Id, out int? merge)) output.SelectionMerges.Add(continuation.Id, merge);
+            if (output.SelectionMerges.Remove(site.Block.Id, out var merge)) output.SelectionMerges.Add(continuation.Id, merge);
             else if (output.Loops.ContainsKey(site.Block.Id) && continuation.Terminator is ControlFlowTerminator.Conditional or ControlFlowTerminator.Switch)
                 output.SelectionMerges.Add(continuation.Id, null);
             var arguments = callee.Arguments.Select((a, i) => (a.Name, Value: call.Arguments[i])).ToDictionary(a => a.Name, a => a.Value, StringComparer.Ordinal);
-            int entry = CopyCallee(graph, output, arguments, continuation, site.Instruction.DiagnosticFilters, module);
+            var entry = CopyCallee(graph, output, arguments, continuation, site.Instruction.DiagnosticFilters, module);
             output.DiagnosticRanges.AddRange(graph.DiagnosticRanges);
             if (graph.BodyDiagnosticFilters.Count != 0) output.DiagnosticRanges.Add(graph.BodyDiagnosticFilters);
             var selector = output.Value(ShaderType.U32); site.Block.Instructions.Add(new(selector, new ValueOperation.Literal(0u), site.Instruction.Span) {

@@ -53,7 +53,7 @@ public static class ConstantEvaluator
 
     private static Expression Construct(Expression.Construct construct)
     {
-        Expression[] elements = construct.Components.Select(Eval).ToArray();
+        var elements = construct.Components.Select(Eval).ToArray();
         if (construct.Type is ShaderType.Scalar scalar) {
             if (elements.Length == 0) return Zero(scalar);
             if (elements.Length == 1) return ConvertCore(elements[0], scalar, false);
@@ -105,7 +105,7 @@ public static class ConstantEvaluator
     private static Expression Scalar(double value, ShaderType type)
     {
         if (!double.IsFinite(value)) throw new ArithmeticException();
-        object result = type switch {
+        var result = type switch {
             ShaderType.Scalar { Kind: ScalarKind.Float, Width: 2 } => (object)(Half)value,
             ShaderType.Scalar { Kind: ScalarKind.Float, Width: 4 } => (float)value,
             ShaderType.Scalar { Kind: ScalarKind.Float or ScalarKind.AbstractFloat, Width: 8 } => value,
@@ -133,12 +133,12 @@ public static class ConstantEvaluator
         if (scalar.Kind is ScalarKind.Sint or ScalarKind.Uint && literal.Type is ShaderType.Scalar source) {
             if (source.Kind is ScalarKind.Float or ScalarKind.AbstractFloat) {
                 var bounds = NumericConversions.IntegerFloatBounds(source, scalar);
-                double value = Floating(literal.Value);
+                var value = Floating(literal.Value);
                 return Scalar(new BigInteger(double.IsNaN(value) ? 0 : Math.Clamp(value, bounds.Minimum, bounds.Maximum)), type);
             }
             if (source.Kind is ScalarKind.Sint or ScalarKind.Uint) {
-                int bits = scalar.Width * 8;
-                BigInteger value = Integer(literal.Value) & ((BigInteger.One << bits) - 1);
+                var bits = scalar.Width * 8;
+                var value = Integer(literal.Value) & ((BigInteger.One << bits) - 1);
                 if (scalar.Kind == ScalarKind.Sint && value >= (BigInteger.One << (bits - 1))) value -= BigInteger.One << bits;
                 return Scalar(value, type);
             }
@@ -155,13 +155,13 @@ public static class ConstantEvaluator
     {
         ShaderType.Scalar Component(ShaderType t) => t switch { ShaderType.Scalar s => s, ShaderType.Vector v => v.Component, _ => throw new NotConstant() };
         var from = Component(input.Type); var to = Component(target);
-        int count = target is ShaderType.Vector vector ? vector.Size : 1;
-        Expression[] inputs = input is Expression.Construct c ? c.Components.ToArray() : [input];
+        var count = target is ShaderType.Vector vector ? vector.Size : 1;
+        var inputs = input is Expression.Construct c ? c.Components.ToArray() : [input];
         if (inputs.Length * from.Width != count * to.Width) throw new NotConstant();
-        BigInteger packed = BigInteger.Zero;
-        for (int i = 0; i < inputs.Length; i++) {
+        var packed = BigInteger.Zero;
+        for (var i = 0; i < inputs.Length; i++) {
             if (inputs[i] is not Expression.Literal value) throw new NotConstant();
-            ulong bits = value.Value switch {
+            var bits = value.Value switch {
                 Half h => BitConverter.HalfToUInt16Bits(h),
                 float f => BitConverter.SingleToUInt32Bits(f),
                 double d => BitConverter.DoubleToUInt64Bits(d),
@@ -175,10 +175,10 @@ public static class ConstantEvaluator
             };
             packed |= new BigInteger(bits) << (i * from.Width * 8);
         }
-        Expression[] outputs = new Expression[count];
-        for (int i = 0; i < count; i++) {
-            ulong bits = (ulong)(packed >> (i * to.Width * 8) & ((BigInteger.One << (to.Width * 8)) - 1));
-            object value = (to.Kind, to.Width) switch {
+        var outputs = new Expression[count];
+        for (var i = 0; i < count; i++) {
+            var bits = (ulong)(packed >> (i * to.Width * 8) & ((BigInteger.One << (to.Width * 8)) - 1));
+            var value = (to.Kind, to.Width) switch {
                 (ScalarKind.Float, 2) => (object)BitConverter.UInt16BitsToHalf((ushort)bits),
                 (ScalarKind.Float, 4) => BitConverter.UInt32BitsToSingle((uint)bits),
                 (ScalarKind.Float, 8) => BitConverter.UInt64BitsToDouble(bits),
@@ -203,7 +203,7 @@ public static class ConstantEvaluator
         if (op == "!" && literal.Value is bool b) return Expression.Bool(!b);
         if (type is ShaderType.Scalar { Kind: ScalarKind.Float or ScalarKind.AbstractFloat })
             return op == "-" ? Scalar(-Floating(literal.Value), type) : throw new NotConstant();
-        BigInteger value = Integer(literal.Value);
+        var value = Integer(literal.Value);
         if (op == "~") {
             value = ~value;
             if (type is ShaderType.Scalar { Kind: ScalarKind.Uint } s) value &= (BigInteger.One << (s.Width * 8)) - 1;
@@ -218,7 +218,7 @@ public static class ConstantEvaluator
         if (left is Expression.Construct lc || right is Expression.Construct) {
             var l = (left as Expression.Construct)?.Components;
             var r = (right as Expression.Construct)?.Components;
-            int count = l?.Count ?? r!.Count;
+            var count = l?.Count ?? r!.Count;
             if (type is not ShaderType.Vector v) throw new NotConstant();
             return new Expression.Construct(type, Enumerable.Range(0, count).Select(i => Binary(op, l?[i] ?? left, r?[i] ?? right, v.Component)).ToArray());
         }
@@ -231,7 +231,7 @@ public static class ConstantEvaluator
             "!=" => av != bv,
             _ => throw new NotConstant()
         });
-        bool floating = a.Type is ShaderType.Scalar { Kind: ScalarKind.Float or ScalarKind.AbstractFloat };
+        var floating = a.Type is ShaderType.Scalar { Kind: ScalarKind.Float or ScalarKind.AbstractFloat };
         if (floating) {
             double x = Floating(a.Value), y = Floating(b.Value);
             if (op is "<" or ">" or "<=" or ">=" or "==" or "!=") return Expression.Bool(op switch { "<" => x < y, ">" => x > y, "<=" => x <= y, ">=" => x >= y, "==" => x == y, _ => x != y });
@@ -265,14 +265,14 @@ public static class ConstantEvaluator
     private static Expression Access(Expression container, Expression subscript)
     {
         if (container is not Expression.Construct c || subscript is not Expression.Literal i) throw new NotConstant();
-        int index = checked((int)Integer(i.Value));
+        var index = checked((int)Integer(i.Value));
         if (index < 0 || index >= c.Components.Count) throw new ShaderException(DiagnosticStage.Validation, "Constant index is out of bounds.");
         return c.Components[index];
     }
     private static Expression Member(Expression container, string name)
     {
         if (container is not Expression.Construct { Type: ShaderType.Structure s } c) throw new NotConstant();
-        int index = s.Members.ToList().FindIndex(m => m.Name == name);
+        var index = s.Members.ToList().FindIndex(m => m.Name == name);
         return index >= 0 && index < c.Components.Count ? c.Components[index] : throw new NotConstant();
     }
 
@@ -285,19 +285,19 @@ public static class ConstantEvaluator
     private static Expression Call(string name, Expression[] arguments, ShaderType type)
     {
         if (name is "pack4xI8" or "pack4xU8" or "pack4xI8Clamp" or "pack4xU8Clamp" && arguments is [Expression.Construct packedVector] && packedVector.Components.All(e => e is Expression.Literal)) {
-            BigInteger packed = BigInteger.Zero;
-            for (int i = 0; i < 4; i++) {
-                BigInteger component = Integer(((Expression.Literal)packedVector.Components[i]).Value);
+            var packed = BigInteger.Zero;
+            for (var i = 0; i < 4; i++) {
+                var component = Integer(((Expression.Literal)packedVector.Components[i]).Value);
                 if (name.EndsWith("Clamp", StringComparison.Ordinal)) component = BigInteger.Min(BigInteger.Max(component, name.Contains("I8", StringComparison.Ordinal) ? -128 : 0), name.Contains("I8", StringComparison.Ordinal) ? 127 : 255);
                 packed |= (component & 255) << (i * 8);
             }
             return Scalar(packed, type);
         }
         if (name is "unpack4xI8" or "unpack4xU8" or "dot4I8Packed" or "dot4U8Packed" && arguments.All(a => a is Expression.Literal)) {
-            bool signed = name.Contains("I8", StringComparison.Ordinal);
+            var signed = name.Contains("I8", StringComparison.Ordinal);
             BigInteger Component(Expression argument, int i)
             {
-                BigInteger value = Integer(((Expression.Literal)argument).Value) >> (8 * i) & 255;
+                var value = Integer(((Expression.Literal)argument).Value) >> (8 * i) & 255;
                 return signed && value >= 128 ? value - 256 : value;
             }
             if (name.StartsWith("dot", StringComparison.Ordinal))
@@ -313,25 +313,25 @@ public static class ConstantEvaluator
                 Expression Part(int a, int b) => Binary("-", Binary("*", vector.Components[a], crossRight.Components[b], component), Binary("*", vector.Components[b], crossRight.Components[a], component), component);
                 return new Expression.Construct(type, [Part(1, 2), Part(2, 0), Part(0, 1)]);
             }
-            Expression sum = Zero(component);
-            for (int i = 0; i < vector.Components.Count; i++) {
+            var sum = Zero(component);
+            for (var i = 0; i < vector.Components.Count; i++) {
                 Expression left = vector.Components[i], right = name == "dot" && arguments[1] is Expression.Construct other ? other.Components[i] : left;
                 if (name == "distance" && arguments[1] is Expression.Construct end) left = right = Binary("-", left, end.Components[i], component);
                 sum = Binary("+", sum, Binary("*", left, right, component), component);
             }
             if (name == "dot") return sum;
-            Expression length = Call("sqrt", [sum], component);
+            var length = Call("sqrt", [sum], component);
             return name == "normalize" ? new Expression.Construct(type, vector.Components.Select(e => Binary("/", e, length, component)).ToArray()) : length;
         }
         if (type is ShaderType.Vector resultVector && arguments.Any(a => a is Expression.Construct { Type: ShaderType.Vector }))
             return new Expression.Construct(type, Enumerable.Range(0, resultVector.Size).Select(i => Call(name, arguments.Select(a => a is Expression.Construct { Type: ShaderType.Vector } v ? v.Components[i] : a).ToArray(), resultVector.Component)).ToArray());
         if (arguments.Any(e => e is not Expression.Literal)) throw new NotConstant();
         if (name is "extractBits" or "insertBits" && type is ShaderType.Scalar { Kind: ScalarKind.Sint or ScalarKind.Uint } field) {
-            bool insert = name == "insertBits"; int first = insert ? 2 : 1, width = field.Width * 8;
-            int offset = (int)BigInteger.Min(Integer(((Expression.Literal)arguments[first]).Value), width);
-            int count = (int)BigInteger.Min(Integer(((Expression.Literal)arguments[first + 1]).Value), width - offset);
+            var insert = name == "insertBits"; int first = insert ? 2 : 1, width = field.Width * 8;
+            var offset = (int)BigInteger.Min(Integer(((Expression.Literal)arguments[first]).Value), width);
+            var count = (int)BigInteger.Min(Integer(((Expression.Literal)arguments[first + 1]).Value), width - offset);
             BigInteger full = (BigInteger.One << width) - 1, mask = (BigInteger.One << count) - 1;
-            BigInteger value = Integer(((Expression.Literal)arguments[0]).Value) & full;
+            var value = Integer(((Expression.Literal)arguments[0]).Value) & full;
             if (insert) value = (value & ~(mask << offset)) | ((Integer(((Expression.Literal)arguments[1]).Value) & mask) << offset);
             else {
                 value = value >> offset & mask;
@@ -344,14 +344,14 @@ public static class ConstantEvaluator
             var a = (Expression.Literal)arguments[0];
             if (name is "isNan" or "isInf") return Expression.Bool(name == "isNan" ? double.IsNaN(Floating(a.Value)) : double.IsInfinity(Floating(a.Value)));
             if (name is "countLeadingZeros" or "countOneBits" or "countTrailingZeros" or "firstLeadingBit" or "firstTrailingBit" or "reverseBits") {
-                int width = ((ShaderType.Scalar)a.Type).Width * 8;
-                ulong mask = width == 64 ? ulong.MaxValue : (1ul << width) - 1;
-                ulong bits = (ulong)(Integer(a.Value) & mask);
-                ulong leading = a.Type is ShaderType.Scalar { Kind: ScalarKind.Sint } && (bits & (1ul << (width - 1))) != 0 ? ~bits & mask : bits;
+                var width = ((ShaderType.Scalar)a.Type).Width * 8;
+                var mask = width == 64 ? ulong.MaxValue : (1ul << width) - 1;
+                var bits = (ulong)(Integer(a.Value) & mask);
+                var leading = a.Type is ShaderType.Scalar { Kind: ScalarKind.Sint } && (bits & (1ul << (width - 1))) != 0 ? ~bits & mask : bits;
                 ulong reverse = 0;
-                for (int i = 0; i < width; i++) reverse = reverse << 1 | (bits >> i & 1);
+                for (var i = 0; i < width; i++) reverse = reverse << 1 | (bits >> i & 1);
                 int LeadingZeros(ulong value) => BitOperations.LeadingZeroCount(value) - (64 - width);
-                ulong result = name switch {
+                var result = name switch {
                     "countLeadingZeros" => (ulong)LeadingZeros(bits),
                     "countTrailingZeros" => bits == 0 ? (ulong)width : (ulong)BitOperations.TrailingZeroCount(bits),
                     "countOneBits" => (ulong)BitOperations.PopCount(bits),
@@ -364,7 +364,7 @@ public static class ConstantEvaluator
                 return Scalar(integer, type);
             }
             if (name is "abs" or "sign" && a.Type is ShaderType.Scalar { Kind: ScalarKind.Sint or ScalarKind.Uint or ScalarKind.AbstractInt }) return Scalar(name == "abs" ? BigInteger.Abs(Integer(a.Value)) : new BigInteger(Integer(a.Value).Sign), type);
-            double x = Floating(a.Value);
+            var x = Floating(a.Value);
             return Scalar(name switch {
                 "abs" => System.Math.Abs(x),
                 "sign" => System.Math.Sign(x),
@@ -410,7 +410,7 @@ public static class ConstantEvaluator
         }
         if (arguments.Length is 2 or 3 && type is ShaderType.Scalar { Kind: ScalarKind.Float or ScalarKind.AbstractFloat }) {
             double x = Floating(((Expression.Literal)arguments[0]).Value), y = Floating(((Expression.Literal)arguments[1]).Value), z = arguments.Length == 3 ? Floating(((Expression.Literal)arguments[2]).Value) : 0;
-            double Smooth() { double t = System.Math.Clamp((z - x) / (y - x), 0, 1); return t * t * (3 - 2 * t); }
+            double Smooth() { var t = System.Math.Clamp((z - x) / (y - x), 0, 1); return t * t * (3 - 2 * t); }
             return Scalar(name switch {
                 "pow" => System.Math.Pow(x, y),
                 "atan2" => System.Math.Atan2(x, y),

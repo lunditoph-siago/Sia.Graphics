@@ -14,10 +14,10 @@ internal static partial class PointerAliasAnalysis
     private sealed class CanonicalAnalysis(Module module, ControlFlowFunction graph, Func<string, Summary> callee,
         DiagnosticStage stage)
     {
-        private readonly Dictionary<int, HashSet<Root>> origins = ComputeOrigins(module, graph);
-        private readonly HashSet<Root> reads = []; private readonly HashSet<Root> writes = [];
+        private readonly Dictionary<int, HashSet<Root>> _origins = ComputeOrigins(module, graph);
+        private readonly HashSet<Root> _reads = []; private readonly HashSet<Root> _writes = [];
 
-        private HashSet<Root> Roots(SsaValue value) => origins.GetValueOrDefault(value.Id) ?? [];
+        private HashSet<Root> Roots(SsaValue value) => _origins.GetValueOrDefault(value.Id) ?? [];
 
         internal static Dictionary<int, HashSet<Root>> ComputeOrigins(Module module, ControlFlowFunction graph)
         {
@@ -35,15 +35,15 @@ internal static partial class PointerAliasAnalysis
                 bool Add(SsaValue value, IEnumerable<Root> roots)
                 {
                     if (!origins.TryGetValue(value.Id, out var current)) return false;
-                    int before = current.Count; current.UnionWith(roots); return current.Count != before;
+                    var before = current.Count; current.UnionWith(roots); return current.Count != before;
                 }
                 foreach (var instruction in instructions) {
                     if (instruction.Result is not { Type: ShaderType.Pointer } result) continue;
-                    IEnumerable<Root> roots = instruction.Operation switch {
+                    var roots = instruction.Operation switch {
                         ValueOperation.Local => [new(Local: result.Id + 1)],
                         ValueOperation.Undefined => [new(IsUndefined: true)],
                         ValueOperation.Construct { Components.Count: 0 } => [new()],
-                        ValueOperation.Symbol s when arguments.TryGetValue(s.Name, out int parameter) => [new(parameter)],
+                        ValueOperation.Symbol s when arguments.TryGetValue(s.Name, out var parameter) => [new(parameter)],
                         ValueOperation.Symbol s when globals.Contains(s.Name) => [new(Global: s.Name)],
                         ValueOperation.Let l => Roots(l.Value),
                         ValueOperation.Access a => Roots(a.Base),
@@ -60,7 +60,7 @@ internal static partial class PointerAliasAnalysis
                 }
                 foreach (var edge in graph.Blocks.SelectMany(b => b.Terminator!.Edges)) {
                     var target = blocks[edge.Target];
-                    for (int i = 0; i < target.Parameters.Count; i++)
+                    for (var i = 0; i < target.Parameters.Count; i++)
                         if (target.Parameters[i].Type is ShaderType.Pointer) changed |= Add(target.Parameters[i], Roots(edge.Arguments[i]));
                 }
             } while (changed);
@@ -72,21 +72,21 @@ internal static partial class PointerAliasAnalysis
             var instructions = graph.Blocks.SelectMany(b => b.Instructions).ToArray();
             foreach (var instruction in instructions) {
                 switch (instruction.Operation) {
-                    case ValueOperation.Load load: reads.UnionWith(Roots(load.Pointer)); break;
-                    case ValueOperation.Store store: writes.UnionWith(Roots(store.Pointer)); break;
+                    case ValueOperation.Load load: _reads.UnionWith(Roots(load.Pointer)); break;
+                    case ValueOperation.Store store: _writes.UnionWith(Roots(store.Pointer)); break;
                     case ValueOperation.Call call:
                         ApplyCall(graph.Signature.Name, call.Function, call.Arguments.Select(a => a.Type is ShaderType.Pointer).ToArray(),
-                            call.Arguments.Select(Roots).ToArray(), callee(call.Function), reads, writes, stage, instruction.Span); break;
+                            call.Arguments.Select(Roots).ToArray(), callee(call.Function), _reads, _writes, stage, instruction.Span); break;
                     case ValueOperation.Builtin builtin:
                         var effects = PointerEffects(builtin.Function);
                         foreach (var argument in builtin.Arguments.Where(a => a.Type is ShaderType.Pointer)) {
-                            if ((effects & ShaderEffects.ReadMemory) != 0) reads.UnionWith(Roots(argument));
-                            if ((effects & ShaderEffects.WriteMemory) != 0) writes.UnionWith(Roots(argument));
+                            if ((effects & ShaderEffects.ReadMemory) != 0) _reads.UnionWith(Roots(argument));
+                            if ((effects & ShaderEffects.WriteMemory) != 0) _writes.UnionWith(Roots(argument));
                         }
                         break;
                 }
             }
-            return new(reads.Where(r => r.Local == 0).ToHashSet(), writes.Where(r => r.Local == 0).ToHashSet());
+            return new(_reads.Where(r => r.Local == 0).ToHashSet(), _writes.Where(r => r.Local == 0).ToHashSet());
         }
     }
 }

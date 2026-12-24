@@ -11,18 +11,18 @@ public sealed class ControlFlowFunction(ShaderFunction signature)
     internal Dictionary<int, int?> SelectionMerges { get; } = [];
     internal Dictionary<int, ControlFlowLoop> Loops { get; } = [];
     public int Entry { get; set; }
-    private int nextValue;
-    private int nextBlock;
-    public SsaValue Value(ShaderType type) => new(nextValue++, type);
+    private int _nextValue;
+    private int _nextBlock;
+    public SsaValue Value(ShaderType type) => new(_nextValue++, type);
     public ControlFlowBlock Block()
     {
-        var block = new ControlFlowBlock(nextBlock++);
+        var block = new ControlFlowBlock(_nextBlock++);
         Blocks.Add(block); return block;
     }
 
     internal ControlFlowFunction Copy(ShaderFunction? signature = null)
     {
-        var output = new ControlFlowFunction(signature ?? Signature) { Entry = Entry, nextValue = nextValue, nextBlock = nextBlock };
+        var output = new ControlFlowFunction(signature ?? Signature) { Entry = Entry, _nextValue = _nextValue, _nextBlock = _nextBlock };
         output.BodyDiagnosticFilters = BodyDiagnosticFilters.ToArray();
         output.DiagnosticRanges.AddRange(DiagnosticRanges.Select(r => (IReadOnlyList<DiagnosticFilter>)r.ToArray()));
         ControlFlowEdge Edge(ControlFlowEdge edge) => new(edge.Target, edge.Arguments);

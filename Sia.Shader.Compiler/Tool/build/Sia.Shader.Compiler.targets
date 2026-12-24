@@ -1,0 +1,40 @@
+<Project>
+  <!-- Import explicitly in the consumer. Neither project participates in the runtime references. -->
+  <PropertyGroup>
+    <SiaShaderTargets Condition="'$(SiaShaderTargets)' == ''">wgsl,spirv,dxil</SiaShaderTargets>
+    <SiaShaderGraph Condition="'$(SiaShaderGraph)' == ''">false</SiaShaderGraph>
+    <_SiaShaderGraph Condition="'$(SiaShaderGraph)' == 'true'">--graph</_SiaShaderGraph>
+    <_SiaShaderHost Condition="'$(DotNetHostPath)' != ''">$(DotNetHostPath)</_SiaShaderHost>
+    <_SiaShaderHost Condition="'$(_SiaShaderHost)' == ''">$(DOTNET_HOST_PATH)</_SiaShaderHost>
+    <_SiaShaderHost Condition="'$(_SiaShaderHost)' == ''">dotnet</_SiaShaderHost>
+    <_SiaShaderOutput>$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/Shaders/$(SiaShaderTargets)/$(SiaShaderGraph)</_SiaShaderOutput>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(SiaShaderProject)" ReferenceOutputAssembly="false" Private="false"
+                      OutputItemType="_SiaShaderAssembly" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../Sia.Shader.Compiler.Tool.csproj"
+                      ReferenceOutputAssembly="false" Private="false" OutputItemType="_SiaShaderTool" />
+    <Compile Include="$(_SiaShaderOutput)/Shaders.g.cs" AutoGen="true" Visible="false"
+             Condition="'$(DesignTimeBuild)' != 'true' or Exists('$(_SiaShaderOutput)/Shaders.g.cs')" />
+  </ItemGroup>
+  <!-- Capture evaluated item metadata as an incremental input, including conditional pairs. -->
+  <Target Name="_PrepareSiaShaderSelection">
+    <PropertyGroup>
+      <_SiaShaderEntry Condition="'$(SiaShaderEntry)' != ''">--entry &quot;$(SiaShaderEntry)&quot;</_SiaShaderEntry>
+      <_SiaShaderSelection>$(_SiaShaderEntry) @(SiaShaderRender->'--render &quot;%(Identity)=%(Vertex),%(Fragment)&quot;', ' ')</_SiaShaderSelection>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_SiaShaderOutput)/Selection.cache" Lines="$(_SiaShaderSelection)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(_SiaShaderOutput)/Selection.cache;$(_SiaShaderOutput)/Shaders.g.cs" />
+    </ItemGroup>
+  </Target>
+  <Target Name="CompileSiaShaders" BeforeTargets="CoreCompile" DependsOnTargets="ResolveProjectReferences;_PrepareSiaShaderSelection"
+          Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="@(_SiaShaderAssembly);@(_SiaShaderAssembly->'%(RootDir)%(Directory)Sia.Shader.dll');
+                  @(_SiaShaderTool);@(_SiaShaderTool->'%(RootDir)%(Directory)Sia.Shader.Compiler.dll');
+                  $(MSBuildAllProjects);$(MSBuildThisFileFullPath);$(_SiaShaderOutput)/Selection.cache"
+          Outputs="$(_SiaShaderOutput)/Shaders.g.cs">
+    <Exec Command="&quot;$(_SiaShaderHost)&quot; &quot;@(_SiaShaderTool)&quot; --assembly &quot;@(_SiaShaderAssembly)&quot; --targets &quot;$(SiaShaderTargets)&quot; --output &quot;$(_SiaShaderOutput)&quot; $(_SiaShaderGraph) $(_SiaShaderSelection)" />
+  </Target>
+</Project>

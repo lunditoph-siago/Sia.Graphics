@@ -16,9 +16,9 @@ internal sealed partial class RuntimeShaderLowering
 {
     private sealed record CoroutineStage(CoroutinePlan Plan, Continuation Scope, uint Binding,
         Dictionary<int, ShaderType[]> Stacks, uint PrivateWords, bool Reconnect);
-    private CoroutineStage? continuation;
-    private uint frameStride;
-    private uint liveWord;
+    private CoroutineStage? _continuation;
+    private uint _frameStride;
+    private uint _liveWord;
 
     internal static ComputeCoroutineCompilation CompileCoroutine(ShaderCompilationRequest request,
         ShaderKernel kernel, KernelAbiLayout layout)
@@ -43,13 +43,13 @@ internal sealed partial class RuntimeShaderLowering
         Module Lower(int i, uint privateWords, out ShaderKernel stage, bool reconnect = false)
         {
             var lowering = new RuntimeShaderLowering(pe, metadata, calls) {
-                continuation = new(plan, plan.Stages[i], binding, stacks, privateWords, reconnect)
+                _continuation = new(plan, plan.Stages[i], binding, stacks, privateWords, reconnect)
             };
             stage = kernel with { Name = $"{kernel.Name}_resume_{i}", ControlFlowGraph = plan.Graph };
             var canonical = Prepare(lowering.ReadCanonical(stage, layout));
-            stride = Math.Max(stride, lowering.frameStride);
+            stride = Math.Max(stride, lowering._frameStride);
             var module = StructuredModuleLowering.Run(canonical);
-            if (reconnect) liveWord = lowering.liveWord;
+            if (reconnect) liveWord = lowering._liveWord;
             return module;
         }
         for (var i = 0; i < stages.Length; i++) {
@@ -90,8 +90,8 @@ internal sealed partial class RuntimeShaderLowering
         var space = local ? AddressSpace.Private : AddressSpace.Storage;
         var array = new ShaderType.Array(ShaderType.U32, local ? stage.PrivateWords : null);
         var type = new ShaderType.Structure("SiaCoroutineFrame", [new("data", array)]);
-        module.Structures.Add(type);
-        module.Globals.Add(new("sia_frame", type, space, access, local ? null : new(0, stage.Binding)));
+        _module.Structures.Add(type);
+        _module.Globals.Add(new("sia_frame", type, space, access, local ? null : new(0, stage.Binding)));
         var buffer = new Expression.Reference("sia_frame", new ShaderType.Pointer(type, space, access));
         var data = new Expression.Member(buffer, "data", Pointer(buffer, array));
 
@@ -99,23 +99,23 @@ internal sealed partial class RuntimeShaderLowering
         Expression Builtin(string name)
         {
             var parameter = "sia_" + name;
-            entry.Arguments.Add(new(parameter, vector, new(Builtin: name)));
+            _entry.Arguments.Add(new(parameter, vector, new(Builtin: name)));
             return new Expression.Reference(parameter, vector);
         }
-        var id = builtins[IntrinsicKind.GlobalInvocationId] = Builtin("global_invocation_id");
+        var id = _builtins[IntrinsicKind.GlobalInvocationId] = Builtin("global_invocation_id");
         var groups = Builtin("num_workgroups");
         static Expression Axis(Expression value, uint axis) => new Expression.Access(value, Expression.U32(axis), ShaderType.U32);
-        Expression Extent(int axis) => Multiply(Axis(groups, (uint)axis), entry.WorkgroupSize[axis]);
+        Expression Extent(int axis) => Multiply(Axis(groups, (uint)axis), _entry.WorkgroupSize[axis]);
         var index = Add(Axis(id, 0), Multiply(Extent(0), Add(Axis(id, 1), Multiply(Extent(1), Axis(id, 2)))));
         var count = Multiply(Extent(0), Multiply(Extent(1), Extent(2)));
         var fields = new Dictionary<int, (Value Slot, uint Offset)>();
-        uint words = stage.Plan.NeedsToken ? 1u : 0u;
+        var words = stage.Plan.NeedsToken ? 1u : 0u;
         foreach (var variable in stage.Plan.Stages.Skip(1).SelectMany(s => stage.Plan.Live[s.Entry]).Distinct().Order()) {
             var value = variable < 0 ? arguments[~variable] : locals[variable];
             fields.Add(variable, (value, words));
             words += WordCount(ValueType(value.Expression));
         }
-        frameStride = checked(words * sizeof(uint));
+        _frameStride = checked(words * sizeof(uint));
         return new(this, stage, fields, data, index, count, words, locals);
     }
 
@@ -136,14 +136,14 @@ internal sealed partial class RuntimeShaderLowering
     {
         public int Entry => stage.Scope.Entry;
 
-        private const int Header = -2, Dispatch = -3, Exit = -4, Finish = -5, Suspend = -6, Advance = -7;
+        private const int k_Header = -2, k_Dispatch = -3, k_Exit = -4, k_Finish = -5, k_Suspend = -6, k_Advance = -7;
         private sealed record DirectLoop(CilBlockBody Guard, CilBlockBody? Selector, HashSet<int> Waits);
 
         private DirectLoop? MatchLoop(Dictionary<int, Value[]> incoming, List<CilBlockBody> blocks, CilBlockBody finish)
         {
             var plan = stage.Plan;
             var graph = plan.Graph.Blocks;
-            var waits = blocks.Where(static b => b.Terminator is CilTerminator.Jump { Edge.Target: Advance })
+            var waits = blocks.Where(static b => b.Terminator is CilTerminator.Jump { Edge.Target: k_Advance })
                 .Select(static b => b.Id).ToHashSet();
             if (waits.Count != plan.Resumes.Count || waits.Count != plan.Stages.Length - 1 ||
                 waits.Any(id => graph[id].Instructions.Count != 1) || plan.Resumes.ContainsValue(finish.Id)) return null;
@@ -196,12 +196,12 @@ internal sealed partial class RuntimeShaderLowering
             var first = new CilEdge(Entry, []);
             CilTerminator dispatch = new CilTerminator.Jump(first);
             Expression saved, running;
-            owner.module.Globals.Add(new(initial.Name, ShaderType.U32, AddressSpace.Private, Initializer: Expression.U32(1)));
+            owner._module.Globals.Add(new(initial.Name, ShaderType.U32, AddressSpace.Private, Initializer: Expression.U32(1)));
             if (finish is not null && loop is not null) {
                 if (plan.Graph.Blocks[loop.Guard.Id].Instructions is [var load, var branch] &&
                     branch.OpCode.Name is "brtrue" or "brtrue.s" && load.OpCode.Name!.StartsWith("ldloc", StringComparison.Ordinal) &&
                     fields.TryGetValue(load.VariableIndex, out var field))
-                    owner.liveWord = field.Offset;
+                    owner._liveWord = field.Offset;
                 running = ((CilTerminator.Conditional)loop.Guard.Terminator).Condition;
                 header.Statements.AddRange(loop.Guard.Body.Statements);
                 saved = Expression.U32(1);
@@ -215,9 +215,9 @@ internal sealed partial class RuntimeShaderLowering
                 }
                 blocks.RemoveAll(b => loop.Waits.Contains(b.Id) || b == loop.Guard || b == loop.Selector || b == finish);
                 if (blocks.Any(b => plan.Graph.Blocks[b.Id].Successors.Contains(finish.Id)))
-                    blocks.Add(new(finish.Id, new(), new CilTerminator.Jump(new(Exit, [Expression.Bool(false)]))));
-                incoming[Header] = [new(budget)];
-                blocks.Add(new(loop.Guard.Id, new(), new CilTerminator.Jump(new(Header, [remaining]))));
+                    blocks.Add(new(finish.Id, new(), new CilTerminator.Jump(new(k_Exit, [Expression.Bool(false)]))));
+                incoming[k_Header] = [new(budget)];
+                blocks.Add(new(loop.Guard.Id, new(), new CilTerminator.Jump(new(k_Header, [remaining]))));
             }
             else {
                 var token = new Expression.Reference("sia_token", ShaderType.U32);
@@ -229,39 +229,39 @@ internal sealed partial class RuntimeShaderLowering
                     dispatch = new CilTerminator.Conditional(condition, first, new(plan.Stages[2].Entry, []));
                 }
                 if (finish is not null)
-                    blocks[blocks.IndexOf(finish)] = new(finish.Id, new(), new CilTerminator.Jump(new(Advance, [Expression.U32(0)])));
-                incoming[Header] = [new(budget), new(token)];
-                incoming[Advance] = [new(next)];
-                blocks.Add(new(Advance, new(), new CilTerminator.Jump(new(Header, [remaining, next]))));
+                    blocks[blocks.IndexOf(finish)] = new(finish.Id, new(), new CilTerminator.Jump(new(k_Advance, [Expression.U32(0)])));
+                incoming[k_Header] = [new(budget), new(token)];
+                incoming[k_Advance] = [new(next)];
+                blocks.Add(new(k_Advance, new(), new CilTerminator.Jump(new(k_Header, [remaining, next]))));
             }
 
             Expression[] args = loop is null ? [limit, new Expression.Load(Word(0))] : [limit];
             incoming[-1] = [];
-            blocks.Insert(0, new(-1, new(), new CilTerminator.Jump(new(Header, args))));
-            incoming[Dispatch] = [];
+            blocks.Insert(0, new(-1, new(), new CilTerminator.Jump(new(k_Header, args))));
+            incoming[k_Dispatch] = [];
             var active = new Expression.Binary("&", Truth(budget), running, ShaderType.Bool);
-            blocks.Add(new(Header, header, new CilTerminator.Conditional(active, new(Dispatch, []), new(Exit, [running]))));
-            blocks.Add(new(Dispatch, new(), dispatch));
+            blocks.Add(new(k_Header, header, new CilTerminator.Conditional(active, new(k_Dispatch, []), new(k_Exit, [running]))));
+            blocks.Add(new(k_Dispatch, new(), dispatch));
 
             var spill = new Block();
             foreach (var (slot, offset) in fields.Values) Store(owner.Read(slot, spill), offset, spill);
             owner.Store(Word(0), saved, spill);
             var save = new Expression.Reference("sia_save", ShaderType.Bool);
-            incoming[Exit] = [new(save)];
+            incoming[k_Exit] = [new(save)];
             if (finish is not null) {
-                incoming[Finish] = [];
-                incoming[Suspend] = [];
-                blocks.Add(new(Exit, new(), new CilTerminator.Conditional(save, new(Suspend, []), new(Finish, []))));
-                blocks.Add(finish with { Id = Finish });
-                blocks.Add(new(Suspend, spill, new CilTerminator.Return(null)));
+                incoming[k_Finish] = [];
+                incoming[k_Suspend] = [];
+                blocks.Add(new(k_Exit, new(), new CilTerminator.Conditional(save, new(k_Suspend, []), new(k_Finish, []))));
+                blocks.Add(finish with { Id = k_Finish });
+                blocks.Add(new(k_Suspend, spill, new CilTerminator.Return(null)));
             }
-            else blocks.Add(new(Exit, spill, new CilTerminator.Return(null)));
+            else blocks.Add(new(k_Exit, spill, new CilTerminator.Return(null)));
         }
 
         public CilTerminator? Resume(int at)
         {
             if (!stage.Reconnect || !stage.Plan.Resumes.TryGetValue(at, out var next)) return null;
-            return new CilTerminator.Jump(new(Advance, [Expression.U32(stage.Plan.Token(next))]));
+            return new CilTerminator.Jump(new(k_Advance, [Expression.U32(stage.Plan.Token(next))]));
         }
 
         public void RestoreStack(Dictionary<int, Value[]> incoming, List<CilBlockBody> blocks, Queue<int> queue)
@@ -302,7 +302,7 @@ internal sealed partial class RuntimeShaderLowering
                 body.Statements.Add(new Statement.If(inactive, new() { Statements = { new Statement.Return() } }, new()));
             }
             foreach (var (variable, axis) in stage.Plan.InvocationAxes) {
-                var id = owner.builtins[IntrinsicKind.GlobalInvocationId];
+                var id = owner._builtins[IntrinsicKind.GlobalInvocationId];
                 owner.Store(locals[variable].Expression, new Expression.Access(id, Expression.U32(axis), ShaderType.U32), body);
             }
             IEnumerable<int> live = stage.Reconnect ? fields.Keys : stage.Plan.Live[Entry];
@@ -326,7 +326,7 @@ internal sealed partial class RuntimeShaderLowering
                     Store(value.Expression, offset, body);
                     offset += WordCount(value.Expression.Type);
                 }
-                owner.frameStride = Math.Max(owner.frameStride, checked(offset * sizeof(uint)));
+                owner._frameStride = Math.Max(owner._frameStride, checked(offset * sizeof(uint)));
                 foreach (var variable in stage.Plan.Live[next]) {
                     if (Entry != 0 && !stage.Scope.Writes.Contains(variable)) continue;
                     var (slot, fieldOffset) = fields[variable];

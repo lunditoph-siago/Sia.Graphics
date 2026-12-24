@@ -34,7 +34,7 @@ public static class DeadValueElimination
         foreach (var block in graph.Blocks) {
             block.Instructions.RemoveAll(i => i.Result is { } value
                 && i.Effects == ShaderEffects.None && !live.Contains(value.Id));
-            for (int p = block.Parameters.Count - 1; p >= 0; p--)
+            for (var p = block.Parameters.Count - 1; p >= 0; p--)
                 if (!live.Contains(block.Parameters[p].Id)) {
                     block.Parameters.RemoveAt(p);
                     foreach (var edge in predecessors[block.Id].Select(p => p.Edge).Distinct()) edge.Arguments.RemoveAt(p);

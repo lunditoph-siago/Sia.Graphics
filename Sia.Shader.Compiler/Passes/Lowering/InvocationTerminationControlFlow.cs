@@ -26,7 +26,7 @@ internal static class InvocationTerminationControlFlow
                 throw new ShaderException(stage, "Invocation termination relocation requires canonical control flow: " + reason);
             ControlFlowAnalysis.RemoveUnreachable(graph!); graphs.Add(function.Name, graph!); deferred.Remove(function.Name);
         }
-        bool changed = graphs.Count != input.Functions.Count;
+        var changed = graphs.Count != input.Functions.Count;
         effects = ShaderEffectAnalysis.Compute(input.Declarations, graphs);
         foreach (var pair in graphs.ToArray()) {
             var graph = pair.Value;
@@ -34,7 +34,7 @@ internal static class InvocationTerminationControlFlow
             bool ContainsKill(int start, int header, int? merge)
             {
                 var visited = new HashSet<int>(); var pending = new Stack<int>(); pending.Push(start);
-                while (pending.TryPop(out int id)) {
+                while (pending.TryPop(out var id)) {
                     if (id == header || id == merge || !visited.Add(id)) continue;
                     var block = blocks[id];
                     if (block.Terminator is ControlFlowTerminator.InvocationKill or ControlFlowTerminator.TaskDispatch || unreachable && block.Terminator is ControlFlowTerminator.Unreachable) return true;
@@ -46,13 +46,13 @@ internal static class InvocationTerminationControlFlow
                 .Select(p => p.Key).ToArray();
             if (affected.Length == 0) continue;
             graph = graph.Copy(); changed = true;
-            foreach (int header in affected) {
+            foreach (var header in affected) {
                 var analyses = new ControlFlowAnalysisContext(graph);
-                int oldContinuing = graph.Loops[header].Continuing!.Value;
+                var oldContinuing = graph.Loops[header].Continuing!.Value;
                 bool BypassesMerge(int start, int? merge)
                 {
                     var seen = new HashSet<int>(); var work = new Stack<int>(); work.Push(start);
-                    while (work.TryPop(out int id)) {
+                    while (work.TryPop(out var id)) {
                         if (id == oldContinuing) return true;
                         if (id == header || id == graph.Loops[header].Merge || id == merge || !seen.Add(id)) continue;
                         foreach (var edge in graph.Blocks.Single(b => b.Id == id).Terminator!.Edges) work.Push(edge.Target);
@@ -63,7 +63,7 @@ internal static class InvocationTerminationControlFlow
                     && analyses.Dominance[p.Key].Contains(header) && !analyses.Dominance[p.Key].Contains(oldContinuing)
                     && graph.Blocks.Single(b => b.Id == p.Key).Terminator!.Edges.Any(e => BypassesMerge(e.Target, p.Value)))
                     .OrderByDescending(p => analyses.Dominance[p.Key].Count).Select(p => p.Key).ToArray();
-                foreach (int selection in selections) {
+                foreach (var selection in selections) {
                     analyses = new ControlFlowAnalysisContext(graph);
                     var join = graph.Block();
                     join.Parameters.AddRange(graph.Blocks.Single(b => b.Id == oldContinuing).Parameters.Select(p => graph.Value(p.Type)));
@@ -80,7 +80,7 @@ internal static class InvocationTerminationControlFlow
                     latch.Parameters.AddRange(graph.Blocks.Single(b => b.Id == header).Parameters.Select(p => graph.Value(p.Type)));
                     latch.Terminator = new ControlFlowTerminator.Branch(new(header, latch.Parameters));
                     foreach (var block in backedges.Select(p => p.Block).Distinct()) {
-                        int target = latch.Id;
+                        var target = latch.Id;
                         if (block.Terminator is ControlFlowTerminator.Conditional or ControlFlowTerminator.Switch
                             && !graph.SelectionMerges.ContainsKey(block.Id)) {
                             var join = graph.Block();

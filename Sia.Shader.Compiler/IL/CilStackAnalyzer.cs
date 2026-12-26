@@ -51,6 +51,27 @@ internal sealed class CilStackAnalyzer(
         }
     }
 
+    // Trace a call operand back to its argument load. Buffer addresses cannot
+    // cross stack edges in the lowering, so an unknown producer stays unknown.
+    internal int? ArgumentSource(ShaderCilView view, CilBasicBlock block, int callIndex, int depth)
+    {
+        for (var index = callIndex - 1; index >= 0; index--) {
+            var instruction = block.Instructions[index];
+            var (pop, push) = GetStackChange(view, block, index, instruction);
+            if (depth >= push) {
+                depth += pop - push;
+            }
+            else if (instruction.OpCode == OpCodes.Dup) {
+                depth = 0;
+            }
+            else {
+                return instruction.OpCode.Name!.StartsWith("ldarg", StringComparison.Ordinal)
+                    ? instruction.VariableIndex : null;
+            }
+        }
+        return null;
+    }
+
     private (int Pop, int Push) GetStackChange(
         ShaderCilView view,
         CilBasicBlock block,

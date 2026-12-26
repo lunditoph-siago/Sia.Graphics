@@ -241,6 +241,7 @@ public sealed class CilFrontend
                     $"BufferLengthAttribute can only annotate a read-only storage buffer, " +
                     $"not '{reader.GetString(definition.Name)}'.");
             }
+            var valueType = type.ElementType ?? type;
             parameters[position] = new KernelParameter(
                 reader.GetString(definition.Name),
                 position,
@@ -248,7 +249,9 @@ public sealed class CilFrontend
                 scalarType,
                 physicalLayout,
                 stageIoLayout,
-                bufferLength);
+                bufferLength) {
+                EnumType = ValueTypes.TryEnum(reader, valueType, out _) ? valueType.Key : null
+            };
         }
         if (parameters.Count(static parameter =>
             parameter.Kind == KernelParameterKind.StageInput) > 1) {
@@ -288,7 +291,7 @@ public sealed class CilFrontend
         StageIoLayout? StageIoLayout)
         DecodeParameterType(MetadataReader reader, KernelType type, ShaderStage stage)
     {
-        if (TryDecodeStageIoLayout(reader, type.Name, stage, true, out var stageIoLayout)) {
+        if (TryDecodeStageIoLayout(reader, type, stage, true, out var stageIoLayout)) {
             return (
                 KernelParameterKind.StageInput,
                 ShaderScalarType.Struct,
@@ -315,11 +318,15 @@ public sealed class CilFrontend
         if (type.Name == MetadataNames.k_WorkgroupMemoryName && type.ElementType != null) {
             return (
                 KernelParameterKind.WorkgroupMemory,
-                DecodeScalarType(type.ElementType),
+                DecodeScalarType(reader, type.ElementType),
                 null,
                 null);
         }
-        return (KernelParameterKind.PushConstant, DecodePushConstantType(type), null, null);
+        if (ValueTypes.TryStruct(reader, type, out _)) {
+            var (elementType, layout) = DecodeBufferElementType(reader, type);
+            return (KernelParameterKind.PushConstant, elementType, layout, null);
+        }
+        return (KernelParameterKind.PushConstant, DecodePushConstantType(reader, type), null, null);
     }
 
     private static StageIoLayout? DecodeReturnLayout(
@@ -331,7 +338,7 @@ public sealed class CilFrontend
         if (returnType.Name == "System.Void") {
             return null;
         }
-        if (!TryDecodeStageIoLayout(reader, returnType.Name, stage, false, out var layout)) {
+        if (!TryDecodeStageIoLayout(reader, returnType, stage, false, out var layout)) {
             throw new InvalidDataException(
                 $"Raster-shader return type '{returnType.Name}' does not declare stage-output semantics.");
         }
@@ -340,14 +347,14 @@ public sealed class CilFrontend
 
     private static bool TryDecodeStageIoLayout(
         MetadataReader reader,
-        string typeName,
+        KernelType type,
         ShaderStage stage,
         bool input,
         out StageIoLayout? layout)
     {
         layout = null;
-        var typeHandle = reader.TypeDefinitions.FirstOrDefault(handle =>
-            MetadataNames.GetTypeName(reader, handle) == typeName);
+        var typeName = type.Key;
+        var typeHandle = type.Definition;
         if (typeHandle.IsNil) {
             return false;
         }
@@ -423,8 +430,8 @@ public sealed class CilFrontend
                 continue;
             }
 
-            var fieldType = field.DecodeSignature(new KernelTypeProvider(), genericContext: null);
-            if (!TryDecodeScalarType(fieldType, out var scalarType)) {
+            var fieldType = field.DecodeSignature(new KernelTypeProvider(), type.Arguments);
+            if (!TryDecodeScalarType(reader, fieldType, out var scalarType)) {
                 throw new InvalidDataException(
                     $"Stage-I/O field '{typeName}.{reader.GetString(field.Name)}' has unsupported type '{fieldType.Name}'.");
             }
@@ -439,13 +446,15 @@ public sealed class CilFrontend
             ValidateStageIoField(typeName, reader.GetString(field.Name), stage, input,
                 kind.Value, scalarType, interpolation, sampling);
             fields.Add(new StageIoField(
-                reader.GetString(field.Name),
+                ValueTypes.FieldName(reader.GetString(field.Name)),
                 MetadataTokens.GetToken(fieldHandle),
                 kind.Value,
                 scalarType,
                 location,
                 interpolation,
-                sampling));
+                sampling) {
+                EnumType = ValueTypes.TryEnum(reader, fieldType, out _) ? fieldType.Key : null
+            });
         }
 
         if (!hasSemantic) {
@@ -550,65 +559,68 @@ public sealed class CilFrontend
     private static (ShaderScalarType Type, PhysicalStructLayout? Layout)
         DecodeBufferElementType(MetadataReader reader, KernelType type)
     {
-        if (TryDecodeScalarType(type, out var scalarType)) {
+        if (TryDecodeScalarType(reader, type, out var scalarType)) {
             if (IsHostShareableType(scalarType)) {
                 return (scalarType, null);
             }
             throw new InvalidDataException(
                 $"Storage-buffer element type '{type.Name}' is not host-shareable.");
         }
-        var logicalType = DecodeStructType(reader, type.Name);
+        var logicalType = DecodeStructType(reader, type, []);
         return (
             ShaderScalarType.Struct,
             new ShaderLayoutEngine().Legalize(logicalType, ShaderAddressSpace.Storage));
     }
 
-    private static ShaderStructType DecodeStructType(MetadataReader reader, string typeName)
+    private static ShaderStructType DecodeStructType(MetadataReader reader, KernelType type, HashSet<string> path)
     {
-        var typeHandle = reader.TypeDefinitions.FirstOrDefault(handle =>
-            MetadataNames.GetTypeName(reader, handle) == typeName);
-        if (typeHandle.IsNil) {
+        if (!ValueTypes.TryStruct(reader, type, out _)) {
             throw new InvalidDataException(
-                $"Storage-buffer struct '{typeName}' must be declared in the shader assembly.");
+                $"Shader struct '{type.Key}' must be a value type declared in the shader assembly.");
         }
-        var definition = reader.GetTypeDefinition(typeHandle);
-
+        if (!path.Add(type.Key))
+            throw new InvalidDataException($"Recursive shader struct '{type.Key}'.");
         var fields = new List<ShaderStructField>();
-        foreach (var fieldHandle in definition.GetFields()) {
-            var field = reader.GetFieldDefinition(fieldHandle);
-            if ((field.Attributes & FieldAttributes.Static) != 0) {
+        foreach (var (name, fieldType) in ValueTypes.Fields(reader, type)) {
+            if (!TryDecodeScalarType(reader, fieldType, out var scalarType)) {
+                fields.Add(new(name, ShaderScalarType.Struct) { Structure = DecodeStructType(reader, fieldType, path) });
                 continue;
             }
-            var fieldType = field.DecodeSignature(new KernelTypeProvider(), genericContext: null);
-            if (!TryDecodeScalarType(fieldType, out var scalarType) ||
-                !IsHostShareableType(scalarType)) {
+            if (!IsHostShareableType(scalarType)) {
                 throw new InvalidDataException(
-                    $"Storage-buffer struct field '{typeName}.{reader.GetString(field.Name)}' " +
+                    $"Shader struct field '{type.Key}.{name}' " +
                     $"has unsupported type '{fieldType.Name}'.");
             }
-            fields.Add(new ShaderStructField(reader.GetString(field.Name), scalarType));
+            fields.Add(new(name, scalarType));
         }
-        if (fields.Count == 0) {
-            throw new InvalidDataException($"Storage-buffer struct '{typeName}' has no instance fields.");
-        }
-        return new ShaderStructType(typeName, fields);
+        path.Remove(type.Key);
+        return new ShaderStructType(type.Key, fields);
     }
 
-    private static ShaderScalarType DecodePushConstantType(KernelType type) => type.Name switch {
-        "System.Int32" => ShaderScalarType.Int32,
-        "System.UInt32" => ShaderScalarType.UInt32,
-        "System.Single" => ShaderScalarType.Float32,
-        _ => throw new InvalidDataException(
-            $"Push-constant type '{type.Name}' is not supported; use a storage buffer for vector data.")
-    };
+    private static ShaderScalarType DecodePushConstantType(MetadataReader reader, KernelType type)
+    {
+        if (TryDecodeScalarType(reader, type, out var scalar) &&
+            scalar is ShaderScalarType.Int32 or ShaderScalarType.UInt32 or ShaderScalarType.Float32)
+            return scalar;
+        throw new InvalidDataException(
+            $"Push-constant type '{type.Name}' is not supported; use a storage buffer for vector data.");
+    }
 
-    private static ShaderScalarType DecodeScalarType(KernelType type) =>
-        TryDecodeScalarType(type, out var scalarType)
+    private static ShaderScalarType DecodeScalarType(MetadataReader reader, KernelType type) =>
+        TryDecodeScalarType(reader, type, out var scalarType)
             ? scalarType
             : throw new InvalidDataException($"Kernel parameter type '{type.Name}' is not supported.");
 
-    private static bool TryDecodeScalarType(KernelType type, out ShaderScalarType scalarType)
+    private static bool TryDecodeScalarType(MetadataReader reader, KernelType type, out ShaderScalarType scalarType)
     {
+        if (ValueTypes.TryEnum(reader, type, out var underlying)) {
+            scalarType = underlying switch {
+                "System.Int32" => ShaderScalarType.Int32,
+                "System.UInt32" => ShaderScalarType.UInt32,
+                _ => throw new InvalidDataException($"Shader ABI enum '{type.Name}' requires an int or uint underlying type.")
+            };
+            return true;
+        }
         scalarType = type.Name switch {
             "System.Boolean" => ShaderScalarType.Boolean,
             "System.Int32" => ShaderScalarType.Int32,

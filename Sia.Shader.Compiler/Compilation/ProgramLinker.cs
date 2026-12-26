@@ -62,15 +62,16 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
                 if (slot.Binding == null && slot.Scalar == null) continue;
                 var previous = arguments.Find(p => p.Name == parameter.Name);
                 if (previous == null) arguments.Add(parameter);
-                else if (previous.Kind != parameter.Kind || previous.ScalarType != parameter.ScalarType)
+                else if (previous.Kind != parameter.Kind || previous.ScalarType != parameter.ScalarType
+                    || previous.EnumType != parameter.EnumType
+                    || previous.PhysicalLayout?.LogicalType.Name != parameter.PhysicalLayout?.LogicalType.Name)
                     throw new InvalidDataException($"Incompatible stage declarations for '{parameter.Name}'.");
             }
             foreach (var global in module.Globals.Where(g => g.Binding != null).OrderBy(g => g.Binding!.Binding).ToArray()) {
                 var location = global.Binding!;
                 var packed = location.Binding == abi.PackedParameters?.Binding;
                 var name = packed ? "$" + kernel.Stage : parameters.Single(p => p.Slot.Binding == location.Binding).Parameter.Name;
-                ComputeScalarParameter[] scalars = packed ? [.. parameters.Where(p => p.Slot.Scalar != null)
-                    .Select(p => new ComputeScalarParameter(p.Parameter.Name, p.Parameter.ScalarType, p.Slot.Scalar!.Value.ByteOffset))] : [];
+                ComputeScalarParameter[] scalars = packed ? [.. abi.Scalars] : [];
                 var index = resources.FindIndex(r => r.Name == name);
                 var slot = new BindingSlot(index < 0 ? resources.Count : index);
                 var info = Describe(global, slot, access?.GetValueOrDefault(location), scalars);
@@ -99,6 +100,8 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
         var outputs = Fields(vertex.Function.ReturnType, vertex.Function.ReturnBinding)
             .Where(field => field.Binding.Location != null)
             .ToDictionary(field => field.Binding.Location!.Value);
+        var vertexLayout = vertex.Kernel.ReturnLayout;
+        var fragmentLayout = fragment.Kernel.Parameters.FirstOrDefault(p => p.StageIoLayout != null)?.StageIoLayout;
         foreach (var argument in fragment.Function.Arguments) {
             foreach (var (type, input) in Fields(argument.Type, argument.Binding)) {
                 inputs.Add(input);
@@ -107,6 +110,10 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
                     throw Error(location, "missing vertex output");
                 if (type != output.Type)
                     throw Error(location, $"type mismatch ({output.Type} vs {type})");
+                var producer = vertexLayout?.Fields.FirstOrDefault(f => f.Location == location)?.EnumType;
+                var consumer = fragmentLayout?.Fields.FirstOrDefault(f => f.Location == location)?.EnumType;
+                if (producer != consumer)
+                    throw Error(location, $"enum mismatch ({producer ?? "scalar"} vs {consumer ?? "scalar"})");
                 if ((input.Interpolation ?? "perspective") != (output.Binding.Interpolation ?? "perspective")
                     || (input.Sampling ?? "center") != (output.Binding.Sampling ?? "center"))
                     throw Error(location, "interpolation mismatch");

@@ -7,5 +7,7 @@ public sealed record PhysicalStructMember(
     int Alignment,
     int Size)
 {
+    public PhysicalStructLayout? Structure { get; init; }
+
     public bool IsPadding => LogicalFieldIndex == null;
 }

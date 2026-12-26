@@ -18,7 +18,7 @@ namespace Sia.Shader.Compiler.IL;
 internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader metadata, CilCallResolver calls)
 {
     private readonly Module _module = new();
-    private readonly Dictionary<int, List<ShaderFunction>> _helpers = [];
+    private readonly Dictionary<(int Method, string Instance), List<ShaderFunction>> _helpers = [];
     private readonly HashSet<int> _activeHelpers = [];
     private readonly Dictionary<IntrinsicKind, Expression> _builtins = [];
     private readonly Dictionary<string, ShaderType.Structure> _structures = [];
@@ -46,7 +46,8 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
         var source = new NativeModuleSource(frontend.Declarations, frontend.Functions,
             static (graph, input) => ControlFlowVerifier.Validate(graph, input));
         var canonical = CanonicalShaderPipeline.Prepare(source);
-        canonical = TargetHelperLowering.Run(canonical);
+        canonical = TargetHelperLowering.Run(canonical, additionalHelpers: StructurePromotion.Helpers(canonical));
+        StructurePromotion.Run(canonical);
         canonical = CanonicalReferenceLowering.Run(canonical);
         return CanonicalControlFlowRegions.Run(canonical);
     }
@@ -123,8 +124,10 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
             MetadataNames.k_SamplerName => new ShaderType.Sampler(),
             MetadataNames.k_UInt3Name => new ShaderType.Vector(3, ShaderType.U32),
             _ when type.Name.StartsWith("Sia.Math.", StringComparison.Ordinal) => MathType(type.Name[9..]),
-            _ when _structures.TryGetValue(type.Name, out var structure) => structure,
-            _ => throw Error(0, $"Unsupported runtime local/parameter type {type.Name}.")
+            "System.Byte" or "System.UInt16" => ShaderType.U32,
+            "System.SByte" or "System.Int16" => ShaderType.I32,
+            _ when _structures.TryGetValue(type.Key, out var structure) => structure,
+            _ => LocalType(type)
         };
         return type.IsByReference ? new ShaderType.Pointer(result, AddressSpace.Function) : result;
     }

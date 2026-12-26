@@ -83,7 +83,7 @@ internal static class ShaderLegalityAnalyzer
     {
         var call = view.ResolveCall(block, index);
         return call.Intrinsic == IntrinsicKind.MathConstruct ||
-            call.DeclaringType == stageOutputType;
+            call.DeclaringType == stageOutputType || view.Resolver.IsValueConstructor(call);
     }
 
     private static void Add(

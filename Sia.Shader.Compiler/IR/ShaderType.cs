@@ -27,7 +27,10 @@ public abstract record ShaderType
     {
         public string? OverrideLength { get; init; }
     }
-    public sealed record Structure(string Name, IReadOnlyList<StructMember> Members, BuiltinResultKind? BuiltinResult = null) : ShaderType;
+    public sealed record Structure(string Name, IReadOnlyList<StructMember> Members, BuiltinResultKind? BuiltinResult = null) : ShaderType
+    {
+        internal bool IsLocal { get; init; }
+    }
     public sealed record Sampler(bool Comparison = false) : ShaderType;
     public sealed record AccelerationStructure(bool VertexReturn = false) : ShaderType;
     public sealed record RayQuery(bool VertexReturn = false) : ShaderType;

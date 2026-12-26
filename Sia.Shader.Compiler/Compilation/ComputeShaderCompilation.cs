@@ -41,18 +41,15 @@ public sealed class ComputeShaderCompilation
         Dictionary<uint, string>? names = null;
         if (layout is not null && kernel is not null) {
             names = [];
-            var scalars = ImmutableArray.CreateBuilder<ComputeScalarParameter>();
             foreach (var (parameter, slot) in layout.GetParameters(kernel)) {
                 if (slot.Binding is { } binding)
                     names.Add((uint)binding, parameter.Name);
-                if (slot.Scalar is { } scalar)
-                    scalars.Add(new(parameter.Name, parameter.ScalarType, scalar.ByteOffset));
             }
             if (layout.PackedParameters is { } packed)
                 names.Add((uint)packed.Binding, PackedParameters.Name);
             if (frameBinding is { } frame)
                 names.Add(frame, "sia.frame");
-            Scalars = scalars.ToImmutable();
+            Scalars = layout.Scalars;
         }
         else Scalars = [];
 

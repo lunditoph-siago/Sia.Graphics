@@ -43,10 +43,10 @@ internal sealed partial class RuntimeShaderLowering
             };
     }
 
-    private void Call(CilInstruction instruction, Stack<Value> stack, Block body)
+    private void Call(CilInstruction instruction, Stack<Value> stack, Block body, GenericContext? context)
     {
         var at = instruction.Offset;
-        var call = calls.Resolve(instruction.Operand.GetInt32(at));
+        var call = calls.Resolve(instruction.Operand.GetInt32(at), context);
         if (call.Intrinsic is IntrinsicKind.BarrierAsync or IntrinsicKind.StorageBarrierAsync or IntrinsicKind.SuspendAsync)
             throw Error(at, "An async GPU intrinsic requires a direct await in an async compute entry point.");
         var args = new Value[call.ParameterCount];
@@ -187,7 +187,10 @@ internal sealed partial class RuntimeShaderLowering
             return;
         }
         if (call.Intrinsic == IntrinsicKind.MathNegate) { Push(new Expression.Unary("-", values[0], values[0].Type)); return; }
-        if (call.Intrinsic == IntrinsicKind.AsFloat) { Push(Convert(values[0], values[0].Type is ShaderType.Vector vector ? new ShaderType.Vector(vector.Size, ShaderType.F32) : ShaderType.F32, true)); return; }
+        if (call.Intrinsic is IntrinsicKind.AsFloat or IntrinsicKind.AsUInt) {
+            Push(Convert(values[0], Type(call.Signature.ReturnType), bitcast: true));
+            return;
+        }
         if (call.Intrinsic == IntrinsicKind.Select) {
             var value = call.DeclaringType == "Sia.Math.math" ? new Expression.Select(values[2], values[1], values[0])
                 : new Expression.Select(Truth(values[0]), values[1], values[2]);
@@ -195,11 +198,13 @@ internal sealed partial class RuntimeShaderLowering
         }
         var builtin = call.Intrinsic switch {
             IntrinsicKind.InverseSqrt => "inverseSqrt",
+            IntrinsicKind.MultiplyAddEstimate => "fma",
             IntrinsicKind.Sqrt => "sqrt",
             IntrinsicKind.Sin => "sin",
             IntrinsicKind.Cos => "cos",
             IntrinsicKind.Pow => "pow",
             IntrinsicKind.Abs => "abs",
+            IntrinsicKind.Floor => "floor",
             IntrinsicKind.MathDot => "dot",
             IntrinsicKind.MathCross => "cross",
             IntrinsicKind.MathNormalize => "normalize",
@@ -217,22 +222,33 @@ internal sealed partial class RuntimeShaderLowering
         if (call.Intrinsic is not null) throw Error(at, $"Runtime intrinsic {call.Intrinsic} requires further lowering.");
         if (MetadataTokens.EntityHandle(call.MetadataToken).Kind != HandleKind.MethodDefinition)
             throw Error(at, $"Runtime helper {call.DeclaringType}.{call.Name} needs explicit supported shader metadata.");
-        if (call.Name == ".ctor" && _structures.TryGetValue(call.DeclaringType, out var constructed)) {
+        if (calls.IsValueConstructor(call) && Type(call.Owner) is ShaderType.Structure constructed) {
+            var arguments = values.Select((v, i) => Convert(v, Type(call.Signature.ParameterTypes[i]), true)).ToArray();
+            if (DirectConstructor(call, constructed)) {
+                var value = new Expression.Construct(constructed, arguments);
+                if (receiver is not null) Store(receiver.Expression, value, body); else Push(value);
+                return;
+            }
+            if (!_activeHelpers.Add(call.MetadataToken)) throw Error(at, "Recursive shader constructors are unsupported.");
             var constructor = new ShaderFunction(Name("constructor")) { ReturnType = constructed };
             var parameters = call.Signature.ParameterTypes.Select((type, i) => new FunctionArgument("p" + i, Type(type))).ToArray();
             constructor.Arguments.AddRange(parameters);
             var place = Place(Name("constructed"), constructed);
             constructor.Body.Statements.Add(new Statement.Declare(place.Name, constructed, null));
             var inputs = new[] { new Value(place, true) }.Concat(parameters.Select(p => new Value(new Expression.Reference(p.Name, p.Type)))).ToArray();
-            Function(constructor, call.MetadataToken, inputs, returnOverride: new Expression.Load(place));
+            Function(constructor, call.MetadataToken, inputs, returnOverride: new Expression.Load(place), context: call.Context);
+            _activeHelpers.Remove(call.MetadataToken);
             _module.Functions.Insert(0, constructor);
-            var construction = new Expression.Call(constructor.Name, values, constructed, CallBinding.Function);
+            var construction = new Expression.Call(constructor.Name, arguments, constructed, CallBinding.Function);
             if (receiver is not null) Store(receiver.Expression, construction, body); else Push(construction);
             return;
         }
-        if (call.IsInstance) throw Error(at, "Instance helpers require a supported shader intrinsic or constructor.");
+        if (receiver is not null && AutoProperty(call, receiver, values, stack, body)) return;
+        if (call.IsInstance) throw Error(at, "Instance helpers require a supported intrinsic, constructor or auto-property.");
         var parameterTypes = call.Signature.ParameterTypes.Select((type, i) => BufferParameter(i) ? values[i].Type : Type(type)).ToArray();
-        var variants = _helpers.GetValueOrDefault(call.MetadataToken);
+        var instance = call.Context is null ? "" : call.Owner.Key + ":" + string.Join(",", call.Context.Method.Select(t => t.Key));
+        var key = (call.MetadataToken, instance);
+        var variants = _helpers.GetValueOrDefault(key);
         var helper = variants?.FirstOrDefault(h => h.Arguments.Select(a => a.Type).SequenceEqual(parameterTypes));
         if (helper is null) {
             if (!_activeHelpers.Add(call.MetadataToken)) throw Error(at, "Recursive shader helpers are unsupported.");
@@ -240,9 +256,9 @@ internal sealed partial class RuntimeShaderLowering
             var parameters = parameterTypes.Select((type, i) => new FunctionArgument("p" + i, type)).ToArray();
             helper.Arguments.AddRange(parameters);
             var inputs = parameters.Select(p => new Value(new Expression.Reference(p.Name, p.Type), p.Type is ShaderType.Pointer)).ToArray();
-            Function(helper, call.MetadataToken, inputs);
+            Function(helper, call.MetadataToken, inputs, context: call.Context);
             _activeHelpers.Remove(call.MetadataToken);
-            if (variants is null) _helpers.Add(call.MetadataToken, variants = []);
+            if (variants is null) _helpers.Add(key, variants = []);
             variants.Add(helper); _module.Functions.Insert(0, helper);
         }
         var invocation = new Expression.Call(helper.Name, values.Select((value, i) => Convert(value, helper.Arguments[i].Type, true)).ToArray(), helper.ReturnType, CallBinding.Function);

@@ -24,7 +24,8 @@ internal sealed partial class RuntimeShaderLowering
     private readonly List<CilFunctionBody> _cilFunctions = [];
     private Expression? _entryResult;
 
-    private void Function(ShaderFunction function, int token, Value[] arguments, CilControlFlowGraph? inputGraph = null, Expression? returnOverride = null)
+    private void Function(ShaderFunction function, int token, Value[] arguments, CilControlFlowGraph? inputGraph = null,
+        Expression? returnOverride = null, GenericContext? context = null)
     {
         var method = metadata.GetMethodDefinition((MethodDefinitionHandle)MetadataTokens.EntityHandle(token));
         var runtimeAsync = (method.ImplAttributes & MethodImplAttributes.Async) != 0;
@@ -39,7 +40,8 @@ internal sealed partial class RuntimeShaderLowering
             function.Body.Statements.Add(new Statement.Declare(slot.Name, argument.Expression.Type, argument.Expression) { Initialize = !CanonicalTypes.Resource(argument.Expression.Type) });
             return new Value(slot, true, true);
         }).ToArray();
-        var locals = KernelType.DecodeLocals(metadata, nativeBody.LocalSignature).Select(Type).ToArray();
+        var locals = nativeBody.LocalSignature.IsNil ? [] :
+            metadata.GetStandaloneSignature(nativeBody.LocalSignature).DecodeLocalSignature(new KernelTypeProvider(), context).Select(Type).ToArray();
         var localValues = locals.Select(type => new Value(Place(Name("local"), type), true)).ToArray();
         var referenceTypes = new Dictionary<int, ShaderType.Pointer>();
         void StoreLocal(int index, Value value, Block output, int offset)
@@ -94,25 +96,34 @@ internal sealed partial class RuntimeShaderLowering
             var stack = new Stack<Value>(inputs);
             var native = graph.Blocks[id];
             var output = new Block();
-            Expression[]? edgeValues = null;
+            Value[]? edgeValues = null;
             CilEdge Edge(int target)
             {
                 if (edgeValues is null) {
                     var values = stack.Reverse().ToArray();
-                    if (values.Any(v => v.Place || v.Expression.Type is ShaderType.Pointer))
+                    if (values.Any(v => v.Place ? frame is not null : v.Expression.Type is ShaderType.Pointer))
                         throw Error(native.StartOffset, "Pointer values across CIL stack edges require address provenance lowering.");
                     if (values.Length != 0) {
                         outgoing ??= new Value[graph.Blocks.Count][];
                         outgoing[id] = values;
                     }
-                    edgeValues = values.Select(v => Snapshot(Read(v, output), output).Expression).ToArray();
+                    // A conditional argument may leave the receiver on the stack. Preserve the
+                    // original place only when every incoming edge refers to that same place.
+                    edgeValues = values.Select(v => v.Place ? v : Snapshot(Read(v, output), output)).ToArray();
                 }
                 if (!incoming.TryGetValue(target, out var parameters)) {
-                    parameters = edgeValues.Select(v => new Value(new Expression.Reference(Name("stack"), v.Type))).ToArray();
+                    parameters = edgeValues.Select(v => v.Place ? v : new Value(new Expression.Reference(Name("stack"), v.Expression.Type))).ToArray();
                     incoming.Add(target, parameters); queue.Enqueue(target);
                 }
                 if (parameters.Length != edgeValues.Length) throw Error(native.StartOffset, "CIL evaluation stack edge mismatch.");
-                return new(target, edgeValues.Select((v, i) => Convert(v, parameters[i].Expression.Type, true)).ToArray());
+                var operands = new List<Expression>(parameters.Length);
+                for (var i = 0; i < parameters.Length; ++i) {
+                    if (parameters[i].Place || edgeValues[i].Place) {
+                        if (parameters[i] != edgeValues[i]) throw Error(native.StartOffset, "Distinct addresses cannot merge on the CIL evaluation stack.");
+                    }
+                    else operands.Add(Convert(edgeValues[i].Expression, parameters[i].Expression.Type, true));
+                }
+                return new(target, operands.ToArray());
             }
             CilTerminator? terminator = null;
             for (var index = 0; index < native.Instructions.Count; index++) {
@@ -152,7 +163,7 @@ internal sealed partial class RuntimeShaderLowering
                     terminator = new CilTerminator.Return(value);
                     break;
                 }
-                Instruction(instruction, stack, arguments, localValues, output, StoreLocal);
+                Instruction(instruction, stack, arguments, localValues, output, StoreLocal, context);
             }
             if (terminator is null && native.Successors.Count == 1) {
                 terminator = new CilTerminator.Jump(Edge(native.Successors[0]));

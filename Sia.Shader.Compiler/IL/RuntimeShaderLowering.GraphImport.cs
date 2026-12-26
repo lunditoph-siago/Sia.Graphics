@@ -28,6 +28,7 @@ internal sealed partial class RuntimeShaderLowering
         var blocks = input.Blocks.ToDictionary(static block => block.Id, _ => graph.Block());
         foreach (var block in input.Blocks) {
             foreach (var parameter in input.Incoming[block.Id]) {
+                if (parameter.Place) continue;
                 var value = graph.Value(parameter.Expression.Type);
                 blocks[block.Id].Parameters.Add(value);
                 reader.NativeBind(((Expression.Reference)parameter.Expression).Name, value);

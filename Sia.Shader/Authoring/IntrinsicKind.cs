@@ -54,4 +54,7 @@ public enum IntrinsicKind
     BarrierAsync,
     StorageBarrierAsync,
     SuspendAsync,
+    Floor,
+    MultiplyAddEstimate,
+    AsUInt,
 }

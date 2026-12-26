@@ -46,7 +46,10 @@ internal static class AggregateReadPromotion
                         || definitions.GetValueOrDefault(access.Index.Id) is ValueOperation.Literal),
                     ValueOperation.Member member => member.Base == operand,
                     ValueOperation.Load { MemoryAccess: null } load => load.Pointer == operand,
-                    ValueOperation.Store { MemoryAccess: null } store => store.Pointer == operand && address.Path.Count == 0 && store.Value != operand,
+                    ValueOperation.Store { MemoryAccess: null } store => store.Pointer == operand && store.Value != operand
+                        && (address.Path.Count == 0 || address.Path is [{ Operation: ValueOperation.Member }]
+                            && address.Root.Type is ShaderType.Pointer { Base: ShaderType.Structure { IsLocal: true } }
+                            && definitions[address.Root.Id] is ValueOperation.Local { ZeroInitialize: true }),
                     _ => false
                 };
                 if (!allowed) eligible.Remove(address.Root.Id);
@@ -79,12 +82,32 @@ internal static class AggregateReadPromotion
                 }
                 if (instruction.Operation is ValueOperation.Store store && addresses.TryGetValue(store.Pointer.Id, out var target)
                     && eligible.Contains(target.Root.Id)) {
-                    block.Instructions.Add(instruction with { Operation = store with { Pointer = target.Root } }); continue;
+                    var value = target.Path is [{ Operation: ValueOperation.Member member }]
+                        ? UpdateField(graph, block, instruction, target.Root, member.Name, store.Value)
+                        : store.Value;
+                    block.Instructions.Add(instruction with { Operation = store with { Pointer = target.Root, Value = value } }); continue;
                 }
                 if (instruction.Result is { } alias && addresses.TryGetValue(alias.Id, out var projection)
                     && eligible.Contains(projection.Root.Id) && alias.Id != projection.Root.Id) continue;
                 block.Instructions.Add(instruction);
             }
         }
+    }
+
+    // The local is initialized and its address never escapes. A field write
+    // therefore updates the current SSA value without re-evaluating the RHS.
+    private static SsaValue UpdateField(ControlFlowFunction graph, ControlFlowBlock block, ControlFlowInstruction site,
+        SsaValue root, string name, SsaValue value)
+    {
+        SsaValue Emit(ShaderType type, ValueOperation operation)
+        {
+            var result = graph.Value(type);
+            block.Instructions.Add(site with { Result = result, Operation = operation });
+            return result;
+        }
+        var type = (ShaderType.Structure)((ShaderType.Pointer)root.Type).Base;
+        var previous = Emit(type, new ValueOperation.Load(root));
+        var fields = type.Members.Select(m => m.Name == name ? value : Emit(m.Type, new ValueOperation.Member(previous, m.Name)));
+        return Emit(type, new ValueOperation.Construct(fields.ToArray()));
     }
 }

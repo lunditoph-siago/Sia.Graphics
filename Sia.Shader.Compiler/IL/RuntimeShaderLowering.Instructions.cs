@@ -1,5 +1,6 @@
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
+using Sia.Shader.Compiler.Metadata;
 using Sia.Shader.Compiler.Translation.IR;
 
 namespace Sia.Shader.Compiler.IL;
@@ -7,7 +8,7 @@ namespace Sia.Shader.Compiler.IL;
 internal sealed partial class RuntimeShaderLowering
 {
     private void Instruction(CilInstruction instruction, Stack<Value> stack, Value[] arguments, Value[] locals, Block body,
-        Action<int, Value, Block, int> storeLocal)
+        Action<int, Value, Block, int> storeLocal, GenericContext? context)
     {
         var op = instruction.OpCode.Name!; var at = instruction.Offset;
         Expression Pop() => Read(stack.Pop(), body);
@@ -47,7 +48,7 @@ internal sealed partial class RuntimeShaderLowering
             stack.Push(new(Expression.I32(value))); return;
         }
         if (op == "ldc.r4") { stack.Push(new(new Expression.Literal(instruction.Operand.GetSingle(at), ShaderType.F32))); return; }
-        if (op is "call" or "callvirt" or "newobj") { Call(instruction, stack, body); return; }
+        if (op is "call" or "callvirt" or "newobj") { Call(instruction, stack, body, context); return; }
         if (op.StartsWith("ldind", StringComparison.Ordinal) || op == "ldobj") { Push(Read(stack.Pop(), body)); return; }
         if (op.StartsWith("stind", StringComparison.Ordinal) || op == "stobj") { var value = Pop(); var pointer = stack.Pop(); if (!pointer.Place) throw Error(at, "Store requires a CIL place."); Store(pointer.Expression, value, body); return; }
         if (op is "ldfld" or "ldflda" or "stfld") {
@@ -56,6 +57,7 @@ internal sealed partial class RuntimeShaderLowering
             var handle = MetadataTokens.EntityHandle(instruction.Operand.GetInt32(at));
             var field = handle.Kind == HandleKind.FieldDefinition ? metadata.GetString(metadata.GetFieldDefinition((FieldDefinitionHandle)handle).Name)
                 : metadata.GetString(metadata.GetMemberReference((MemberReferenceHandle)handle).Name);
+            field = ValueTypes.FieldName(field);
             Expression projection;
             if (ValueType(value.Expression) is ShaderType.Structure structure) {
                 var member = structure.Members.SingleOrDefault(m => m.Name == field) ?? throw Error(at, $"Unknown structure field {field}.");
@@ -72,6 +74,21 @@ internal sealed partial class RuntimeShaderLowering
             return;
         }
         if (op == "initobj") { var place = stack.Pop(); Store(place.Expression, Zero(ValueType(place.Expression)), body); return; }
+        if (op is "conv.i1" or "conv.u1" or "conv.i2" or "conv.u2") {
+            var value = Pop();
+            var bits = op[6] == '1' ? 8 : 16;
+            // Narrow integer conversions leave a sign- or zero-extended i4 on the stack.
+            var integer = value.Type == ShaderType.F32
+                ? Convert(Convert(value, ShaderType.I32), ShaderType.U32, true)
+                : Convert(value, ShaderType.U32, true);
+            if (op[5] == 'u') Push(new Expression.Binary("&", integer, Expression.U32((1u << bits) - 1), ShaderType.U32));
+            else {
+                var shift = Expression.U32((uint)(32 - bits));
+                var high = new Expression.Binary("<<", integer, shift, ShaderType.U32);
+                Push(new Expression.Binary(">>", Convert(high, ShaderType.I32, true), shift, ShaderType.I32));
+            }
+            return;
+        }
         if (op is "conv.i4" or "conv.u4" or "conv.r4" or "conv.r.un") {
             Push(LowerConversion(op, Pop()));
             return;

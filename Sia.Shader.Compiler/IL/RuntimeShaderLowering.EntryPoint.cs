@@ -1,4 +1,7 @@
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using Sia.Shader.Compiler.Legalization;
+using Sia.Shader.Compiler.Metadata;
 using Sia.Shader.Compiler.Model;
 using Sia.Shader.Compiler.Translation.IR;
 
@@ -26,14 +29,54 @@ internal sealed partial class RuntimeShaderLowering
         BindOutputIntrinsics();
     }
 
+    // Cache parameter positions, not bindings: two calls to the same helper
+    // may use different counters or pass the same buffer more than once.
+    private HashSet<int>? AtomicParameters(ShaderKernel kernel)
+    {
+        var cache = new Dictionary<int, HashSet<int>?>();
+        return Visit(kernel.MetadataToken, kernel.ControlFlowGraph);
+
+        HashSet<int>? Visit(int token, CilControlFlowGraph? graph = null)
+        {
+            if (cache.TryGetValue(token, out var cached)) return cached;
+            cache[token] = null; // Cycles and unknown origins require conservative binding.
+            var handle = (MethodDefinitionHandle)MetadataTokens.EntityHandle(token);
+            if (graph is null) {
+                var method = metadata.GetMethodDefinition(handle);
+                if (method.RelativeVirtualAddress == 0 ||
+                    pe.GetMethodBody(method.RelativeVirtualAddress).GetILBytes() is not { } bytes) return null;
+                graph = CilControlFlowGraph.Decode(bytes);
+            }
+            var view = new ShaderCilView(graph, calls);
+            var stack = new CilStackAnalyzer(metadata, handle);
+            var parameters = new HashSet<int>();
+            foreach (var block in view.ReachableBlocks) {
+                for (var index = 0; index < block.Instructions.Count; index++) {
+                    if (block.Instructions[index].OpCode.Name is not ("call" or "callvirt" or "newobj")) continue;
+                    var call = view.ResolveCall(block, index);
+                    if (call.Intrinsic is IntrinsicKind.AtomicAdd or IntrinsicKind.AtomicExchange) {
+                        if (stack.ArgumentSource(view, block, index, call.ParameterCount) is not int receiver) return null;
+                        parameters.Add(receiver);
+                    }
+                    else if (call.Intrinsic is null && MetadataTokens.EntityHandle(call.MetadataToken).Kind == HandleKind.MethodDefinition
+                        && call.Signature.ParameterTypes.Any(static p => p.Name is MetadataNames.k_StorageBufferName or MetadataNames.k_WorkgroupMemoryName)) {
+                        if (Visit(call.MetadataToken) is not { } used) return null;
+                        foreach (var position in used) {
+                            var depth = call.ParameterCount + (call.IsInstance ? 1 : 0) - 1 - position;
+                            if (stack.ArgumentSource(view, block, index, depth) is not int source) return null;
+                            parameters.Add(source);
+                        }
+                    }
+                }
+            }
+            return cache[token] = parameters;
+        }
+    }
+
     private Value[] BindEntryParameters(ShaderKernel kernel, KernelAbiLayout layout)
     {
-        var (parameters, packedType) = DeclarePushConstants(kernel, layout);
-        var usesAtomics = kernel.ControlFlowGraph.Blocks
-            .SelectMany(static block => block.Instructions)
-            .Any(instruction => instruction.OpCode.Name is "call" or "callvirt"
-                && calls.Resolve(instruction.Operand.GetInt32(instruction.Offset)).Intrinsic
-                    is IntrinsicKind.AtomicAdd or IntrinsicKind.AtomicExchange);
+        var (parameters, packedType) = DeclarePushConstants(layout);
+        var atomics = AtomicParameters(kernel);
 
         var arguments = new Value[kernel.Parameters.Count];
         foreach (var (parameter, slot) in layout.GetParameters(kernel)) {
@@ -56,10 +99,11 @@ internal sealed partial class RuntimeShaderLowering
                     break;
                 case KernelParameterKind.PushConstant:
                     var element = ParameterElementType(parameter);
-                    arguments[parameter.Position] = new(LoadPushConstant(parameters!, packedType, slot.Scalar!.Value, element));
+                    var index = slot.Scalar!.Value.Index;
+                    arguments[parameter.Position] = new(LoadPushConstant(parameters!, packedType, ref index, element));
                     break;
                 default:
-                    arguments[parameter.Position] = BindBuffer(kernel, parameter, name, usesAtomics, slot.Binding);
+                    arguments[parameter.Position] = BindBuffer(kernel, parameter, name, atomics?.Contains(parameter.Position) ?? true, slot.Binding);
                     break;
             }
         }
@@ -67,7 +111,6 @@ internal sealed partial class RuntimeShaderLowering
     }
 
     private (Expression.Reference? Reference, ShaderType.Array? PackedType) DeclarePushConstants(
-        ShaderKernel kernel,
         KernelAbiLayout layout)
     {
         if (layout.ScalarCount == 0) {
@@ -79,12 +122,8 @@ internal sealed partial class RuntimeShaderLowering
             ? new ShaderType.Array(new ShaderType.Vector(ScalarSlot.VectorWidth, ShaderType.U32), (uint)block.VectorCount)
             : null;
         var members = packedType is null
-            ? layout.GetParameters(kernel)
-                .Where(static entry => entry.Slot.Scalar is not null)
-                .Select(static entry => {
-                    var slot = entry.Slot.Scalar!.Value;
-                    return new StructMember($"p{slot.Index}", Type(entry.Parameter.ScalarType), (uint)slot.ByteOffset);
-                }).ToArray()
+            ? layout.Scalars.Select(static (scalar, i) =>
+                new StructMember($"p{i}", Type(scalar.Type), (uint)scalar.ByteOffset)).ToArray()
             : [new StructMember("data", packedType)];
         var type = new ShaderType.Structure("SiaParameters", members);
         _module.Structures.Add(type);
@@ -99,9 +138,22 @@ internal sealed partial class RuntimeShaderLowering
     private static Expression LoadPushConstant(
         Expression parameters,
         ShaderType.Array? packedType,
-        ScalarSlot slot,
+        ref int index,
         ShaderType element)
     {
+        if (element is ShaderType.Structure structure) {
+            var values = new Expression[structure.Members.Count];
+            for (var i = 0; i < values.Length; i++)
+                values[i] = LoadPushConstant(parameters, packedType, ref index, structure.Members[i].Type);
+            return new Expression.Construct(element, values);
+        }
+        if (element is ShaderType.Vector shape) {
+            var lanes = new Expression[shape.Size];
+            for (var i = 0; i < lanes.Length; i++)
+                lanes[i] = LoadPushConstant(parameters, packedType, ref index, shape.Component);
+            return new Expression.Construct(element, lanes);
+        }
+        var slot = new ScalarSlot(index++);
         if (packedType is null) {
             return new Expression.Load(new Expression.Member(parameters, $"p{slot.Index}", Pointer(parameters, element)));
         }
@@ -190,7 +242,8 @@ internal sealed partial class RuntimeShaderLowering
         }
         var fields = layout.LogicalType.Fields.Select((field, index) => {
             var physical = layout.GetLogicalMember(index);
-            return new StructMember(field.Name, Type(field.Type), (uint)physical.Offset);
+            var type = physical.Structure is { } child ? PhysicalType(child) : Type(field.Type);
+            return new StructMember(field.Name, type, (uint)physical.Offset);
         }).ToArray();
         var type = new ShaderType.Structure(Name("structure"), fields);
         _structures.Add(layout.LogicalType.Name, type);

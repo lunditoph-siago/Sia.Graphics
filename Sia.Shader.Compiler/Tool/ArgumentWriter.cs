@@ -25,6 +25,23 @@ internal static class ArgumentWriter
         _ => throw new NotSupportedException(kind.ToString())
     };
 
+    private static string TypeName(ShaderScalarType type) => type switch {
+        ShaderScalarType.Float32 => "float",
+        ShaderScalarType.Int32 => "int",
+        ShaderScalarType.UInt32 => "uint",
+        ShaderScalarType.Boolean => "bool",
+        _ => throw new NotSupportedException(type.ToString())
+    };
+
+    private static string Parameter(ComputeScalarParameter scalar)
+    {
+        var index = scalar.Name.IndexOf('.');
+        return index < 0 ? scalar.Name : scalar.Name[..index];
+    }
+
+    private static string Member(ComputeScalarParameter scalar)
+        => Field(scalar.Name[(scalar.Name.IndexOf('.') + 1)..].Replace('.', '_'));
+
     internal static void Write(StringBuilder output, string name, PortableProgram program, bool graph)
     {
         var args = new string[program.ArgumentOrder.Count];
@@ -36,17 +53,18 @@ internal static class ArgumentWriter
         var declarations = new StringBuilder();
         var names = new HashSet<string>(StringComparer.Ordinal) { "Layout", "Visit", "Declare", "Resolve" };
 
-        void Argument(string type, string parameter, string? graphType = null, string? resolve = null)
+        bool Argument(string type, string parameter, string? graphType = null, string? resolve = null)
         {
             var position = order.IndexOf(parameter);
             if (position < 0) throw new InvalidDataException($"Missing parameter '{parameter}' in {name}.");
             // A linked scalar may appear at different offsets in the vertex and fragment blocks.
-            if (args[position] != null) return;
+            if (args[position] != null) return false;
             var field = Field(parameter);
             if (!names.Add(field)) throw new InvalidDataException($"Duplicate argument name '{field}' in {name}.");
             args[position] = $"{type} {field}";
             graphArgs[position] = $"{graphType ?? type} {field}";
             values[position] = resolve ?? field;
+            return true;
         }
 
         string ElementType(string type, DataLayout data)
@@ -81,19 +99,23 @@ internal static class ArgumentWriter
                     break;
                 case BindingKind.UniformBuffer when resource.Scalars.Count != 0:
                     bindings.AppendLine($"        sink.Constants({slot}, in this, static (in {name}Args value, scoped Span<byte> bytes) => {{");
-                    foreach (var scalar in resource.Scalars) {
-                        var parameter = Field(scalar.Name);
-                        var type = scalar.Type switch {
-                            ShaderScalarType.Float32 => "float",
-                            ShaderScalarType.Int32 => "int",
-                            ShaderScalarType.UInt32 => "uint",
-                            ShaderScalarType.Boolean => "bool",
-                            _ => throw new NotSupportedException(scalar.Type.ToString())
-                        };
-                        Argument(type, scalar.Name);
-                        var suffix = type == "float" ? "Single" : type == "int" ? "Int32" : "UInt32";
-                        var value = $"value.{parameter}" + (type == "bool" ? " ? 1u : 0u" : "");
-                        bindings.AppendLine($"            BinaryPrimitives.Write{suffix}LittleEndian(bytes[{scalar.ByteOffset}..], {value});");
+                    foreach (var group in resource.Scalars.GroupBy(Parameter)) {
+                        var parameter = Field(group.Key);
+                        var composite = group.First().Name != group.Key;
+                        var argument = composite ? name + parameter + "Constants" : TypeName(group.First().Type);
+                        if (Argument(argument, group.Key) && composite) {
+                            if (group.Select(Member).Distinct(StringComparer.Ordinal).Count() != group.Count())
+                                throw new InvalidDataException($"Ambiguous packed fields for '{group.Key}' in {name}.");
+                            var fields = group.Select(scalar => $"{TypeName(scalar.Type)} {Member(scalar)}");
+                            output.AppendLine($"public readonly record struct {argument}({string.Join(", ", fields)});");
+                        }
+                        foreach (var scalar in group) {
+                            var type = TypeName(scalar.Type);
+                            var suffix = type == "float" ? "Single" : type == "int" ? "Int32" : "UInt32";
+                            var path = composite ? parameter + "." + Member(scalar) : parameter;
+                            var value = $"value.{path}" + (type == "bool" ? " ? 1u : 0u" : "");
+                            bindings.AppendLine($"            BinaryPrimitives.Write{suffix}LittleEndian(bytes[{scalar.ByteOffset}..], {value});");
+                        }
                     }
                     bindings.AppendLine("        });");
                     break;
@@ -154,10 +176,12 @@ internal static class ArgumentWriter
             return TypeName(single.Scalar);
         output.AppendLine($"[StructLayout(LayoutKind.Explicit, Size = {data.Stride})]");
         output.AppendLine($"public struct {name}\n{{");
+        var members = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in data.GetFields()) {
             var prefix = Field(field.Path.Replace('.', '_'));
             for (var lane = 0; lane < field.Components; lane++) {
                 var member = field.Components == 1 ? prefix : prefix + "XYZW"[lane];
+                if (!members.Add(member)) throw new InvalidDataException($"Ambiguous field '{member}' in {name}.");
                 output.AppendLine($"    [FieldOffset({field.ByteOffset + lane * 4})] public {TypeName(field.Scalar)} {member};");
             }
         }

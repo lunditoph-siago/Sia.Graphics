@@ -166,6 +166,13 @@ public static class HlslWriter
                 }
                 Line(Interpolation(member.Binding) + Declare(member.Type, Id(member.Name)) + Semantic(member.Binding, color) + ";");
             }
+            // DXC packs nested structs to their last field. Preserve the rounded
+            // GPU size used to place the next member and to stride an array.
+            if (cursor != 0 && structure.Members.All(m => m.Offset.HasValue)) {
+                var layout = TypeLayout.Of(structure);
+                if (!layout.IsRuntimeSized)
+                    for (; cursor < layout.Size; cursor += 4) Line($"uint pad_{cursor};");
+            }
             Close(";");
             if (structure.Members.Any(m => m.Type is ShaderType.Array)) return;
             var parameters = structure.Members.Select(m => Declare(m.Type, Id(m.Name)));
@@ -419,10 +426,11 @@ public static class HlslWriter
             var function = call.Function switch {
                 "abs" or "acos" or "all" or "any" or "asin" or "atan" or "atan2" or "ceil" or "clamp"
                     or "cos" or "cosh" or "cross" or "degrees" or "determinant" or "distance" or "dot"
-                    or "exp" or "exp2" or "floor" or "fma" or "fwidth" or "length" or "log" or "log2"
+                    or "exp" or "exp2" or "floor" or "fwidth" or "length" or "log" or "log2"
                     or "max" or "min" or "normalize" or "pow" or "radians" or "reflect" or "refract"
                     or "round" or "saturate" or "sign" or "sin" or "sinh" or "smoothstep" or "sqrt"
                     or "step" or "tan" or "tanh" or "transpose" or "trunc" => call.Function,
+                "fma" => "mad",
                 "inverseSqrt" => "rsqrt",
                 "mix" => "lerp",
                 "fract" => "frac",

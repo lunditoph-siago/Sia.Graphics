@@ -9,5 +9,7 @@ public sealed record StageIoField(
     InterpolationMode? Interpolation = null,
     InterpolationSampling? Sampling = null)
 {
+    internal string? EnumType { get; init; }
+
     public bool Flat => Interpolation == InterpolationMode.Flat;
 }

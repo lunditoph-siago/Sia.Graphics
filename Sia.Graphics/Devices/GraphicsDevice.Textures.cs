@@ -61,6 +61,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         public TextureDesc Desc { get; set; } = desc;
         public TTexture Texture { get; set; } = texture;
         public SwapChainBase? Chain => chain;
+        public HashSet<Subresources>? Discarded { get; set; }
 
         public void Dispose()
         {
@@ -68,6 +69,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             if (device._disposed || !device._textures.ContainsKey(Id.Slot)) return;
             device.CheckIdle();
             device._textures.Remove(Id.Slot);
+            Discarded = null;
             device.Retire(() => device.DestroyTextureCore(Texture));
         }
     }

@@ -113,17 +113,37 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         private bool _stored;
         private List<IDisposable>? _transients;
         private List<BufferOwner>? _readbacks;
-        private HashSet<TextureView<TextureId>>? _discarded;
+        private Dictionary<TextureOwner, HashSet<Subresources>>? _discarded;
 
-        public void CheckSample(SwapChainBase? chain, in TextureView<TextureId> view)
+        private HashSet<Subresources>? Discarded(TextureOwner texture)
+            => _discarded?.GetValueOrDefault(texture) ?? texture.Discarded;
+
+        public void CheckSample(TextureOwner texture, in Subresources view)
         {
-            if (chain != null && (chain != _chain || !_stored))
+            if (texture.Chain is { } chain && (chain != _chain || !_stored))
                 throw new InvalidOperationException("Render and store the frame before sampling it.");
-            if (_discarded == null) return;
-            foreach (var color in _discarded) {
+            if (Discarded(texture) is not { } discarded) return;
+            foreach (var color in discarded) {
                 if (SamplesAttachment(view, color))
                     throw new InvalidOperationException("Cannot sample a discarded attachment.");
             }
+        }
+
+        // Copy only on the first change. An abandoned batch leaves the texture untouched.
+        private void RecordStore(TextureOwner texture, in RenderTarget target)
+        {
+            if (texture.Chain != null) return;
+            var range = target.Color.Range;
+            var discard = target.Store == StoreOp.Discard;
+            var current = Discarded(texture);
+            if (discard == (current?.Contains(range) == true)) return;
+            _discarded ??= [];
+            if (!_discarded.TryGetValue(texture, out var changes)) {
+                changes = current == null ? [] : new(current);
+                _discarded.Add(texture, changes);
+            }
+            if (discard) changes.Add(range);
+            else changes.Remove(range);
         }
 
         private void Attach(SwapChainBase? chain, in RenderTarget target)
@@ -232,7 +252,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             var color = device.ValidateTarget(in target);
             _recording = true;
             try {
-                if (target.Load == LoadOp.Load && _discarded?.Contains(target.Color) == true)
+                if (target.Load == LoadOp.Load && Discarded(color)?.Contains(target.Color.Range) == true)
                     throw new InvalidOperationException("Cannot load a discarded attachment.");
                 Attach(color.Chain, target);
                 var encoder = new Encoder(this, device, commands, target, expected, color);
@@ -252,8 +272,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                         device.FinishPassCore(commands);
                     }
                 }
-                if (target.Store == StoreOp.Discard) (_discarded ??= []).Add(target.Color);
-                else _discarded?.Remove(target.Color);
+                RecordStore(color, target);
             }
             catch {
                 Failed = true;
@@ -279,6 +298,10 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 device.SubmitCore(commands);
                 _submitted = true;
                 try {
+                    if (_discarded != null) {
+                        foreach (var (texture, discarded) in _discarded)
+                            texture.Discarded = discarded.Count == 0 ? null : discarded;
+                    }
                     if (_readbacks != null)
                         foreach (var owner in _readbacks) owner.LastWrite = ticket.Value;
                     _chain?.OnSubmitted(ticket);
@@ -308,6 +331,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             }
             finally {
                 device._busy = false;
+                _discarded = null;
                 if (_transients != null) {
                     foreach (var item in _transients) {
                         if (_submitted) device.Retire(item.Dispose);

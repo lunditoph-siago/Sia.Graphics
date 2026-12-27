@@ -27,10 +27,9 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         }
     }
 
-    private static bool SamplesAttachment(in TextureView<TextureId> view, in TextureView<TextureId> attachment)
-        => view.Id == attachment.Id && view.Range.FirstLayer == attachment.Range.FirstLayer
-            && attachment.Range.FirstMip >= view.Range.FirstMip
-            && attachment.Range.FirstMip - view.Range.FirstMip < view.Range.MipCount;
+    private static bool SamplesAttachment(in Subresources view, in Subresources attachment)
+        => view.FirstLayer == attachment.FirstLayer && attachment.FirstMip >= view.FirstMip
+            && attachment.FirstMip - view.FirstMip < view.MipCount;
 
     // Indexed by the compact layout, independent of logical slot numbers and visit order.
     private readonly record struct BindingUse(bool Seen, int BufferSlot = 0, ulong Start = 0, ulong End = 0);
@@ -93,7 +92,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         {
             var index = Find(slot, BindingKind.Texture2D, access);
             var texture = device.Resolve(view.Id);
-            batch.CheckSample(texture.Chain, view);
+            batch.CheckSample(texture, view.Range);
             var desc = texture.Desc;
             var range = view.Range;
             if ((desc.Usage & TextureUsage.Sampled) == 0
@@ -101,7 +100,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 || range.LayerCount != 1 || range.FirstLayer >= desc.Layers
                 || range.MipCount == 0 || range.FirstMip >= desc.Mips || range.MipCount > desc.Mips - range.FirstMip)
                 throw new ArgumentException($"Invalid sampled 2D texture at slot {slot}.");
-            if (target is { } draw && SamplesAttachment(view, draw.Color))
+            if (target is { } draw && view.Id == draw.Color.Id && SamplesAttachment(range, draw.Color.Range))
                 throw new ArgumentException($"The sampled texture overlaps the color attachment at slot {slot}.");
             expected?.Texture(slot, in view, access);
             if (!_values.IsEmpty) _values[index] = new(_bindings[index], default, view, default, default);

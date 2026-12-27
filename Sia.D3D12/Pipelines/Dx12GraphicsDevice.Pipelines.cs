@@ -132,6 +132,7 @@ public sealed partial class Dx12GraphicsDevice
                 RasterizerState = new() {
                     FillMode = D3D12_FILL_MODE.D3D12_FILL_MODE_SOLID,
                     CullMode = D3D12_CULL_MODE.D3D12_CULL_MODE_NONE,
+                    FrontCounterClockwise = 1,
                     DepthClipEnable = 1
                 }
             };

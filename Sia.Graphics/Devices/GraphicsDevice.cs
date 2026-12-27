@@ -205,8 +205,10 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
                 foreach (var owner in _buffers.Values)
                     DestroyBufferCore(owner.Buffer);
                 _buffers.Clear();
-                foreach (var owner in _textures.Values)
+                foreach (var owner in _textures.Values) {
+                    owner.Discarded = null;
                     DestroyTextureCore(owner.Texture);
+                }
                 _textures.Clear();
                 foreach (var owner in _pipelines.Values) owner.Release();
                 _pipelines.Clear();

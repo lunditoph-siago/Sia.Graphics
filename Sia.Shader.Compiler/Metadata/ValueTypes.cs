@@ -31,13 +31,10 @@ internal static class ValueTypes
             && definition.GetGenericParameters().Count == type.Arguments.Length;
     }
 
-    internal static IEnumerable<(string Name, KernelType Type)> Fields(MetadataReader reader, KernelType type)
+    internal static IEnumerable<(string Name, KernelType Type, int? Offset)> Fields(
+        MetadataReader reader, KernelType type, TypeDefinition definition)
     {
-        if (!TryStruct(reader, type, out var definition))
-            throw new InvalidDataException($"Expected a closed value type from the shader assembly, got '{type.Key}'.");
-        if ((definition.Attributes & TypeAttributes.ExplicitLayout) != 0)
-            throw new InvalidDataException($"Explicit layout is unsupported for '{type.Key}'.");
-
+        var explicitLayout = (definition.Attributes & TypeAttributes.ExplicitLayout) != 0;
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var handle in definition.GetFields()) {
             var field = reader.GetFieldDefinition(handle);
@@ -46,7 +43,7 @@ internal static class ValueTypes
             var member = field.DecodeSignature(new KernelTypeProvider(), type.Arguments);
             if (member.IsByReference || !names.Add(name))
                 throw new InvalidDataException($"Invalid shader field '{type.Key}.{name}'.");
-            yield return (name, member);
+            yield return (name, member, explicitLayout ? field.GetOffset() : null);
         }
         if (names.Count == 0) throw new InvalidDataException($"Shader struct '{type.Key}' has no fields.");
     }

@@ -19,10 +19,12 @@ internal sealed partial class RuntimeShaderLowering
                 _ => throw Error(0, $"Unsupported underlying type '{underlying}' for enum '{type.Name}'.")
             };
         }
-        if (!ValueTypes.TryStruct(metadata, type, out _))
+        if (!ValueTypes.TryStruct(metadata, type, out var definition))
             throw Error(0, $"Unsupported runtime local/parameter type {type.Key}.");
         if (!_resolving.Add(type.Key)) throw Error(0, $"Recursive shader struct '{type.Key}'.");
-        var fields = ValueTypes.Fields(metadata, type).Select(field => {
+        var fields = ValueTypes.Fields(metadata, type, definition).Select(field => {
+            if (field.Offset != null)
+                throw Error(0, $"Explicit layout is unsupported for local type '{type.Key}'.");
             var member = Type(field.Type);
             if (member is not (ShaderType.Scalar or ShaderType.Vector or ShaderType.Matrix or ShaderType.Structure))
                 throw Error(0, $"Unsupported shader field '{type.Key}.{field.Name}'.");

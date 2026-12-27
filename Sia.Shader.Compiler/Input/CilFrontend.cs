@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using System.Runtime.Intrinsics;
 using Sia.Shader.Compiler.Analysis;
 using Sia.Shader.Compiler.Diagnostics;
 using Sia.Shader.Compiler.IL;
@@ -84,8 +85,17 @@ public sealed class CilFrontend
                             qualifiedName));
                     }
 
-                    var parameters = DecodeParameters(reader, method, stage);
-                    var returnLayout = stage == ShaderStage.Compute ? null : DecodeReturnLayout(reader, method, stage);
+                    IReadOnlyList<KernelParameter> parameters;
+                    StageIoLayout? returnLayout;
+                    try {
+                        parameters = DecodeParameters(reader, method, stage);
+                        returnLayout = stage == ShaderStage.Compute ? null : DecodeReturnLayout(reader, method, stage);
+                    }
+                    catch (InvalidDataException exception) {
+                        diagnostics.Add(new(CompilationDiagnosticIds.InvalidKernelSignature,
+                            CompilationDiagnosticSeverity.Error, exception.Message, qualifiedName));
+                        continue;
+                    }
                     ShaderLegalityAnalyzer.Analyze(
                         qualifiedName,
                         view,
@@ -308,11 +318,11 @@ public sealed class CilFrontend
             return (KernelParameterKind.Sampler, ShaderScalarType.Float32, null, null);
         }
         if (type.Name == MetadataNames.k_ReadOnlyStorageBufferName && type.ElementType != null) {
-            var (elementType, layout) = DecodeBufferElementType(reader, type.ElementType);
+            var (elementType, layout) = DecodeBufferElementType(reader, type.ElementType, storageElement: true);
             return (KernelParameterKind.ReadOnlyStorageBuffer, elementType, layout, null);
         }
         if (type.Name == MetadataNames.k_StorageBufferName && type.ElementType != null) {
-            var (elementType, layout) = DecodeBufferElementType(reader, type.ElementType);
+            var (elementType, layout) = DecodeBufferElementType(reader, type.ElementType, storageElement: true);
             return (KernelParameterKind.StorageBuffer, elementType, layout, null);
         }
         if (type.Name == MetadataNames.k_WorkgroupMemoryName && type.ElementType != null) {
@@ -323,7 +333,7 @@ public sealed class CilFrontend
                 null);
         }
         if (ValueTypes.TryStruct(reader, type, out _)) {
-            var (elementType, layout) = DecodeBufferElementType(reader, type);
+            var (elementType, layout) = DecodeBufferElementType(reader, type, storageElement: false);
             return (KernelParameterKind.PushConstant, elementType, layout, null);
         }
         return (KernelParameterKind.PushConstant, DecodePushConstantType(reader, type), null, null);
@@ -557,7 +567,7 @@ public sealed class CilFrontend
     }
 
     private static (ShaderScalarType Type, PhysicalStructLayout? Layout)
-        DecodeBufferElementType(MetadataReader reader, KernelType type)
+        DecodeBufferElementType(MetadataReader reader, KernelType type, bool storageElement)
     {
         if (TryDecodeScalarType(reader, type, out var scalarType)) {
             if (IsHostShareableType(scalarType)) {
@@ -566,23 +576,28 @@ public sealed class CilFrontend
             throw new InvalidDataException(
                 $"Storage-buffer element type '{type.Name}' is not host-shareable.");
         }
-        var logicalType = DecodeStructType(reader, type, []);
+        var logicalType = DecodeStructType(reader, type, [], storageElement);
         return (
             ShaderScalarType.Struct,
             new ShaderLayoutEngine().Legalize(logicalType, ShaderAddressSpace.Storage));
     }
 
-    private static ShaderStructType DecodeStructType(MetadataReader reader, KernelType type, HashSet<string> path)
+    private static ShaderStructType DecodeStructType(
+        MetadataReader reader, KernelType type, HashSet<string> path, bool storageElement = false)
     {
-        if (!ValueTypes.TryStruct(reader, type, out _)) {
+        if (!ValueTypes.TryStruct(reader, type, out var definition)) {
             throw new InvalidDataException(
                 $"Shader struct '{type.Key}' must be a value type declared in the shader assembly.");
         }
         if (!path.Add(type.Key))
             throw new InvalidDataException($"Recursive shader struct '{type.Key}'.");
         var fields = new List<ShaderStructField>();
-        foreach (var (name, fieldType) in ValueTypes.Fields(reader, type)) {
-            if (!TryDecodeScalarType(reader, fieldType, out var scalarType)) {
+        List<(int Start, int End)>? ranges = null;
+        foreach (var (name, fieldType, offset) in ValueTypes.Fields(reader, type, definition)) {
+            var scalar = TryDecodeScalarType(reader, fieldType, out var scalarType);
+            if (offset != null && (!storageElement || !scalar))
+                throw new InvalidDataException($"Explicit layout requires a flat storage-buffer element, got '{type.Key}'.");
+            if (!scalar) {
                 fields.Add(new(name, ShaderScalarType.Struct) { Structure = DecodeStructType(reader, fieldType, path) });
                 continue;
             }
@@ -590,6 +605,20 @@ public sealed class CilFrontend
                 throw new InvalidDataException(
                     $"Shader struct field '{type.Key}.{name}' " +
                     $"has unsupported type '{fieldType.Name}'.");
+            }
+            if (offset is int start) {
+                // Sia.Math vectors occupy a full Vector128 on the host, even for two or three lanes.
+                // Only validate host ranges here. GPU layout follows declaration order.
+                var size = scalarType is ShaderScalarType.Int32 or ShaderScalarType.UInt32 or ShaderScalarType.Float32
+                    ? sizeof(uint) : Vector128<byte>.Count;
+                if (start < 0 || start > int.MaxValue - size)
+                    throw new InvalidDataException($"Invalid offset for '{type.Key}.{name}'.");
+                ranges ??= [];
+                foreach (var range in ranges) {
+                    if (start < range.End && range.Start < start + size)
+                        throw new InvalidDataException($"Overlapping explicit fields in '{type.Key}.{name}'.");
+                }
+                ranges.Add((start, start + size));
             }
             fields.Add(new(name, scalarType));
         }

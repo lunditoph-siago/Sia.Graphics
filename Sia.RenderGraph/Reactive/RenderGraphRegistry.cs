@@ -13,7 +13,7 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
     private readonly Dictionary<RenderGraphBufferHandle,
         (IBufferOwner Owner, List<RenderGraphBufferRange>? Initialized)> _boundBuffers = [];
     private readonly List<(List<RenderGraphBufferRange> Initialized,
-        RenderGraphBufferRange Required, string Name)> _storageExports = [];
+        RenderGraphBufferRange Required, string Name)> _bufferExports = [];
     private readonly Dictionary<RenderGraphTextureHandle, (TextureId Id, TextureDesc Desc)> _boundTextures = [];
     private RenderGraphTextureHandle _frameHandle;
     private PassBindings[]? _orderedHandlers;
@@ -90,7 +90,7 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
                 var context = new RenderGraphPassContext(this, pass, batch);
                 pass.Handler(context);
             }
-            foreach (var (initialized, required, name) in _storageExports) {
+            foreach (var (initialized, required, name) in _bufferExports) {
                 if (!RenderGraphCompiler.BufferHistory.IsBufferCovered(initialized, required))
                     throw new InvalidOperationException($"Cannot export uninitialized storage in '{name}'.");
             }
@@ -139,7 +139,7 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
     protected override void BindingsChanged()
     {
         _boundBuffers.Clear();
-        _storageExports.Clear();
+        _bufferExports.Clear();
         _boundTextures.Clear();
         _frameHandle = default;
         _orderedHandlers = null;

@@ -38,8 +38,12 @@ public sealed partial class RenderGraphRegistry
                 else if (!_ownedBuffers.ContainsKey(key)) {
                     _ownedBuffers.Add(key, Device.CreateBuffer(desc));
                 }
-                var track = !resource.IsImported && (desc.Usage & BufferUsage.Storage) != 0;
-                _boundBuffers[handle] = (Buffer(key), track ? [] : null);
+                var track = !resource.IsImported && (resource.IsExported || (desc.Usage & BufferUsage.Storage) != 0);
+                List<RenderGraphBufferRange>? initialized = track ? [] : null;
+                _boundBuffers[handle] = (Buffer(key), initialized);
+                // GetExportedBuffer exposes the whole allocation, regardless of which commands wrote it.
+                if (resource.IsExported && initialized != null)
+                    _bufferExports.Add((initialized, new(0, desc.ByteLength), resource.Descriptor.Name));
             }
             foreach (var (key, handle) in _textureHandles) {
                 if (handle == _frameHandle) continue;
@@ -65,11 +69,6 @@ public sealed partial class RenderGraphRegistry
             foreach (var pass in graph.Passes) {
                 var index = pass.ExecutionIndex;
                 handlers[index] = new(this, pass, prepare[index](this));
-                foreach (var use in pass.Buffers) {
-                    if (use.Access != RenderGraphAccess.Read && use.Usage == RenderGraphBufferUsage.Storage &&
-                        graph.IsExported(use.Buffer) && _boundBuffers[use.Buffer].Initialized is { } initialized)
-                        _storageExports.Add((initialized, use.Range, graph.GetName(use.Buffer)));
-                }
             }
             foreach (var pipeline in _pipelines.Values) {
                 if (pipeline.Users != 0) continue;

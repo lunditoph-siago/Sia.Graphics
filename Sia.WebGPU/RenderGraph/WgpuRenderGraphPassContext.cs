@@ -121,7 +121,7 @@ public sealed class WgpuRenderGraphPassContext
     {
         var resource = Plan.Graph.GetTexture(texture);
         var normalized = subresources.Normalize(resource.Descriptor);
-        if (!DeclaresSubresources(texture, normalized)) {
+        if (!DeclaresView(texture, normalized, resource.Descriptor.Format)) {
             throw new ArgumentException(
                 $"Pass '{Pass.Name}' did not declare the requested texture subresources.",
                 nameof(subresources));
@@ -213,11 +213,16 @@ public sealed class WgpuRenderGraphPassContext
 
         var loweredDepthStencil = WGPURenderPassDepthStencilAttachment.Default;
         if (depthStencilAttachment is { } depthStencil) {
-            if (depthStencil.DepthStoreOp != WGPUStoreOp.Undefined || depthStencil.DepthReadOnly)
-                ValidateRenderAttachment(depthStencil.Texture, depthStencil.Subresources,
+            var format = Plan.Graph.GetTexture(depthStencil.Texture).Descriptor.Format;
+            var range = depthStencil.Subresources;
+            var (depth, stencil) = DepthStencilAspects(format, range.Aspect);
+            if (!depth && !stencil)
+                throw new ArgumentException("Expected a depth or stencil attachment.", nameof(depthStencilAttachment));
+            if (depth)
+                ValidateRenderAttachment(depthStencil.Texture, range with { Aspect = RenderGraphTextureAspect.DepthOnly },
                     depthStencil.DepthLoadOp, depthStencil.DepthStoreOp, depthStencil.DepthReadOnly);
-            if (depthStencil.StencilStoreOp != WGPUStoreOp.Undefined)
-                ValidateRenderAttachment(depthStencil.Texture, depthStencil.Subresources,
+            if (stencil)
+                ValidateRenderAttachment(depthStencil.Texture, range with { Aspect = RenderGraphTextureAspect.StencilOnly },
                     depthStencil.StencilLoadOp, depthStencil.StencilStoreOp, depthStencil.StencilReadOnly);
             var view = GetTextureView(
                 depthStencil.Texture, depthStencil.Subresources, depthStencil.Cacheable);
@@ -284,6 +289,29 @@ public sealed class WgpuRenderGraphPassContext
                 && store == (access.Store == StoreOp.Store ? WGPUStoreOp.Store : WGPUStoreOp.Discard)) return;
         }
         throw new ArgumentException($"Pass '{Pass.Name}' did not declare the requested render attachment.", nameof(texture));
+    }
+
+    private static (bool Depth, bool Stencil) DepthStencilAspects(
+        RenderGraphTextureFormat format, RenderGraphTextureAspect aspect) => format switch {
+        RenderGraphTextureFormat.Depth24PlusStencil8 or RenderGraphTextureFormat.Depth32FloatStencil8 =>
+            (aspect != RenderGraphTextureAspect.StencilOnly, aspect != RenderGraphTextureAspect.DepthOnly),
+        RenderGraphTextureFormat.Depth16Unorm or RenderGraphTextureFormat.Depth24Plus or
+            RenderGraphTextureFormat.Depth32Float => (true, false),
+        RenderGraphTextureFormat.Stencil8 => (false, true),
+        _ => (false, false)
+    };
+
+    private bool DeclaresView(RenderGraphTextureHandle texture, RenderGraphTextureSubresourceRange range,
+        RenderGraphTextureFormat format)
+    {
+        if (DeclaresSubresources(texture, range)) return true;
+        if (range.Aspect != RenderGraphTextureAspect.All) return false;
+
+        // A single attachment view can be covered by separate depth and stencil declarations.
+        var (depth, stencil) = DepthStencilAspects(format, range.Aspect);
+        return (depth || stencil)
+            && (!depth || DeclaresSubresources(texture, range with { Aspect = RenderGraphTextureAspect.DepthOnly }))
+            && (!stencil || DeclaresSubresources(texture, range with { Aspect = RenderGraphTextureAspect.StencilOnly }));
     }
 
     private bool DeclaresSubresources(

@@ -70,7 +70,13 @@ public abstract class Surface : ISurface
     internal void CheckIdle()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        _owner?.CheckIdle();
+        try {
+            _owner?.CheckIdle();
+        }
+        catch (DeviceLostException) when (Device.IsLost) {
+            // Retrying a submission can discover loss here. Presentation reports
+            // it through FrameStatus and disposal can still release the handles.
+        }
     }
 
     internal void Detach(SwapChain chain)

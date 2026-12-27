@@ -3,11 +3,13 @@ namespace Sia.Graphics;
 /// <summary>One borrowed image per chain. Each acquisition gets a fresh generation in the reserved slot.</summary>
 public abstract class SwapChain : ISwapChain
 {
+    private enum Lifetime { Open, Closed, Retry }
+
     private readonly Surface _surface;
     private TextureId _image;
     private Ticket? _lastSubmission;
     private bool _active;
-    private bool _disposed;
+    private Lifetime _lifetime;
 
     protected enum FrameDisposition
     {
@@ -40,7 +42,7 @@ public abstract class SwapChain : ISwapChain
     public FrameStatus Acquire(PixelSize size, out SurfaceFrame frame)
     {
         frame = default;
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(_lifetime != Lifetime.Open, this);
         _surface.CheckIdle();
         if (_active)
             throw new InvalidOperationException("Finish the previous frame before acquiring another.");
@@ -121,9 +123,9 @@ public abstract class SwapChain : ISwapChain
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
+        if (_lifetime == Lifetime.Closed) return;
         _surface.CheckIdle();
-        _disposed = true;
+        _lifetime = Lifetime.Closed;
         try {
             try {
                 if (_active) Release(DiscardDisposition);
@@ -134,8 +136,15 @@ public abstract class SwapChain : ISwapChain
             }
         }
         finally {
-            try { await DisposeCoreAsync(); }
-            finally { _surface.Detach(this); }
+            try {
+                await DisposeCoreAsync();
+            }
+            catch {
+                // Keep the surface attached until the backend can retire its handles.
+                _lifetime = Lifetime.Retry;
+                throw;
+            }
+            _surface.Detach(this);
         }
     }
 }

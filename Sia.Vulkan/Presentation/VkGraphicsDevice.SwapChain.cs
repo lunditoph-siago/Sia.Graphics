@@ -22,13 +22,32 @@ public sealed partial class VkGraphicsDevice
         private Refresh _refresh;
         private bool _acquired;
         private bool _outOfDate;
-        private bool _presentPending;
+        private bool _queuePending;
 
         // Only one image is borrowed at a time. The submission fence retires the acquire wait,
         // but only reacquiring a particular image retires the presentation wait for that image.
-        public VkSemaphore Available { get; private set; }
-        public VkSemaphore Finished => _finished[_index];
-        public void ConsumeAcquire() => _acquired = false;
+        private VkSemaphore _available;
+
+        public unsafe void Submit(VkCommandBuffer commands = default, VkFence fence = default)
+        {
+            var render = commands != default;
+            var wait = _available;
+            var signal = render ? _finished[_index] : default;
+            var stages = VkPipelineStageFlags.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+            var submit = new VkSubmitInfo {
+                SType = VkStructureType.VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                WaitSemaphoreCount = 1,
+                WaitSemaphores = &wait,
+                WaitDstStageMask = &stages,
+                CommandBufferCount = render ? 1u : 0u,
+                CommandBuffers = &commands,
+                SignalSemaphoreCount = render ? 1u : 0u,
+                SignalSemaphores = &signal
+            };
+            Vk.Submit(device._queue, [submit], fence);
+            _acquired = false;
+            if (!render) _queuePending = true;
+        }
 
         protected override FrameStatus AcquireCore(PixelSize size, out VkTextureAllocation texture, out PixelSize actual)
         {
@@ -44,7 +63,7 @@ public sealed partial class VkGraphicsDevice
                 // An unsubmitted frame may be handed back using a fresh logical generation.
                 // Its acquire semaphore has not been consumed and the layout has not changed.
                 if (!_acquired) {
-                    var result = Vk.AcquireNextImage(device.Device, _chain, 0, Available, default, out var index);
+                    var result = Vk.AcquireNextImage(device.Device, _chain, 0, _available, default, out var index);
                     if (result is VkResult.VK_NOT_READY or VkResult.VK_TIMEOUT) return FrameStatus.Skipped;
                     if (result == VkResult.VK_SUBOPTIMAL_KHR) _refresh = Refresh.Check;
                     else Vk.Check(result);
@@ -98,8 +117,8 @@ public sealed partial class VkGraphicsDevice
 
         protected override FrameStatus PresentCore()
         {
-            _presentPending = true;
-            var result = Vk.Present(device._queue, _chain, _index, [Finished]);
+            _queuePending = true;
+            var result = Vk.Present(device._queue, _chain, _index, [_finished[_index]]);
             if (result == VkResult.VK_SUBOPTIMAL_KHR) _refresh = Refresh.Check;
             else if (result != VkResult.VK_SUCCESS) return Failure(new VulkanException(result, nameof(Vk.Present)));
             _presented[_index] = true;
@@ -179,6 +198,7 @@ public sealed partial class VkGraphicsDevice
             };
 
             Destroy();
+            if (device.IsLost) return FrameStatus.DeviceLost;
             _chain = Vk.CreateSwapchain(device.Device, in info);
             try {
                 _images = Enumerate<VkImage>((Span<VkImage> images, out uint written) =>
@@ -186,7 +206,7 @@ public sealed partial class VkGraphicsDevice
                 if (_images.Length == 0) throw new InvalidOperationException("The swap chain contains no images.");
                 _presented = new bool[_images.Length];
                 _finished = new VkSemaphore[_images.Length];
-                Available = Vk.CreateSemaphore(device.Device);
+                _available = Vk.CreateSemaphore(device.Device);
                 for (var i = 0; i < _images.Length; ++i)
                     _finished[i] = Vk.CreateSemaphore(device.Device);
                 _requested = size;
@@ -203,36 +223,34 @@ public sealed partial class VkGraphicsDevice
         private void Destroy()
         {
             if (_chain == default) return;
-            try {
-                if (_acquired && !device.IsLost) device.SubmitAndWait(default, this);
-                if (_presentPending && !device.IsLost) Vk.WaitIdle(device._queue);
+            _refresh = Refresh.Rebuild;
+            if (!device.IsLost) {
+                try {
+                    // A discarded acquisition still needs a wait. Drain it together
+                    // with prior presents, keeping all handles intact if the wait fails.
+                    if (_acquired) Submit();
+                    if (_queuePending) Vk.WaitIdle(device._queue);
+                }
+                catch (VulkanException ex) when (ex.Result == VkResult.VK_ERROR_DEVICE_LOST) {
+                    device._lost = true;
+                }
             }
-            catch (VulkanException ex) when (ex.Result == VkResult.VK_ERROR_DEVICE_LOST) {
-                device._lost = true;
-                throw;
-            }
-            finally {
-                foreach (var semaphore in _finished)
-                    if (semaphore != default) Vk.DestroySemaphore(device.Device, semaphore);
-                if (Available != default) Vk.DestroySemaphore(device.Device, Available);
-                Vk.DestroySwapchain(device.Device, _chain);
-                Available = default;
-                _chain = default;
-                _images = [];
-                _presented = [];
-                _finished = [];
-                _acquired = _presentPending = false;
-            }
+
+            foreach (var semaphore in _finished)
+                if (semaphore != default) Vk.DestroySemaphore(device.Device, semaphore);
+            if (_available != default) Vk.DestroySemaphore(device.Device, _available);
+            Vk.DestroySwapchain(device.Device, _chain);
+            _available = default;
+            _chain = default;
+            _images = [];
+            _presented = [];
+            _finished = [];
+            _acquired = _queuePending = false;
         }
 
         protected override ValueTask DisposeCoreAsync()
         {
-            try {
-                Destroy();
-            }
-            catch (VulkanException ex) when (ex.Result == VkResult.VK_ERROR_DEVICE_LOST) {
-                // Device loss has already been published. The handles are no longer in use.
-            }
+            Destroy();
             return ValueTask.CompletedTask;
         }
     }

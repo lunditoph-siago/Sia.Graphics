@@ -152,15 +152,19 @@ public sealed class SpirvBufferMapping<T>
         int cpuStride,
         SpirvResourceBinding resource)
     {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         var result = new FieldMapping[resource.Fields!.Count];
         for (var index = 0; index < resource.Fields.Count; index++) {
             var gpuField = resource.Fields[index];
-            var cpuField = type.GetField(
-                gpuField.Name,
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) ??
-                throw new ArgumentException(
-                    $"CPU type '{type}' does not declare field '{gpuField.Name}' required by " +
-                    $"resource '{resource.Name}'.", nameof(resource));
+            var cpuField = type.GetField(gpuField.Name, flags);
+            if (cpuField is null) {
+                // New manifests use the logical property name. Older ones contain the backing field itself.
+                cpuField = type.GetField($"<{gpuField.Name}>k__BackingField", flags);
+                if (cpuField is null || !cpuField.IsDefined(typeof(CompilerGeneratedAttribute), false))
+                    throw new ArgumentException(
+                        $"CPU type '{type}' does not declare field '{gpuField.Name}' required by " +
+                        $"resource '{resource.Name}'.", nameof(resource));
+            }
             var cpuOffset = checked((int)Marshal.OffsetOf(type, cpuField.Name));
             if (cpuOffset < 0 || cpuOffset + gpuField.Size > cpuStride) {
                 throw new ArgumentException(

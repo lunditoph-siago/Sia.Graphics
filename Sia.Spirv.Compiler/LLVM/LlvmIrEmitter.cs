@@ -12,6 +12,7 @@ using Sia.Shader.Compiler.IL;
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Metadata;
 using Sia.Shader.Compiler.Model;
+using Sia.Spirv.Compiler.Compilation;
 
 namespace Sia.Spirv.Compiler.LLVM;
 
@@ -34,6 +35,8 @@ public sealed class LlvmIrEmitter
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(assemblyPath);
         ArgumentNullException.ThrowIfNull(kernel);
+        // The assembly compiler validates signatures before planning layouts.
+        if (layout is null) OfflineShaderCompiler.ValidateSignature(kernel);
 
         using var stream = File.OpenRead(assemblyPath);
         using var peReader = new PEReader(stream, PEStreamOptions.PrefetchEntireImage);

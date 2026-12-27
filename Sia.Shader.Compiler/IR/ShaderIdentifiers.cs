@@ -18,7 +18,8 @@ internal static class ShaderIdentifiers
         "volatile wgsl where with writeonly yield"
         ).Split(' '), StringComparer.Ordinal);
 
-    public static bool IsWgslReserved(string name) => s_Reserved.Contains(name);
+    public static bool IsWgslReserved(string name) =>
+        name == "_" || name.StartsWith("__", StringComparison.Ordinal) || s_Reserved.Contains(name);
 
     public static string FromExternalName(string name)
     {

@@ -12,6 +12,10 @@ internal sealed class WgslTargetValidator : ShaderTargetValidator
     protected override void ValidateTarget(ShaderTarget target, Module module)
     {
         target.ValidateForWgsl();
+        foreach (var function in module.Functions) {
+            if (function.Stage != null && ShaderIdentifiers.IsWgslReserved(function.Name))
+                throw new ShaderException(DiagnosticStage.WgslWrite, $"Entry name '{function.Name}' is reserved in WGSL.");
+        }
         if (target.AllowedWgslEnables is { } allowed && module.Enables.Any(e => !allowed.Any(a => StringComparer.Ordinal.Equals(a, e))))
             throw new ShaderException(DiagnosticStage.WgslWrite, "Target does not allow a requested WGSL enable.");
     }

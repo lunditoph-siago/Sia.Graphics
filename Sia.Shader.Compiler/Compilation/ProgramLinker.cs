@@ -20,7 +20,11 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
     {
         if (_stages.TryGetValue(kernel, out var stage)) return stage;
         var request = new ShaderCompilationRequest(assembly, kernel.MetadataToken, intrinsics);
-        var module = ShaderCompiler.CompileModule(request, kernel, out var layout);
+        // Pick the physical entry name before lowering so every artifact and its descriptor agree.
+        var entry = ShaderIdentifiers.IsWgslReserved(kernel.Name)
+            ? kernel with { Name = ShaderIdentifiers.FromExternalName(kernel.Name) }
+            : kernel;
+        var module = ShaderCompiler.CompileModule(request, entry, out var layout);
         stage = new(kernel, layout, module, module.Functions.Single(f => f.Stage == kernel.Stage));
         _stages.Add(kernel, stage);
         return stage;

@@ -85,13 +85,14 @@ internal static class ArgumentWriter
                 case BindingKind.StorageBuffer:
                     var element = ElementType(name + field + "Element", info.Data!);
                     Argument($"Slice<BufferId, {element}>", resource.Name, "RenderGraphBufferKey", $"context.GetBuffer<{element}>({field})");
-                    bindings.AppendLine($"        sink.Storage({slot}, {field}, Access.{info.Access});");
-                    declarations.AppendLine($"        pass.{info.Access}({field}, Sia.RenderGraph.RenderGraphBufferUsage.Storage);");
+                    bindings.AppendLine($"        sink.Storage({slot}, {field}, global::Sia.Graphics.Access.{info.Access});");
+                    declarations.AppendLine($"        pass.{info.Access}({field}, global::Sia.RenderGraph.RenderGraphBufferUsage.Storage);");
                     break;
                 case BindingKind.Texture2D:
                     Argument("TextureView<TextureId>", resource.Name, "RenderGraphTextureKey", $"context.GetTexture({field})");
-                    bindings.AppendLine($"        sink.Texture({slot}, {field}, Access.Read);");
-                    declarations.AppendLine($"        pass.Read({field}, Sia.RenderGraph.RenderGraphTextureUsage.TextureBinding);");
+                    bindings.AppendLine($"        sink.Texture({slot}, {field}, global::Sia.Graphics.Access.Read);");
+                    // Resolve uses GetTexture's single-mip, single-layer default view.
+                    declarations.AppendLine($"        pass.Read({field}, global::Sia.RenderGraph.RenderGraphTextureUsage.TextureBinding, new(0, 1, 0, 1));");
                     break;
                 case BindingKind.Sampler:
                     Argument("SamplerDesc", resource.Name);
@@ -114,7 +115,7 @@ internal static class ArgumentWriter
                             var suffix = type == "float" ? "Single" : type == "int" ? "Int32" : "UInt32";
                             var path = composite ? parameter + "." + Member(scalar) : parameter;
                             var value = $"value.{path}" + (type == "bool" ? " ? 1u : 0u" : "");
-                            bindings.AppendLine($"            BinaryPrimitives.Write{suffix}LittleEndian(bytes[{scalar.ByteOffset}..], {value});");
+                            bindings.AppendLine($"            global::System.Buffers.Binary.BinaryPrimitives.Write{suffix}LittleEndian(bytes[{scalar.ByteOffset}..], {value});");
                         }
                     }
                     bindings.AppendLine("        });");
@@ -122,7 +123,7 @@ internal static class ArgumentWriter
                 case BindingKind.UniformBuffer:
                     var uniform = ElementType(name + field + "Data", info.Data!);
                     Argument(uniform, resource.Name);
-                    bindings.AppendLine($"        sink.Constants({slot}, {field}, static (in {uniform} value, scoped Span<byte> bytes) => MemoryMarshal.Write(bytes, in value));");
+                    bindings.AppendLine($"        sink.Constants({slot}, {field}, static (in {uniform} value, scoped Span<byte> bytes) => global::System.Runtime.InteropServices.MemoryMarshal.Write(bytes, in value));");
                     break;
                 default:
                     throw new NotSupportedException(info.Kind.ToString());
@@ -133,7 +134,7 @@ internal static class ArgumentWriter
         output.AppendLine($$"""
             public readonly record struct {{name}}Args({{string.Join(", ", args)}}) : IBindings<BufferId, TextureId>
             {
-                public static ShaderLayout Layout { get; } = ShaderLayout.Create([
+                public static ShaderLayout Layout { get; } = global::Sia.Shader.Layout.ShaderLayout.Create([
                     {{string.Join(",\n        ", program.Resources.Select(Binding))}}
                 ]);
 
@@ -164,10 +165,10 @@ internal static class ArgumentWriter
         var data = "null";
         if (info.Data is { } layout) {
             var fields = string.Join(", ", layout.GetFields().ToArray().Select(static f =>
-                $"new FieldLayout({JsonSerializer.Serialize(f.Path)}, ScalarKind.{f.Scalar}, {f.Components}, {f.ByteOffset})"));
-            data = $"DataLayout.Create({layout.ByteSize}, {layout.Alignment}, {layout.Stride}, [{fields}])";
+                $"new FieldLayout({JsonSerializer.Serialize(f.Path)}, global::Sia.Shader.Layout.ScalarKind.{f.Scalar}, {f.Components}, {f.ByteOffset})"));
+            data = $"global::Sia.Shader.Layout.DataLayout.Create({layout.ByteSize}, {layout.Alignment}, {layout.Stride}, [{fields}])";
         }
-        return $"new BindingInfo(new({info.Slot.Index}), BindingKind.{info.Kind}, BindingAccess.{info.Access}, {data})";
+        return $"new BindingInfo(new({info.Slot.Index}), global::Sia.Shader.Layout.BindingKind.{info.Kind}, global::Sia.Shader.Layout.BindingAccess.{info.Access}, {data})";
     }
 
     private static string DataType(StringBuilder output, string name, DataLayout data)

@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <IsRidAgnostic>false</IsRidAgnostic>
     <PackageDescription>Dawn WebGPU native libraries and headers for desktop platforms.</PackageDescription>
@@ -17,6 +17,7 @@
     <Content Include="build/_._" PackagePath="lib/$(TargetFramework)/" />
     <Content Include="$(WebGpuHeader)" PackagePath="include/webgpu/webgpu.h"
              Condition="'$(NativeRuntimeIdentifiers)' == ''" />
+    <_DxcRuntime Include="dxcompiler.dll;dxil.dll" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -31,8 +32,7 @@
     <PropertyGroup>
       <NativeRuntimeDirectory Condition="'$(NativeRuntimeDirectory)' == ''">$(BaseOutputPath)runtimes</NativeRuntimeDirectory>
       <_DawnTargetRid>$(RuntimeIdentifier)</_DawnTargetRid>
-      <_DawnTargetRid Condition="'$(_DawnTargetRid)' == '' And $(NETCoreSdkRuntimeIdentifier.StartsWith('win-')) And
-                                 '$(PlatformTarget)' != '' And '$(PlatformTarget)' != 'AnyCPU'">win-$(PlatformTarget.ToLowerInvariant())</_DawnTargetRid>
+      <_DawnTargetRid Condition="'$(_DawnTargetRid)' == '' And '$(PlatformTarget)' != '' And '$(PlatformTarget)' != 'AnyCPU'">$(NETCoreSdkRuntimeIdentifier.Split('-')[0])-$(PlatformTarget.ToLowerInvariant())</_DawnTargetRid>
       <_DawnTargetRid Condition="'$(_DawnTargetRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_DawnTargetRid>
       <NativeOutputDirectory Condition="'$(NativeOutputDirectory)' == ''">$(NativeRuntimeDirectory)/$(_DawnTargetRid)/native</NativeOutputDirectory>
     </PropertyGroup>
@@ -46,7 +46,6 @@
         <Library Condition="$([System.String]::Copy('%(Identity)').StartsWith('osx-'))">libwgpu_native.dylib</Library>
       </_DawnRuntime>
       <_DawnApp Include="@(_DawnRuntime->WithMetadataValue('Pack', 'false'))" />
-      <_DxcRuntime Include="dxcompiler.dll;dxil.dll" />
     </ItemGroup>
   </Target>
 

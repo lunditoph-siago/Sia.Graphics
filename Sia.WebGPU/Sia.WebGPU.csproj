@@ -29,8 +29,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Devices/Capabilities/gpu-capabilities.json"
                       LogicalName="Sia.WebGPU.Devices.Capabilities.gpu-capabilities.json" />
-    <Content Include="buildTransitive/Sia.WebGPU.targets" Pack="true" PackagePath="buildTransitive/" />
-    <Content Include="Presentation/Browser/Canvas.c;Presentation/Browser/Canvas.library.js"
-             Pack="true" PackagePath="browser/" />
+    <Content Include="Presentation/Browser/Sia.WebGPU.targets;Presentation/Browser/Canvas.c;Presentation/Browser/Canvas.library.js"
+             PackagePath="buildTransitive/net11.0-browser1.0/" />
   </ItemGroup>
 </Project>

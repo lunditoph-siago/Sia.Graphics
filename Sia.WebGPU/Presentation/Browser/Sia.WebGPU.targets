@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
+    <EmccFlags>$(EmccFlags) --use-port=emdawnwebgpu</EmccFlags>
+    <EmccExtraLDFlags Condition="'$(WasmEnableThreads)' == 'true'">$(EmccExtraLDFlags) -sOFFSCREENCANVAS_SUPPORT=1</EmccExtraLDFlags>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
+    <_WasmPInvokeModules Include="__Internal_emscripten;__Internal_webgpu" />
+    <NativeFileReference Include="$(MSBuildThisFileDirectory)Canvas.c" />
+    <Content Include="$(MSBuildThisFileDirectory)Canvas.library.js" Kind="js-library" Pack="false" />
+  </ItemGroup>
+</Project>

@@ -24,6 +24,6 @@
   </ItemGroup>
 
   <Import Project="../Sia.Shader.Compiler/Tool/build/Sia.Shader.Compiler.targets" />
-  <Import Project="../Sia.WebGPU/buildTransitive/Sia.WebGPU.targets" />
+  <Import Project="../Sia.WebGPU/Presentation/Browser/Sia.WebGPU.targets" />
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk.WebAssembly" />
 </Project>

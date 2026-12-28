@@ -1,7 +1,10 @@
 <Project>
   <!-- Import explicitly in the consumer. Neither project participates in the runtime references. -->
+  <PropertyGroup Condition="'$(SiaShaderTargets)' == ''">
+    <SiaShaderTargets>wgsl,spirv</SiaShaderTargets>
+    <SiaShaderTargets Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(SiaShaderTargets),dxil</SiaShaderTargets>
+  </PropertyGroup>
   <PropertyGroup>
-    <SiaShaderTargets Condition="'$(SiaShaderTargets)' == ''">wgsl,spirv,dxil</SiaShaderTargets>
     <SiaShaderGraph Condition="'$(SiaShaderGraph)' == ''">false</SiaShaderGraph>
     <_SiaShaderGraph Condition="'$(SiaShaderGraph)' == 'true'">--graph</_SiaShaderGraph>
     <_SiaShaderHost Condition="'$(DotNetHostPath)' != ''">$(DotNetHostPath)</_SiaShaderHost>
@@ -13,6 +16,7 @@
     <ProjectReference Include="$(SiaShaderProject)" ReferenceOutputAssembly="false" Private="false"
                       OutputItemType="_SiaShaderAssembly" />
     <ProjectReference Include="$(MSBuildThisFileDirectory)../Sia.Shader.Compiler.Tool.csproj"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained"
                       ReferenceOutputAssembly="false" Private="false" OutputItemType="_SiaShaderTool" />
     <Compile Include="$(_SiaShaderOutput)/Shaders.g.cs" AutoGen="true" Visible="false"
              Condition="'$(DesignTimeBuild)' != 'true' or Exists('$(_SiaShaderOutput)/Shaders.g.cs')" />

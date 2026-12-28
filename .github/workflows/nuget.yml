@@ -411,7 +411,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: >-
           dotnet build Sia.WebGPU.Native/Sia.WebGPU.Native.csproj
-          -c Release -f net11.0 -t:BuildDawn
+          -c Release -t:BuildDawn
           -r '${{ matrix.rid }}'
 
       - uses: actions/upload-artifact@v7
@@ -449,6 +449,7 @@ jobs:
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          NativeRuntimeIdentifiers: win-x86;win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64
         run: |
           $ErrorActionPreference = 'Stop'
           $projects = @(
@@ -471,11 +472,7 @@ jobs:
             'Sia.WebGPU.Generators/Sia.WebGPU.Generators.csproj',
             'Sia.WebGPU.Native/Sia.WebGPU.Native.csproj')
           foreach ($project in $projects) {
-            $packArguments = @()
-            if ($project -eq 'Sia.WebGPU.Native/Sia.WebGPU.Native.csproj') {
-              $packArguments += '-p:IncludeDawnRuntime=true'
-            }
-            dotnet pack $project @packArguments --configuration Release `
+            dotnet pack $project --configuration Release `
               --output artifacts/packages `
               -p:Version=${{ needs.prepare.outputs.version }} `
               -p:SiaSpirvSdkFeatureBand=${{ needs.prepare.outputs.feature_band }}

@@ -79,7 +79,7 @@ internal sealed class WgpuCodeRenderer
             .AppendLine("public static class WgpuUnsafe")
             .AppendLine("{")
             .AppendLine("#if BROWSER")
-            .AppendLine("    private const string Library = \"__Internal_emscripten\";")
+            .AppendLine("    private const string Library = \"__Internal_webgpu\";")
             .AppendLine("#else")
             .AppendLine("    private const string Library = \"wgpu_native\";")
             .AppendLine("#endif");

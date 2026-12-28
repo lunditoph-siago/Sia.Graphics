@@ -9,6 +9,7 @@
 
   <ItemGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
     <_WasmPInvokeModules Include="__Internal_emscripten" />
+    <_WasmPInvokeModules Include="__Internal_webgpu" />
   </ItemGroup>
 
   <Target Name="RegisterGraphicsCanvasAssets" BeforeTargets="PrepareForBuild;PrepareForWasmBuildNative;_GenerateManagedToNative"

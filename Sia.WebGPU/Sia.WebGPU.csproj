@@ -1,18 +1,24 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFrameworks>net11.0;net11.0-browser</TargetFrameworks>
-    <IsRidAgnostic Condition="'$(TargetFramework)' == 'net11.0'">false</IsRidAgnostic>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <PackageDescription>WebGPU commands, rendering, browser presentation and Sia integration.</PackageDescription>
+    <PackageDescription>WebGPU bindings, rendering and presentation for desktop and browser.</PackageDescription>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="../Sia.Graphics/Sia.Graphics.csproj" />
-    <ProjectReference Include="../Sia.WebGPU.Native/Sia.WebGPU.Native.csproj" />
     <ProjectReference Include="../Sia.RenderGraph/Sia.RenderGraph.csproj" />
     <Using Include="Sia.WebGPU.Native" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Sia.WebGPU.Generators/Sia.WebGPU.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <Analyzer Include="$(NuGetPackageRoot)/clangsharp.interop/16.0.0/lib/netstandard2.0/ClangSharp.Interop.dll" />
+    <CompilerVisibleProperty Include="NuGetPackageRoot" />
+    <AdditionalFiles Include="../Sia.WebGPU.Native/Input/webgpu.h" />
   </ItemGroup>
 
   <ItemGroup>

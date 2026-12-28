@@ -17,6 +17,8 @@ public sealed class ResolveNativeReleaseTask : Microsoft.Build.Utilities.Task
     [Required]
     public string MetadataFile { get; set; }
 
+    public string RuntimeIdentifier { get; set; }
+
     [Output]
     public string Revision { get; set; }
 
@@ -24,7 +26,7 @@ public sealed class ResolveNativeReleaseTask : Microsoft.Build.Utilities.Task
     public ITaskItem HeaderAsset { get; set; }
 
     [Output]
-    public ITaskItem[] SdkAssets { get; set; }
+    public ITaskItem SdkAsset { get; set; }
 
     public override bool Execute()
     {
@@ -37,10 +39,14 @@ public sealed class ResolveNativeReleaseTask : Microsoft.Build.Utilities.Task
                     asset != null && Regex.IsMatch(asset.Name ?? "", @"^dawn-headers-[a-f0-9]{40}\.tar\.gz$"));
                 Revision = Regex.Match(header.Name, "[a-f0-9]{40}").Value;
                 HeaderAsset = ToItem(header);
-                var prefix = "Dawn-" + Revision + "-";
-                SdkAssets = release.Assets.Where(asset => asset?.Name != null &&
-                    asset.Name.StartsWith(prefix, StringComparison.Ordinal) &&
-                    asset.Name.EndsWith("-Release.tar.gz", StringComparison.Ordinal)).Select(ToItem).ToArray();
+                var runner = GetSdkRunner(RuntimeIdentifier);
+                if (runner != null) {
+                    var name = $"Dawn-{Revision}-{runner}-Release.tar.gz";
+                    var sdk = release.Assets.SingleOrDefault(asset => asset?.Name == name);
+                    if (sdk == null)
+                        throw new InvalidDataException($"The WebGPU release does not contain the SDK for {RuntimeIdentifier}.");
+                    SdkAsset = ToItem(sdk);
+                }
             }
             return true;
         }
@@ -49,6 +55,14 @@ public sealed class ResolveNativeReleaseTask : Microsoft.Build.Utilities.Task
             return false;
         }
     }
+
+    private static string GetSdkRunner(string rid) => rid switch {
+        "win-x64" => "windows-latest",
+        "linux-x64" => "ubuntu-latest",
+        "osx-x64" => "macos-15-intel",
+        "osx-arm64" => "macos-latest",
+        _ => null
+    };
 
     private Release FindRelease(HttpClient client)
     {

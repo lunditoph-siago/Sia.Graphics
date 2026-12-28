@@ -7,15 +7,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <DxcBin>$(PkgMicrosoft_Direct3D_DXC)/build/native/bin/$(NETCoreSdkRuntimeIdentifier.Replace('win-', ''))</DxcBin>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="../Sia.Shader.Compiler.csproj" />
   </ItemGroup>
-
-  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
-    <DxcBin>$(PkgMicrosoft_Direct3D_DXC)/build/native/bin/$(NETCoreSdkRuntimeIdentifier.Replace('win-', ''))</DxcBin>
-  </PropertyGroup>
 
   <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
     <PackageReference Include="Microsoft.Direct3D.DXC" Version="[1.9.2602.17]"

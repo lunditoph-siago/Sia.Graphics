@@ -1,5 +1,4 @@
 using Microsoft.Build.Framework;
-using Microsoft.Build.Utilities;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -31,7 +30,7 @@ public sealed class PrepareDawnSdkTask : Microsoft.Build.Utilities.Task
     {
         try {
             FetchSource();
-            if (!BridgeOnly) BuildSdk(BuildDirectory);
+            if (!BridgeOnly) BuildSdk(Path.GetFullPath(BuildDirectory));
             return true;
         }
         catch (Exception error) {
@@ -48,17 +47,16 @@ public sealed class PrepareDawnSdkTask : Microsoft.Build.Utilities.Task
         SourceDirectory = Path.GetFullPath(SourceDirectory);
         Directory.CreateDirectory(SourceDirectory);
         if (!Directory.Exists(Path.Combine(SourceDirectory, ".git")))
-            Run(Log, "git", "-C", SourceDirectory, "init", "--quiet");
-        var current = Run(Log, "git",
-            new[] { "-C", SourceDirectory, "rev-parse", "--verify", "HEAD" }, true).Trim();
+            Run(SourceDirectory, "git", "init", "--quiet");
+        var current = Run(SourceDirectory, "git", new[] { "rev-parse", "--verify", "HEAD" }, true).Trim();
         if (current == Revision) return;
         // A prebuilt Windows SDK needs only the loader bridge and its headers.
         if (BridgeOnly)
-            Run(Log, "git", "-C", SourceDirectory, "sparse-checkout", "set", "--cone",
+            Run(SourceDirectory, "git", "sparse-checkout", "set", "--cone",
                 "src/dawn/common", "src/dawn/partition_alloc", "src/utils");
-        Run(Log, "git", "-C", SourceDirectory, "fetch", "--depth=1",
+        Run(SourceDirectory, "git", "fetch", "--depth=1",
             "https://github.com/google/dawn.git", Revision);
-        Run(Log, "git", "-C", SourceDirectory, "checkout", "--detach", Revision);
+        Run(SourceDirectory, "git", "checkout", "--detach", Revision);
     }
 
     private void BuildSdk(string build)
@@ -74,8 +72,9 @@ public sealed class PrepareDawnSdkTask : Microsoft.Build.Utilities.Task
             args.AddRange(new[] { "-A", arch, "-DDAWN_USE_BUILT_DXC=ON" });
         }
 
-        Run(Log, "cmake", args.ToArray());
-        Run(Log, "cmake", "--build", build, "--config", "Release",
+        Directory.CreateDirectory(build);
+        Run(build, "cmake", args.ToArray());
+        Run(build, "cmake", "--build", build, "--config", "Release",
             "--target", "webgpu_dawn", "--parallel", "2");
         CopyTree(Path.Combine(SourceDirectory, "include"), Path.Combine(SdkDirectory, "include"));
         CopyTree(Path.Combine(build, "gen", "include"), Path.Combine(SdkDirectory, "include"));
@@ -99,12 +98,13 @@ public sealed class PrepareDawnSdkTask : Microsoft.Build.Utilities.Task
             CopyTree(directory, Path.Combine(destination, Path.GetFileName(directory)));
     }
 
-    private static string Run(TaskLoggingHelper log, string command, params string[] args) =>
-        Run(log, command, args, false);
+    private string Run(string directory, string command, params string[] args) =>
+        Run(directory, command, args, false);
 
-    private static string Run(TaskLoggingHelper log, string command, string[] args, bool allowFailure)
+    private string Run(string directory, string command, string[] args, bool allowFailure)
     {
         var start = new ProcessStartInfo(command) {
+            WorkingDirectory = directory,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
@@ -119,7 +119,7 @@ public sealed class PrepareDawnSdkTask : Microsoft.Build.Utilities.Task
             var text = stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult();
             if (process.ExitCode != 0 && !allowFailure)
                 throw new InvalidOperationException(command + " exited " + process.ExitCode + ": " + text);
-            if (!allowFailure) log.LogMessage(MessageImportance.High, text);
+            if (!allowFailure) Log.LogMessage(MessageImportance.High, text);
             return process.ExitCode == 0 ? text : "";
         }
     }

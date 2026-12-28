@@ -417,10 +417,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: webgpu-native-${{ matrix.rid }}
-          path: |
-            Sia.WebGPU.Native/bin/dawn-runtimes
-            !Sia.WebGPU.Native/bin/dawn-runtimes/**/*.exp
-            !Sia.WebGPU.Native/bin/dawn-runtimes/**/*.inputs
+          path: Sia.WebGPU.Native/bin/runtimes
           if-no-files-found: error
 
   managed:
@@ -446,7 +443,7 @@ jobs:
         with:
           pattern: webgpu-native-*
           merge-multiple: true
-          path: Sia.WebGPU.Native/bin/dawn-runtimes
+          path: Sia.WebGPU.Native/bin/runtimes
 
       - name: Pack managed packages
         shell: pwsh

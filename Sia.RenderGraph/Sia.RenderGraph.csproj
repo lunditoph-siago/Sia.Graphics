@@ -3,10 +3,7 @@
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Deterministic>true</Deterministic>
-    <IsPackable>true</IsPackable>
     <DefaultItemExcludes>$(DefaultItemExcludes);Tests/**</DefaultItemExcludes>
-    <PackageId>Sia.RenderGraph</PackageId>
     <PackageDescription>Backend-neutral render graph declarations, dependency planning and execution.</PackageDescription>
   </PropertyGroup>
 

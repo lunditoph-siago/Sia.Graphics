@@ -59,12 +59,13 @@ public sealed class NativeBuildTask : Microsoft.Build.Utilities.Task
     public override bool Execute()
     {
         try {
+            IntermediateDirectory = Path.GetFullPath(IntermediateDirectory);
+            Directory.CreateDirectory(IntermediateDirectory);
             var libraryPaths = new List<string>();
             var includes = IncludeDirectories.Select(item => Path.GetFullPath(item.ItemSpec)).ToList();
             var environment = new Dictionary<string, string>();
             var linker = ConfigureToolchain(includes, libraryPaths, environment);
 
-            Directory.CreateDirectory(IntermediateDirectory);
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(OutputFile)));
 
             var objects = CompileSources(includes, environment);
@@ -281,7 +282,7 @@ public sealed class NativeBuildTask : Microsoft.Build.Utilities.Task
             args.AddRange(libraryPaths.Select(path => "/LIBPATH:" + path));
             if (!string.IsNullOrEmpty(DefinitionFile)) args.Add("/DEF:" + Path.GetFullPath(DefinitionFile));
             args.AddRange(objects);
-            args.AddRange(Libraries.Select(item => item.ItemSpec));
+            args.AddRange(Libraries.Select(item => Path.GetFullPath(item.ItemSpec)));
             args.AddRange(new[] { "user32.lib", "onecore_apiset.lib", "dxguid.lib" });
         }
         else {
@@ -291,7 +292,7 @@ public sealed class NativeBuildTask : Microsoft.Build.Utilities.Task
                 : "-Wl,-soname," + Path.GetFileName(OutputFile));
             args.Add(IsMacOS ? "-Wl,-rpath,@loader_path" : "-Wl,-rpath,$ORIGIN");
             args.AddRange(objects);
-            foreach (var library in Libraries.Select(item => item.ItemSpec)) {
+            foreach (var library in Libraries.Select(item => Path.GetFullPath(item.ItemSpec))) {
                 if (IsMacOS) {
                     args.Add(Path.GetExtension(library) == ".a" ? "-Wl,-force_load," + library : library);
                 }
@@ -388,12 +389,13 @@ public sealed class NativeBuildTask : Microsoft.Build.Utilities.Task
         return quoted.Append('"').ToString();
     }
 
-    private static (int ExitCode, string Output) Run(
+    private (int ExitCode, string Output) Run(
         string tool,
         IEnumerable<string> args,
         IDictionary<string, string> environment)
     {
         var info = new ProcessStartInfo(tool) {
+            WorkingDirectory = IntermediateDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,

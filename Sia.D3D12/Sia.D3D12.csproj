@@ -1,16 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
+    <IsRidAgnostic>false</IsRidAgnostic>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Deterministic>true</Deterministic>
-    <IsPackable>true</IsPackable>
-    <PackageId>Sia.D3D12</PackageId>
-    <Authors>Sieluna</Authors>
-    <RepositoryUrl>https://github.com/lunditoph-siago/Sia.Graphics</RepositoryUrl>
-    <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
-    <PackageDescription>Direct3D 12 and DXGI devices, resources, commands and presentation.</PackageDescription>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PackageDescription>Direct3D 12 and DXGI devices, resources, commands and presentation.</PackageDescription>
   </PropertyGroup>
 
   <ItemGroup>

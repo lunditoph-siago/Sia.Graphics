@@ -5,7 +5,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Optimize>false</Optimize>
-    <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <EnableSpirvCompilation>true</EnableSpirvCompilation>
     <SpirvTargetEnvironment>vulkan1.2</SpirvTargetEnvironment>

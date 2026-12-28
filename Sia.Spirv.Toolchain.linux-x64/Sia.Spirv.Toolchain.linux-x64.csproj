@@ -3,8 +3,6 @@
     <TargetFramework>net10.0</TargetFramework>
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
-    <IsPackable>true</IsPackable>
-    <PackageId>Sia.Spirv.Toolchain.linux-x64</PackageId>
     <PackageDescription>Prebuilt LLVM 23 and SPIRV-Tools host toolchain for Linux x64.</PackageDescription>
   </PropertyGroup>
   <ItemGroup>

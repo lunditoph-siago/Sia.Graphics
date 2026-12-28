@@ -10,10 +10,6 @@
     <IsRoslynComponent>true</IsRoslynComponent>
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <ClangRuntimeVersion>16.0.6</ClangRuntimeVersion>
-    <PackageId>Sia.WebGPU.Generators</PackageId>
-    <Authors>Sieluna</Authors>
-    <RepositoryUrl>https://github.com/lunditoph-siago/Sia.Graphics</RepositoryUrl>
-    <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
     <PackageDescription>Generate WebGPU bindings from C headers with Clang and Roslyn.</PackageDescription>
   </PropertyGroup>
 

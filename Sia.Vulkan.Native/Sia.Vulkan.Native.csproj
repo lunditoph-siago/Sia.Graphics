@@ -3,12 +3,8 @@
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <PackageId>Sia.Vulkan.Native</PackageId>
-    <Authors>Sieluna</Authors>
-    <RepositoryUrl>https://github.com/lunditoph-siago/Sia.Graphics</RepositoryUrl>
-    <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
-    <PackageDescription>Static Vulkan bindings with typed extension lookups.</PackageDescription>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PackageDescription>Static Vulkan bindings with typed extension lookups.</PackageDescription>
   </PropertyGroup>
 
   <ItemGroup>

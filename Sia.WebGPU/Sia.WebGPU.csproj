@@ -1,13 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFrameworks>net11.0;net11.0-browser</TargetFrameworks>
+    <IsRidAgnostic Condition="'$(TargetFramework)' == 'net11.0'">false</IsRidAgnostic>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Deterministic>true</Deterministic>
-    <IsPackable>true</IsPackable>
-    <PackageId>Sia.WebGPU</PackageId>
-    <PackageDescription>WebGPU commands, rendering, browser presentation and Sia integration.</PackageDescription>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PackageDescription>WebGPU commands, rendering, browser presentation and Sia integration.</PackageDescription>
   </PropertyGroup>
 
   <ItemGroup>

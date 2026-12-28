@@ -3,9 +3,6 @@
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Deterministic>true</Deterministic>
-    <IsPackable>true</IsPackable>
-    <PackageId>Sia.Shader</PackageId>
     <PackageDescription>Shader entry points, resource declarations and shared shader contracts.</PackageDescription>
   </PropertyGroup>
 </Project>

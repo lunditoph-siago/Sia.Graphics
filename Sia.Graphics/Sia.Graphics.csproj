@@ -3,9 +3,6 @@
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Deterministic>true</Deterministic>
-    <IsPackable>true</IsPackable>
-    <PackageId>Sia.Graphics</PackageId>
     <PackageDescription>Device, resource and command contracts for Sia graphics backends.</PackageDescription>
   </PropertyGroup>
 

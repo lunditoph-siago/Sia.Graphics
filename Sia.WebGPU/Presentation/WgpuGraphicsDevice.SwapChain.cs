@@ -8,7 +8,7 @@ public sealed partial class WgpuGraphicsDevice
         : SwapChainBase(surface, format, mode, usage)
     {
         private readonly WgpuSurface _surface = surface;
-        private readonly Task?[] _frames = new Task?[3];
+        private readonly Ticket?[] _frames = new Ticket?[3];
         private int _nextFrame;
         private WgpuHandle<WGPUTexture> _image;
         private PixelSize _configured;
@@ -27,10 +27,10 @@ public sealed partial class WgpuGraphicsDevice
 #endif
                 // Leave the surface free for a newer camera sample while the
                 // oldest frame is pending. Never block a browser animation callback.
-                if (_frames[_nextFrame] is { IsCompleted: false } oldest) {
-                    graphics.PollCore();
+                if (_frames[_nextFrame] is { } oldest) {
+                    var ready = graphics.IsComplete(oldest);
                     if (graphics.IsLost) return FrameStatus.DeviceLost;
-                    if (!oldest.IsCompleted) return FrameStatus.Skipped;
+                    if (!ready) return FrameStatus.Skipped;
                 }
                 if (_refresh || _configured != actual) Configure(graphics, actual);
                 var acquired = Wgpu.AcquireSurfaceTexture(_surface.Handle);
@@ -80,7 +80,7 @@ public sealed partial class WgpuGraphicsDevice
         protected override FrameStatus PresentCore()
         {
             if (Wgpu.PresentSurface(_surface.Handle) == WGPUStatus.Success) {
-                _frames[_nextFrame] = ((WgpuGraphicsDevice)Device)._lastSubmission;
+                _frames[_nextFrame] = LastSubmission;
                 _nextFrame = (_nextFrame + 1) % _frames.Length;
                 return FrameStatus.Success;
             }

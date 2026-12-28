@@ -17,9 +17,8 @@ public sealed partial class VkGraphicsDevice
         private int _page;
         private uint _offset;
 
-        public VkDescriptorBufferInfo Stage(ReadOnlySpan<byte> bytes)
+        public VkDescriptorBufferInfo Stage(ReadOnlySpan<byte> bytes, uint alignment = 4)
         {
-            var alignment = Math.Max(4u, device.Limits.UniformAlignment);
             var start = (_offset + alignment - 1) & ~(alignment - 1);
             while (_page < _uploads.Count && start + bytes.Length > _uploads[_page].Capacity) {
                 _page++;
@@ -76,7 +75,7 @@ public sealed partial class VkGraphicsDevice
                             write.BufferInfo = &buffers[i];
                             break;
                         case BindingKind.UniformBuffer:
-                            buffers[i] = Stage(value.Constants.Span);
+                            buffers[i] = Stage(value.Constants.Span, Math.Max(4u, device.Limits.UniformAlignment));
                             write.BufferInfo = &buffers[i];
                             break;
                         case BindingKind.Texture2D:

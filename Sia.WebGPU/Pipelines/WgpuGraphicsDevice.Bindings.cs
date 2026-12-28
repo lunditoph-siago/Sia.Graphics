@@ -5,9 +5,17 @@ namespace Sia.WebGPU;
 
 public sealed partial class WgpuGraphicsDevice
 {
-    private WgpuHandle<WGPUBuffer> _stagingBuffer;
-    private byte[]? _stagingData;
-    private int _stagingSize;
+    private const int k_StagingSize = 64 * 1024;
+    // Cached bind groups always refer to page zero. Only copies can advance to another page.
+    private readonly List<StagingPage> _staging = [new()];
+    private int _copyPage;
+
+    private sealed class StagingPage
+    {
+        public WgpuHandle<WGPUBuffer> Buffer;
+        public byte[]? Data;
+        public int Size;
+    }
 
     private struct Group
     {
@@ -21,7 +29,8 @@ public sealed partial class WgpuGraphicsDevice
 
     private void PrepareGroup(WgpuHandle<WGPUCommandEncoder> encoder, ref Group group, ReadOnlySpan<BoundResource> resources)
     {
-        var start = _stagingSize;
+        var page = _staging[0];
+        var start = page.Size;
         var uniform = 0;
         var reuse = !group.Cached.IsNull;
         for (var i = 0; i < group.Entries.Length; i++) {
@@ -31,10 +40,11 @@ public sealed partial class WgpuGraphicsDevice
                 continue;
             }
             if (resource.Info.Kind == BindingKind.UniformBuffer && group.Offsets.Length != 0
-                && TryStage(resource.Constants.Span, out group.Offsets[uniform++])) continue;
+                && TryStage(page, resource.Constants.Span, Math.Max(4, (int)_limits.MinUniformBufferOffsetAlignment),
+                    out group.Offsets[uniform++])) continue;
 
             // Copies, texture views and overflow buffers must stay local to this binding.
-            _stagingSize = start;
+            page.Size = start;
             group.Offsets.AsSpan().Clear();
             group.Transient = CreateGroup(encoder, group.Layout, group.Entries, resources, false);
             return;
@@ -48,23 +58,21 @@ public sealed partial class WgpuGraphicsDevice
             group.Buffers[i] = resources[group.Entries[i].Resource].Buffer;
     }
 
-    private bool TryStage(ReadOnlySpan<byte> data, out uint offset)
+    private bool TryStage(StagingPage page, ReadOnlySpan<byte> data, int alignment, out uint offset)
     {
-        const int capacity = 64 * 1024;
-        var alignment = Math.Max(4, (int)_limits.MinUniformBufferOffsetAlignment);
-        var start = (_stagingSize + alignment - 1) & -alignment;
+        var start = (page.Size + alignment - 1) & -alignment;
         offset = (uint)start;
-        if (data.Length > capacity - start) return false;
-        if (_stagingBuffer.IsNull) {
+        if (data.Length > k_StagingSize - start) return false;
+        if (page.Buffer.IsNull) {
             var desc = WGPUBufferDescriptor.Default;
-            desc.Size = capacity;
+            desc.Size = k_StagingSize;
             desc.Usage = WGPUBufferUsage.Uniform | WGPUBufferUsage.CopyDst | WGPUBufferUsage.CopySrc;
-            _stagingData = new byte[capacity];
-            _stagingBuffer = Wgpu.CreateBuffer(_device, desc);
+            page.Data = new byte[k_StagingSize];
+            page.Buffer = Wgpu.CreateBuffer(_device, desc);
         }
         // The next dispatch can immediately overwrite the caller's packing scratch.
-        data.CopyTo(_stagingData.AsSpan(start));
-        _stagingSize = start + data.Length;
+        data.CopyTo(page.Data.AsSpan(start));
+        page.Size = start + data.Length;
         return true;
     }
 
@@ -97,7 +105,7 @@ public sealed partial class WgpuGraphicsDevice
                         break;
                     case BindingKind.UniformBuffer:
                         entry.Size = (ulong)resource.Constants.Length;
-                        entry.Buffer = staged ? _stagingBuffer.Pointer : CreateMappedBuffer(resource.Constants.Span, WGPUBufferUsage.Uniform).Pointer;
+                        entry.Buffer = staged ? _staging[0].Buffer.Pointer : CreateMappedBuffer(resource.Constants.Span, WGPUBufferUsage.Uniform).Pointer;
                         break;
                     case BindingKind.Texture2D:
                         entry.TextureView = CreateView(resource.Texture).Pointer;

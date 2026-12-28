@@ -190,7 +190,7 @@ public sealed partial class Dx12GraphicsDevice
 
         private void WriteConstants(ID3D12Device* source, D3D12_CPU_DESCRIPTOR_HANDLE handle, ReadOnlySpan<byte> constants)
         {
-            var (page, offset, size) = WritePage(constants);
+            var (page, offset, size) = WritePage(constants, 256);
             var view = new D3D12_CONSTANT_BUFFER_VIEW_DESC {
                 BufferLocation = page.Address + offset,
                 SizeInBytes = size

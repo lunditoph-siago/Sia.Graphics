@@ -21,8 +21,7 @@ public interface IComputeCommands
         where TArgs : struct, IBindings<BufferId, TextureId>;
 
     public void DispatchIndirect<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Slice<BufferId, uint> groups)
-        where TArgs : struct, IBindings<BufferId, TextureId>
-        => throw new NotSupportedException("Indirect compute dispatch is unavailable.");
+        where TArgs : struct, IBindings<BufferId, TextureId>;
 }
 
 public static class ComputeExtensions

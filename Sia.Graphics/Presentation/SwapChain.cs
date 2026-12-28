@@ -7,7 +7,6 @@ public abstract class SwapChain : ISwapChain
 
     private readonly Surface _surface;
     private TextureId _image;
-    private Ticket? _lastSubmission;
     private bool _active;
     private Lifetime _lifetime;
 
@@ -32,6 +31,7 @@ public abstract class SwapChain : ISwapChain
     public PresentMode PresentMode { get; }
     public TextureUsage Usage { get; }
     protected internal bool Submitted { get; private set; }
+    protected Ticket? LastSubmission { get; private set; }
 
     /// <summary>On success bind the native image to id until ReleaseImage. Leave no binding on failure.</summary>
     protected abstract FrameStatus AcquireImage(PixelSize size, TextureId id, out PixelSize actual);
@@ -74,7 +74,7 @@ public abstract class SwapChain : ISwapChain
     {
         if (!_active || Submitted || ticket.Device != Device.Id || ticket.Value == 0)
             throw new InvalidOperationException("Expected a single submission for the current image.");
-        _lastSubmission = ticket;
+        LastSubmission = ticket;
         Submitted = true;
     }
 
@@ -88,7 +88,7 @@ public abstract class SwapChain : ISwapChain
     {
         Require(id);
         _surface.CheckIdle();
-        if (!Submitted || rendered != _lastSubmission)
+        if (!Submitted || rendered != LastSubmission)
             throw new ArgumentException("Expected the submission that rendered this frame.", nameof(rendered));
 
         var disposition = FrameDisposition.Submitted;
@@ -131,7 +131,7 @@ public abstract class SwapChain : ISwapChain
                 if (_active) Release(DiscardDisposition);
             }
             finally {
-                if (_lastSubmission is { } ticket)
+                if (LastSubmission is { } ticket)
                     await Device.Queue.WaitAsync(ticket);
             }
         }

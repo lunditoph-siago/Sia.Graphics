@@ -13,14 +13,12 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     private readonly Dictionary<int, IPipelineStorage> _pipelines = [];
 
     protected abstract TCommands BeginCore();
-    protected virtual void UploadCore(TCommands commands, TBuffer destination, ulong byteOffset, scoped ReadOnlySpan<byte> data)
-        => throw new NotSupportedException("In-batch uploads are unavailable.");
+    protected abstract void UploadCore(TCommands commands, TBuffer destination, ulong byteOffset, scoped ReadOnlySpan<byte> data);
     protected abstract void CopyCore(TCommands commands, TBuffer source, TBuffer destination,
         ulong byteCount, ulong sourceByteOffset, ulong destinationByteOffset, BufferUsage destinationUsage);
     protected virtual void PrepareCore(TCommands commands) { }
     protected abstract void DispatchCore(TCommands commands, Grid groups);
-    protected virtual void DispatchIndirectCore(TCommands commands, TBuffer groups, ulong byteOffset)
-        => throw new NotSupportedException("Indirect compute dispatch is unavailable.");
+    protected abstract void DispatchIndirectCore(TCommands commands, TBuffer groups, ulong byteOffset);
     protected abstract void DrawCore(TCommands commands, DrawRange draw);
     /// <summary>Apply attachment operations without a draw, including a final discard.</summary>
     protected virtual IDisposable? RenderEmptyCore(TCommands commands, in RenderTarget target)
@@ -170,7 +168,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             if (item != null) (_transients ??= []).Add(item);
         }
         public bool Failed { get; set; }
-        public bool Drawn { get; set; }
+        public bool Recorded { get; set; }
         private bool _recording;
 
         private void CheckOpen()
@@ -250,11 +248,14 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 var encoder = new Encoder(this, device, commands, default, expected);
                 job.Record(ref encoder);
             }
-            catch {
+            // Validation before the first dispatch leaves prior jobs intact.
+            // A job that already emitted commands cannot be rolled back.
+            catch when (Recorded) {
                 Failed = true;
                 throw;
             }
             finally {
+                Recorded = false;
                 _recording = false;
             }
         }
@@ -278,9 +279,9 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 
                 // Draws may need separate native passes for barriers and buffer snapshots.
                 // Keep bind callbacks synchronous and discard only after the last draw.
-                if (!Drawn || target.Store == StoreOp.Discard) {
-                    if (!Drawn) expected?.Complete(ShaderLayout.Create([]), target, 0);
-                    var final = Drawn ? target with { Load = LoadOp.Load } : target;
+                if (!Recorded || target.Store == StoreOp.Discard) {
+                    if (!Recorded) expected?.Complete(ShaderLayout.Create([]), target, 0);
+                    var final = Recorded ? target with { Load = LoadOp.Load } : target;
                     device.PrepareCore(commands);
                     try {
                         Keep(device.RenderEmptyCore(commands, final));
@@ -296,7 +297,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 throw;
             }
             finally {
-                Drawn = false;
+                Recorded = false;
                 _recording = false;
             }
         }
@@ -410,6 +411,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             var resources = Prepare(entry, in args, null, indirect?.Id ?? default);
             if (batch.Failed) throw new InvalidOperationException("The batch already failed.");
             // A job may catch a binder exception. Never submit the partially recorded commands.
+            batch.Recorded = true;
             batch.Failed = true;
             device.PrepareCore(commands);
             try {
@@ -441,8 +443,8 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             if (batch.Failed) throw new InvalidOperationException("The batch already failed.");
             // A job may catch a binder exception. Never submit the partially recorded commands.
             batch.Failed = true;
-            var attachment = target with { Load = batch.Drawn ? LoadOp.Load : target.Load, Store = StoreOp.Store };
-            batch.Drawn = true;
+            var attachment = target with { Load = batch.Recorded ? LoadOp.Load : target.Load, Store = StoreOp.Store };
+            batch.Recorded = true;
             device.PrepareCore(commands);
             try {
                 if (entry.Native is { } native) batch.Keep(native.Bind(commands, resources, attachment));

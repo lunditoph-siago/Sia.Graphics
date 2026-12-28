@@ -18,6 +18,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
     private readonly Dictionary<ulong, Task> _pending = [];
     private bool _busy;
     private bool _disposed;
+    private Task? _closing;
 
     public DeviceId Id { get; } = DeviceId.Create();
     public abstract Limits Limits { get; }
@@ -163,8 +164,10 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
     public bool IsComplete(Ticket ticket)
     {
         ValidateTicket(ticket);
+        if (_needsCompletion && ticket.Value == _submitted) return false;
+        if (!_pending.TryGetValue(ticket.Value, out var completion) || completion.IsCompleted) return true;
         if (!_busy) PollCore();
-        return !IsPending(ticket.Value);
+        return completion.IsCompleted;
     }
 
     public async ValueTask WaitAsync(Ticket ticket, CancellationToken cancellation = default)
@@ -188,44 +191,89 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
             : ValueTask.CompletedTask;
     }
 
-    protected void CheckIdle()
+    private void CheckAvailable()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_busy)
             throw new InvalidOperationException("Finish the current batch, read or wait before using the device.");
+    }
+
+    protected void CheckIdle()
+    {
+        CheckAvailable();
         if (_needsCompletion) TrackSubmission(new Ticket(Id, 0, _submitted));
         Collect();
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        CheckIdle();
-        if (_surfaceCount != 0)
-            throw new InvalidOperationException("Dispose swap chains and surfaces before disposing the device.");
-        _disposed = true;
+        if (Volatile.Read(ref _closing) is { } active) return new(active);
+        var close = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (Interlocked.CompareExchange(ref _closing, close.Task, null) is { } other) return new(other);
+        _ = CloseAsync(close);
+        return new(close.Task);
+    }
+
+    private async Task CloseAsync(TaskCompletionSource close)
+    {
+        var release = false;
         try {
-            if (_pending.Count != 0)
-                await WaitCoreAsync(Task.WhenAll(_pending.Values), default).ConfigureAwait(OperatingSystem.IsBrowser());
-        }
-        finally {
-            try {
-                foreach (var owner in _buffers.Values)
-                    DestroyBufferCore(owner.Buffer);
-                _buffers.Clear();
-                foreach (var owner in _textures.Values) {
-                    owner.Discarded = null;
-                    DestroyTextureCore(owner.Texture);
-                }
-                _textures.Clear();
-                foreach (var owner in _pipelines.Values) owner.Release();
-                _pipelines.Clear();
-                Collect();
+            if (!_disposed) {
+                CheckAvailable();
+                if (_surfaceCount != 0)
+                    throw new InvalidOperationException("Dispose swap chains and surfaces before disposing the device.");
+                _disposed = true;
+            }
+            else if (_pending.Values.Any(static task => task.IsFaulted || task.IsCanceled))
+                _needsCompletion = true;
+
+            if (_needsCompletion) {
+                // A failed notification cannot be awaited again. A new marker on the
+                // same ordered queue covers every earlier submission.
+                var marker = CompletionCore();
                 _pending.Clear();
+                _pending.Add(_submitted, marker);
+                _needsCompletion = false;
+            }
+
+            var pending = Task.WhenAll(_pending.Values);
+            try {
+                if (!pending.IsCompletedSuccessfully)
+                    await WaitCoreAsync(pending, default).ConfigureAwait(OperatingSystem.IsBrowser());
             }
             finally {
-                DisposeCore();
+                // A failed wait can leave submissions in flight. Keep the stream sealed
+                // and all leases intact until a later DisposeAsync can finish the wait.
+                release = pending.IsCompletedSuccessfully
+                    || (IsLost && _pending.Values.All(static task => task.IsCompleted));
+                if (release) ReleaseResources();
             }
+            close.SetResult();
+        }
+        catch (Exception error) {
+            Volatile.Write(ref _closing, release ? Task.CompletedTask : null);
+            close.SetException(error);
+        }
+    }
+
+    private void ReleaseResources()
+    {
+        try {
+            _pending.Clear();
+            foreach (var owner in _buffers.Values)
+                DestroyBufferCore(owner.Buffer);
+            _buffers.Clear();
+            foreach (var owner in _textures.Values) {
+                owner.Discarded = null;
+                DestroyTextureCore(owner.Texture);
+            }
+            _textures.Clear();
+            foreach (var owner in _pipelines.Values) owner.Release();
+            _pipelines.Clear();
+            Collect();
+        }
+        finally {
+            DisposeCore();
         }
     }
 

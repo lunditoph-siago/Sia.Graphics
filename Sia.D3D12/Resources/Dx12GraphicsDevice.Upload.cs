@@ -39,27 +39,28 @@ public sealed partial class Dx12GraphicsDevice
             }
         }
 
-        // Uniform blocks are at most 64 KiB and each CBV needs a fresh 256-byte aligned slice.
-        private (UploadPage Page, uint Offset, uint Size) WritePage(ReadOnlySpan<byte> data)
+        // Only CBVs need a 256-byte aligned start and size. Copies use the portable four-byte range.
+        private (UploadPage Page, uint Offset, uint Size) WritePage(ReadOnlySpan<byte> data, uint alignment)
         {
             ArgumentOutOfRangeException.ThrowIfGreaterThan((uint)data.Length, k_UploadSize);
-            if (data.Length > k_UploadSize - _offset) {
+            var mask = alignment - 1;
+            var offset = (_offset + mask) & ~mask;
+            var size = ((uint)data.Length + mask) & ~mask;
+            if (size > k_UploadSize - offset) {
                 _page++;
-                _offset = 0;
+                offset = 0;
             }
             if (_page == _uploads.Count) _uploads.Add(new UploadPage(_device.Device));
             var page = _uploads[_page];
-            var offset = _offset;
             data.CopyTo(new Span<byte>(page.Data + offset, data.Length));
-            var size = ((uint)data.Length + 255) & ~255u;
-            _offset += size;
+            _offset = offset + size;
             return (page, offset, size);
         }
 
         public (ComPtr<ID3D12Resource> Buffer, uint Offset) Upload(ReadOnlySpan<byte> data)
         {
             if (data.Length <= k_UploadSize) {
-                var (page, offset, _) = WritePage(data);
+                var (page, offset, _) = WritePage(data, 4);
                 return (page.Buffer, offset);
             }
             // Release large one-off uploads when this submission retires.

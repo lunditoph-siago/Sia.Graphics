@@ -14,7 +14,6 @@ public sealed partial class WgpuGraphicsDevice
     private WgpuHandle<WGPUQueue> _queue;
     private readonly WGPULimits _limits;
     private readonly Task _lost;
-    private Task _lastSubmission = Task.CompletedTask;
 
     /// <summary>Borrowed for native pipeline creation. The graphics device owns this reference.</summary>
     public WgpuHandle<WGPUDevice> Device => _device;
@@ -193,8 +192,13 @@ public sealed partial class WgpuGraphicsDevice
         ulong byteOffset, scoped ReadOnlySpan<byte> data)
     {
         // WriteBuffer runs before the batch. Record the destination copy at its exact position.
-        if (TryStage(data, out var offset)) {
-            Wgpu.CopyBuffer(commands.Encoder, _stagingBuffer, destination, (ulong)data.Length, offset, byteOffset);
+        if (data.Length < k_StagingSize) {
+            uint offset;
+            while (!TryStage(_staging[_copyPage], data, 4, out offset)) {
+                if (_copyPage + 1 == _staging.Count) _staging.Add(new());
+                _copyPage++;
+            }
+            Wgpu.CopyBuffer(commands.Encoder, _staging[_copyPage].Buffer, destination, (ulong)data.Length, offset, byteOffset);
             return;
         }
         var upload = CreateMappedBuffer(data, WGPUBufferUsage.CopySrc);
@@ -232,9 +236,11 @@ public sealed partial class WgpuGraphicsDevice
     {
         var buffer = Wgpu.FinishCommandEncoder(commands.Encoder);
         try {
-            // The queue orders this snapshot after all earlier submissions using the same page.
-            if (_stagingSize != 0)
-                Wgpu.WriteBuffer<byte>(_queue, _stagingBuffer, _stagingData.AsSpan(0, _stagingSize));
+            // Queue order protects earlier submissions using these same pages.
+            for (var i = 0; i <= _copyPage; i++) {
+                var page = _staging[i];
+                if (page.Size != 0) Wgpu.WriteBuffer<byte>(_queue, page.Buffer, page.Data.AsSpan(0, page.Size));
+            }
             Wgpu.Submit(_queue, buffer);
         }
         finally {
@@ -244,7 +250,8 @@ public sealed partial class WgpuGraphicsDevice
 
     protected override void EndCore(WgpuGraphicsCommands commands)
     {
-        _stagingSize = 0;
+        for (var i = 0; i <= _copyPage; i++) _staging[i].Size = 0;
+        _copyPage = 0;
         commands.Close();
     }
 
@@ -252,7 +259,7 @@ public sealed partial class WgpuGraphicsDevice
     {
         var completion = Wgpu.OnSubmittedWorkDoneAsync(_queue);
         PollCore();
-        return _lastSubmission = completion;
+        return completion;
     }
 
     // Keep Dawn event processing on the serialized device stream. A background pump
@@ -277,7 +284,7 @@ public sealed partial class WgpuGraphicsDevice
 
     protected override void DisposeCore()
     {
-        Wgpu.Release(ref _stagingBuffer);
+        foreach (var page in _staging) Wgpu.Release(ref page.Buffer);
         Wgpu.Release(ref _queue);
         Wgpu.Release(ref _device);
         Wgpu.Release(ref _adapter);

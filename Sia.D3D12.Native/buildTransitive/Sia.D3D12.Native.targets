@@ -11,7 +11,7 @@
   <Target Name="SelectD3D12Runtime" AfterTargets="ResolvePackageAssets" BeforeTargets="AssignTargetPaths">
     <PropertyGroup Condition="'$(D3D12RuntimeRoot)' == ''">
       <D3D12RuntimeRoot Condition="'@(AgilityRuntime)' != ''">$(BaseOutputPath)runtimes</D3D12RuntimeRoot>
-      <D3D12RuntimeRoot Condition="'@(AgilityRuntime)' == ''">$(MSBuildThisFileDirectory)../runtimes</D3D12RuntimeRoot>
+      <D3D12RuntimeRoot Condition="'@(AgilityRuntime)' == ''">$(MSBuildThisFileDirectory)../../runtimes</D3D12RuntimeRoot>
     </PropertyGroup>
     <ItemGroup>
       <NativeCopyLocalItems Remove="@(NativeCopyLocalItems->WithMetadataValue('NuGetPackageId', 'Sia.D3D12.Native'))" />

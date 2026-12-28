@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <IsRidAgnostic>false</IsRidAgnostic>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -29,7 +29,7 @@
   <ItemGroup>
     <Content Include="$(PkgMicrosoft_Direct3D_D3D12)/LICENSE*.txt;$(PkgMicrosoft_Direct3D_D3D12)/distributable files.txt"
              PackagePath="licenses/" />
-    <Content Include="buildTransitive/$(PackageId).targets" PackagePath="buildTransitive/" />
+    <Content Include="buildTransitive/$(PackageId).targets" PackagePath="buildTransitive/$(TargetFramework)/" />
     <AgilityRuntime Include="$(BaseOutputPath)runtimes/win-x86/native/D3D12Core.dll" Arch="win32" Rid="win-x86" />
     <AgilityRuntime Include="$(BaseOutputPath)runtimes/win-x64/native/D3D12Core.dll" Arch="x64" Rid="win-x64" />
     <AgilityRuntime Include="$(BaseOutputPath)runtimes/win-arm64/native/D3D12Core.dll" Arch="arm64" Rid="win-arm64" />

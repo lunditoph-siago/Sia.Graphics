@@ -7,7 +7,7 @@ namespace Sia.Graphics;
 public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 {
     private void ValidateBindings<TArgs>(in TArgs args, IBindingValidation? expected, RenderTarget? target,
-        Span<BoundResource> resources, Batch batch)
+        Span<BoundResource> resources, Batch batch, BufferId indirect)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
         var layout = TArgs.Layout;
@@ -18,7 +18,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             : (rented = ArrayPool<BindingUse>.Shared.Rent(bindings.Length)).AsSpan(0, bindings.Length);
         try {
             uses.Clear();
-            var sink = new BindingValidator(this, bindings, uses, expected, target, resources, batch);
+            var sink = new BindingValidator(this, bindings, uses, expected, target, resources, batch, indirect);
             args.Visit(ref sink);
             sink.Complete(layout);
         }
@@ -36,7 +36,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 
     private ref struct BindingValidator(GraphicsDevice<TBuffer, TCommands, TTexture> device,
         ReadOnlySpan<BindingInfo> bindings, Span<BindingUse> uses, IBindingValidation? expected, RenderTarget? target,
-        Span<BoundResource> values, Batch batch)
+        Span<BoundResource> values, Batch batch, BufferId indirect)
         : IBindingSink<BufferId, TextureId>
     {
         private readonly ReadOnlySpan<BindingInfo> _bindings = bindings;
@@ -63,6 +63,8 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             var layout = _bindings[index].Data!;
             var bytes = view.AsBytes();
             device.Validate(bytes, BufferUsage.Storage);
+            if (bytes.Id == indirect)
+                throw new ArgumentException("The indirect buffer cannot be bound as storage in the same dispatch.");
             if (Unsafe.SizeOf<T>() != layout.Stride || bytes.First % (uint)layout.Alignment != 0
                 || bytes.First % device.Limits.StorageAlignment != 0)
                 throw new ArgumentException($"Storage stride or alignment mismatch at slot {slot}.");

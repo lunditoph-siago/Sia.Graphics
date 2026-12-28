@@ -1,5 +1,6 @@
 using Sia.Shader.Artifacts;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using Sia.Shader.Layout;
 
 namespace Sia.Graphics;
@@ -12,10 +13,14 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     private readonly Dictionary<int, IPipelineStorage> _pipelines = [];
 
     protected abstract TCommands BeginCore();
+    protected virtual void UploadCore(TCommands commands, TBuffer destination, ulong byteOffset, scoped ReadOnlySpan<byte> data)
+        => throw new NotSupportedException("In-batch uploads are unavailable.");
     protected abstract void CopyCore(TCommands commands, TBuffer source, TBuffer destination,
         ulong byteCount, ulong sourceByteOffset, ulong destinationByteOffset, BufferUsage destinationUsage);
     protected virtual void PrepareCore(TCommands commands) { }
     protected abstract void DispatchCore(TCommands commands, Grid groups);
+    protected virtual void DispatchIndirectCore(TCommands commands, TBuffer groups, ulong byteOffset)
+        => throw new NotSupportedException("Indirect compute dispatch is unavailable.");
     protected abstract void DrawCore(TCommands commands, DrawRange draw);
     /// <summary>Apply attachment operations without a draw, including a final discard.</summary>
     protected virtual IDisposable? RenderEmptyCore(TCommands commands, in RenderTarget target)
@@ -196,6 +201,18 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             return true;
         }
 
+        public void Upload<T>(in Slice<BufferId, T> destination, scoped ReadOnlySpan<T> source)
+            where T : unmanaged
+        {
+            CheckOpen();
+            var view = destination.AsBytes();
+            var data = MemoryMarshal.AsBytes(source);
+            var owner = device.ValidateUpload(view, data);
+            Failed = true;
+            device.UploadCore(commands, owner.Buffer, view.First, data);
+            Failed = false;
+        }
+
         public void Copy(in Slice<BufferId, byte> source, in Slice<BufferId, byte> target)
         {
             CheckOpen();
@@ -345,13 +362,14 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     private readonly ref struct Encoder(Batch batch, GraphicsDevice<TBuffer, TCommands, TTexture> device,
         TCommands commands, RenderTarget target, IBindingValidation? expected, TextureOwner? color = null) : IComputeCommands, IRenderCommands
     {
-        private BoundResource[] Prepare<T, TArgs>(PipelineOwner<T> entry, in TArgs args, RenderTarget? attachment)
+        private BoundResource[] Prepare<T, TArgs>(PipelineOwner<T> entry, in TArgs args, RenderTarget? attachment,
+            BufferId indirect = default)
             where T : struct
             where TArgs : struct, IBindings<BufferId, TextureId>
         {
             var map = entry.Bindings;
             var values = entry.Resources;
-            device.ValidateBindings(in args, expected, attachment, values, batch);
+            device.ValidateBindings(in args, expected, attachment, values, batch, indirect);
             for (var i = 0; i < values.Length; i++) {
                 if (values[i].Info.Kind != BindingKind.StorageBuffer) continue;
                 if (values[i].Buffer.Length < map.Span[i].MinimumSize ||
@@ -363,16 +381,33 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 
         public void Dispatch<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Grid groups)
             where TArgs : struct, IBindings<BufferId, TextureId>
+            => RecordDispatch(pipeline, in args, groups, null, 0);
+
+        public void DispatchIndirect<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Slice<BufferId, uint> groups)
+            where TArgs : struct, IBindings<BufferId, TextureId>
+        {
+            if (groups.Length != 3)
+                throw new ArgumentException("Expected three workgroup counts.", nameof(groups));
+            var bytes = groups.AsBytes();
+            var indirect = device.Validate(bytes, BufferUsage.Indirect);
+            RecordDispatch(pipeline, in args, default, indirect, bytes.First);
+        }
+
+        private void RecordDispatch<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Grid groups,
+            BufferOwner? indirect, ulong byteOffset)
+            where TArgs : struct, IBindings<BufferId, TextureId>
         {
             if (!device._pipelines.TryGetValue(pipeline.Id.Slot, out var owner)
                 || owner is not PipelineOwner<ComputePipeline<TArgs>> entry
                 || entry.Pipeline != pipeline)
                 throw new ArgumentException("Unknown compute pipeline.", nameof(pipeline));
-            var limits = device.Limits;
-            if (groups.X > limits.MaxGroupsX || groups.Y > limits.MaxGroupsY || groups.Z > limits.MaxGroupsZ)
-                throw new ArgumentOutOfRangeException(nameof(groups));
-            if (groups.X == 0 || groups.Y == 0 || groups.Z == 0) return;
-            var resources = Prepare(entry, in args, null);
+            if (indirect == null) {
+                var limits = device.Limits;
+                if (groups.X > limits.MaxGroupsX || groups.Y > limits.MaxGroupsY || groups.Z > limits.MaxGroupsZ)
+                    throw new ArgumentOutOfRangeException(nameof(groups));
+                if (groups.X == 0 || groups.Y == 0 || groups.Z == 0) return;
+            }
+            var resources = Prepare(entry, in args, null, indirect?.Id ?? default);
             if (batch.Failed) throw new InvalidOperationException("The batch already failed.");
             // A job may catch a binder exception. Never submit the partially recorded commands.
             batch.Failed = true;
@@ -381,7 +416,8 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 if (entry.Native is { } native) batch.Keep(native.Bind(commands, resources, null));
                 else ((ComputeBinding<TCommands, TArgs>)entry.Bind!)(commands, in args);
                 try {
-                    device.DispatchCore(commands, groups);
+                    if (indirect == null) device.DispatchCore(commands, groups);
+                    else device.DispatchIndirectCore(commands, indirect.Buffer, byteOffset);
                 }
                 finally {
                     entry.Native?.End(commands);

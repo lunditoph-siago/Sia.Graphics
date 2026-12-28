@@ -5,6 +5,8 @@ namespace Sia.Shader.Compiler.Tool;
 
 internal static class DxcCompiler
 {
+    internal static string LocalPath => Path.Combine(AppContext.BaseDirectory, "dxc.exe");
+
     internal static async Task<byte[]> CompileAsync(string source, ShaderEntry entry, string directory,
         string? executable, CancellationToken cancellation)
     {
@@ -14,11 +16,10 @@ internal static class DxcCompiler
             ShaderStage.Fragment => "ps_6_0",
             _ => throw new NotSupportedException(entry.Stage.ToString())
         };
-        var local = Path.Combine(AppContext.BaseDirectory, "dxc.exe");
         var input = Path.Combine(directory, "source.hlsl");
         var output = Path.ChangeExtension(input, ".dxil");
         await File.WriteAllTextAsync(input, source, cancellation);
-        var start = new ProcessStartInfo(executable ?? (File.Exists(local) ? local : "dxc")) {
+        var start = new ProcessStartInfo(executable ?? (File.Exists(LocalPath) ? LocalPath : "dxc")) {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true,
             ArgumentList = { "-T", profile, "-E", entry.Name, "-Fo", output, input }
         };

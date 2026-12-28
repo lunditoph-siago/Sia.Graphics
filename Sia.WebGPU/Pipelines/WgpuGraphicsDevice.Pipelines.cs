@@ -29,12 +29,6 @@ public sealed partial class WgpuGraphicsDevice
         private WgpuHandle<WGPUComputePipeline> _compute;
         private WgpuHandle<WGPURenderPipeline> _render;
 
-        private struct Group
-        {
-            public WgpuHandle<WGPUBindGroupLayout> Layout;
-            public (int Resource, uint Binding)[] Entries;
-        }
-
         public Pipeline(WgpuGraphicsDevice device, ShaderArtifact first, ShaderArtifact? fragment = null,
             Format color = default)
         {
@@ -128,15 +122,30 @@ public sealed partial class WgpuGraphicsDevice
             var entries = bindings.Length <= 16
                 ? stackalloc WGPUBindGroupLayoutEntry[bindings.Length]
                 : new WGPUBindGroupLayoutEntry[bindings.Length];
+            var dynamicSlots = _device._limits.MaxDynamicUniformBuffersPerPipelineLayout;
             // Explicit layouts keep unused slots and sparse group numbers stable across shader stages.
             for (var group = 0; group < _groups.Length; group++) {
-                var map = new List<(int, uint)>();
+                var map = new List<(int Resource, uint Binding)>();
+                var uniforms = 0;
                 for (var i = 0; i < bindings.Length; i++) {
                     if (bindings[i].Group != group) continue;
                     entries[map.Count] = LayoutEntry(bindings[i], logical[i]);
+                    if (bindings[i].Kind == BindingKind.UniformBuffer) uniforms++;
                     map.Add((i, bindings[i].Index));
                 }
+                if (uniforms > dynamicSlots) uniforms = 0;
+                if (uniforms != 0) {
+                    dynamicSlots -= (uint)uniforms;
+                    for (var i = 0; i < map.Count; i++) {
+                        if (bindings[map[i].Resource].Kind == BindingKind.UniformBuffer)
+                            entries[i].Buffer.HasDynamicOffset = 1;
+                    }
+                    // SetBindGroup takes dynamic offsets in increasing binding order.
+                    map.Sort(static (a, b) => a.Binding.CompareTo(b.Binding));
+                }
                 _groups[group].Entries = map.ToArray();
+                _groups[group].Offsets = new uint[uniforms];
+                _groups[group].Buffers = new Slice<BufferId, byte>[map.Count];
                 fixed (WGPUBindGroupLayoutEntry* data = entries) {
                     var desc = WGPUBindGroupLayoutDescriptor.Default;
                     desc.EntryCount = (nuint)map.Count;
@@ -187,29 +196,28 @@ public sealed partial class WgpuGraphicsDevice
             RenderTarget? target)
         {
             // Binding a read slice may record a copy, which must precede the native pass.
-            var handles = stackalloc WgpuHandle<WGPUBindGroup>[_groups.Length];
-            var count = 0;
             try {
-                for (; count < _groups.Length; count++) {
-                    ref readonly var group = ref _groups[count];
-                    handles[count] = _device.CreateGroup(commands.Encoder, group.Layout, group.Entries, resources);
-                }
+                foreach (ref var group in _groups.AsSpan())
+                    _device.PrepareGroup(commands.Encoder, ref group, resources);
                 if (target is { } color)
                     Wgpu.SetRenderPipeline(commands.BeginRenderPass(color), _render);
                 else
                     Wgpu.SetComputePipeline(commands.BeginComputePass(), _compute);
 
-                for (var i = 0; i < count; i++) {
+                for (var i = 0; i < _groups.Length; i++) {
+                    ref readonly var group = ref _groups[i];
+                    var handle = group.Transient.IsNull ? group.Cached : group.Transient;
                     if (target.HasValue)
-                        Wgpu.SetBindGroup(commands.RenderPass, (uint)i, handles[i]);
+                        Wgpu.SetBindGroup(commands.RenderPass, (uint)i, handle, group.Offsets);
                     else
-                        Wgpu.SetBindGroup(commands.ComputePass, (uint)i, handles[i]);
+                        Wgpu.SetBindGroup(commands.ComputePass, (uint)i, handle, group.Offsets);
                 }
                 return null;
             }
             finally {
                 // Encoding retains each group, which in turn retains its resources.
-                for (var i = 0; i < count; i++) Wgpu.Release(ref handles[i]);
+                foreach (ref var group in _groups.AsSpan())
+                    Wgpu.Release(ref group.Transient);
             }
         }
 
@@ -217,8 +225,10 @@ public sealed partial class WgpuGraphicsDevice
         {
             Wgpu.Release(ref _compute);
             Wgpu.Release(ref _render);
-            foreach (ref var group in _groups.AsSpan())
+            foreach (ref var group in _groups.AsSpan()) {
+                Wgpu.Release(ref group.Cached);
                 Wgpu.Release(ref group.Layout);
+            }
         }
     }
 }

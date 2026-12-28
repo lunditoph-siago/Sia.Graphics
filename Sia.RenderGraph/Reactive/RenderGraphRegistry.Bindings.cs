@@ -38,7 +38,7 @@ public sealed partial class RenderGraphRegistry
                 else if (!_ownedBuffers.ContainsKey(key)) {
                     _ownedBuffers.Add(key, Device.CreateBuffer(desc));
                 }
-                var track = !resource.IsImported && (resource.IsExported || (desc.Usage & BufferUsage.Storage) != 0);
+                var track = !resource.IsImported && (resource.IsExported || (desc.Usage & (BufferUsage.Storage | BufferUsage.Indirect)) != 0);
                 List<RenderGraphBufferRange>? initialized = track ? [] : null;
                 _boundBuffers[handle] = (Buffer(key), initialized);
                 // GetExportedBuffer exposes the whole allocation, regardless of which commands wrote it.
@@ -86,7 +86,7 @@ public sealed partial class RenderGraphRegistry
     private static BufferDesc Describe(CompiledRenderGraphBuffer buffer)
     {
         const RenderGraphBufferUsage supported = RenderGraphBufferUsage.CopySource | RenderGraphBufferUsage.CopyDestination
-            | RenderGraphBufferUsage.Storage | RenderGraphBufferUsage.MapRead;
+            | RenderGraphBufferUsage.Storage | RenderGraphBufferUsage.MapRead | RenderGraphBufferUsage.Indirect;
         var flags = buffer.Usage;
         if ((flags & ~supported) != 0)
             throw new NotSupportedException($"Unsupported portable buffer usage {flags}.");
@@ -94,6 +94,7 @@ public sealed partial class RenderGraphRegistry
         if (flags.HasFlag(RenderGraphBufferUsage.CopySource)) usage |= BufferUsage.CopySrc;
         if (flags.HasFlag(RenderGraphBufferUsage.CopyDestination)) usage |= BufferUsage.CopyDst;
         if (flags.HasFlag(RenderGraphBufferUsage.Storage)) usage |= BufferUsage.Storage;
+        if (flags.HasFlag(RenderGraphBufferUsage.Indirect)) usage |= BufferUsage.Indirect;
         if (flags.HasFlag(RenderGraphBufferUsage.MapRead)) usage |= BufferUsage.Readback;
         return new(buffer.Descriptor.Size, usage);
     }

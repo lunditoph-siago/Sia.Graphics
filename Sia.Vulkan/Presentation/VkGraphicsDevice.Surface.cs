@@ -36,7 +36,7 @@ public sealed partial class VkGraphicsDevice
             return result;
         }
         catch (VulkanException ex) when (TranslateLoss(ex) is { } loss) {
-            if (loss is DeviceLostException) _lost = true;
+            if (loss is DeviceLostException) throw LoseDevice(ex);
             throw loss;
         }
         finally {
@@ -146,8 +146,8 @@ public sealed partial class VkGraphicsDevice
                 return Query(device.PhysicalDevice, surface, out _);
             }
             catch (VulkanException ex) when (TranslateLoss(ex) is { } loss) {
-                if (loss is DeviceLostException) device._lost = true;
-                else Lost = true;
+                if (loss is DeviceLostException) throw device.LoseDevice(ex);
+                Lost = true;
                 throw loss;
             }
         }

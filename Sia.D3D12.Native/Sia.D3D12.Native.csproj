@@ -18,7 +18,7 @@
 
   <ItemGroup>
     <AgilityHeader Include="d3d12.h;d3dcommon.h;dxgiformat.h" />
-    <WindowsHeader Include="um/Unknwn.h;shared/dxgi.h;shared/dxgi1_2.h;shared/dxgi1_3.h;shared/dxgi1_4.h;
+    <WindowsHeader Include="um/Unknwn.h;shared/dxgi.h;shared/dxgi1_2.h;shared/dxgi1_3.h;shared/dxgi1_4.h;shared/dxgi1_5.h;
                            shared/dxgicommon.h;shared/dxgitype.h;shared/sal.h;shared/concurrencysal.h" />
     <AdditionalFiles Include="Input/Bindings.json" />
     <AdditionalFiles Include="@(AgilityHeader->'$(PkgMicrosoft_Direct3D_D3D12)/build/native/include/%(Identity)')" />

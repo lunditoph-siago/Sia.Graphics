@@ -9,7 +9,7 @@ public readonly record struct VkBufferAllocation(VkBuffer Buffer, VkDeviceMemory
 /// <summary>Borrowed optimal-tiled image. Automatic bindings use the general layout.</summary>
 public readonly record struct VkTextureAllocation(VkImage Image, VkDeviceMemory Memory, VkFormat Format);
 
-/// <summary>A single graphics and compute queue with synchronous submissions and coherent mapped transfers.</summary>
+/// <summary>A single ordered graphics and compute queue with fenced submissions and coherent mapped transfers.</summary>
 public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation, VkCommandBuffer, VkTextureAllocation>
 {
     private readonly VkInstance _instance;
@@ -64,7 +64,7 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
             limits.MaxComputeWorkGroupCount[1],
             limits.MaxComputeWorkGroupCount[2]);
         _queue = Vk.GetDeviceQueue(device, family);
-        _pool = Vk.CreateCommandPool(device, family);
+        _pool = Vk.CreateCommandPool(device, family, VkCommandPoolCreateFlags.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT);
     }
 
     public static VkGraphicsDevice Create() => Create(null, out _);
@@ -114,6 +114,8 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
         var usage = default(VkBufferUsageFlags);
         if ((desc.Usage & BufferUsage.Storage) != 0)
             usage |= VkBufferUsageFlags.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        if ((desc.Usage & BufferUsage.Indirect) != 0)
+            usage |= VkBufferUsageFlags.VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
         if ((desc.Usage & BufferUsage.CopySrc) != 0)
             usage |= VkBufferUsageFlags.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
         if ((desc.Usage & BufferUsage.CopyDst) != 0)
@@ -227,6 +229,8 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
 
     protected override void UploadCore(VkBufferAllocation buffer, ulong byteOffset, scoped ReadOnlySpan<byte> data)
     {
+        // A host write is outside the queue and must not race an earlier device read.
+        Drain();
         var mapped = Vk.MapMemory<byte>(Device, buffer.Memory, data.Length, byteOffset);
         try {
             data.CopyTo(mapped);
@@ -250,20 +254,8 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
         return ValueTask.CompletedTask;
     }
 
-    protected override VkCommandBuffer BeginCore()
-    {
-        var commands = Vk.AllocateCommandBuffer(Device, _pool);
-        try {
-            Vk.BeginCommandBuffer(commands, VkCommandBufferUsageFlags.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
-            return commands;
-        }
-        catch {
-            EndCore(commands);
-            throw;
-        }
-    }
-
     // The binder may begin a render pass. Synchronize before entering it.
+    // ALL_COMMANDS and MEMORY_READ also cover indirect reads of shader-written grids.
     protected override void PrepareCore(VkCommandBuffer commands)
         => Synchronize(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
             VkAccessFlags.VK_ACCESS_MEMORY_READ_BIT | VkAccessFlags.VK_ACCESS_MEMORY_WRITE_BIT);
@@ -276,6 +268,16 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
             DstAccessMask = access
         };
         Vk.PipelineBarrier(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stages, [barrier]);
+    }
+
+    protected override void UploadCore(VkCommandBuffer commands, VkBufferAllocation destination,
+        ulong byteOffset, scoped ReadOnlySpan<byte> data)
+    {
+        // The frame fence protects staging. Order the overwrite after earlier GPU reads.
+        // PrepareCore on the next dispatch/draw/copy makes transfer writes visible.
+        var source = Recording.Bindings.Stage(data);
+        Synchronize(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_TRANSFER_BIT, VkAccessFlags.VK_ACCESS_TRANSFER_WRITE_BIT);
+        Vk.CopyBuffer(commands, source.Buffer, destination.Buffer, source.Range, source.Offset, byteOffset);
     }
 
     protected override void CopyCore(
@@ -294,12 +296,15 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
     protected override void DispatchCore(VkCommandBuffer commands, Grid groups)
         => Vk.Dispatch(commands, groups);
 
+    protected override void DispatchIndirectCore(VkCommandBuffer commands, VkBufferAllocation groups, ulong byteOffset)
+        => Vk.DispatchIndirect(commands, groups.Buffer, byteOffset);
+
     protected override void DrawCore(VkCommandBuffer commands, DrawRange draw)
         => Vk.Draw(commands, draw.VertexCount, draw.InstanceCount, draw.FirstVertex, draw.FirstInstance);
 
     protected override void DisposeCore()
     {
-        if (_completion != default) Vk.DestroyFence(Device, _completion);
+        foreach (var frame in _frames) frame?.Dispose();
         Vk.DestroyCommandPool(Device, _pool);
         Vk.DestroyDevice(Device);
         Vk.DestroyInstance(_instance);

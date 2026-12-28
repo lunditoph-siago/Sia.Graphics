@@ -19,6 +19,10 @@ public interface IComputeCommands
 {
     public void Dispatch<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Grid groups)
         where TArgs : struct, IBindings<BufferId, TextureId>;
+
+    public void DispatchIndirect<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Slice<BufferId, uint> groups)
+        where TArgs : struct, IBindings<BufferId, TextureId>
+        => throw new NotSupportedException("Indirect compute dispatch is unavailable.");
 }
 
 public static class ComputeExtensions
@@ -43,6 +47,27 @@ public static class ComputeExtensions
         Grid groups)
         where TArgs : struct, IBindings<BufferId, TextureId>
         => batch.Compute(new DispatchJob<TArgs>(pipeline, args, groups));
+
+    /// <summary>
+    /// Read exactly three workgroup counts (X, Y, Z) at execution. The producer
+    /// must keep each count within the device limits. A zero axis skips all work.
+    /// The indirect buffer cannot also be bound as storage in this dispatch.
+    /// </summary>
+    public static void DispatchIndirect<TArgs>(this IComputeBatch batch, ComputePipeline<TArgs> pipeline,
+        in TArgs args, Slice<BufferId, uint> groups)
+        where TArgs : struct, IBindings<BufferId, TextureId>
+        => batch.Compute(new IndirectJob<TArgs>(pipeline, args, groups));
+
+    private readonly record struct IndirectJob<TArgs>(
+        ComputePipeline<TArgs> Pipeline,
+        TArgs Args,
+        Slice<BufferId, uint> Groups) : IComputeJob
+        where TArgs : struct, IBindings<BufferId, TextureId>
+    {
+        public void Record<TCommands>(scoped ref TCommands commands)
+            where TCommands : IComputeCommands, allows ref struct
+            => commands.DispatchIndirect(Pipeline, Args, Groups);
+    }
 
     private readonly record struct DispatchJob<TArgs>(
         ComputePipeline<TArgs> Pipeline,

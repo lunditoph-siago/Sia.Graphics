@@ -6,63 +6,95 @@ namespace Sia.Vulkan;
 
 public sealed partial class VkGraphicsDevice
 {
-    // One descriptor set snapshot per draw/dispatch. The batch retains it through queue completion.
+    // Resources that borrow an image are scoped to one recording. The rest are device-owned.
     private sealed unsafe class Bindings(VkGraphicsDevice device) : IDisposable
     {
-        private readonly List<VkBufferAllocation> _constants = [];
-        private readonly List<VkImageView> _views = [];
-        private readonly List<VkSampler> _samplers = [];
-        private VkDescriptorPool _pool;
-        private VkRenderPass _pass;
-        private VkFramebuffer _framebuffer;
+        private readonly List<(VkBufferAllocation Allocation, nint Data, uint Capacity)> _uploads = [];
+        private readonly Dictionary<TextureView<TextureId>, VkImageView> _views = [];
+        private readonly Dictionary<SamplerDesc, VkSampler> _samplers = [];
+        private readonly Dictionary<(VkFormat, LoadOp, StoreOp), VkRenderPass> _passes = [];
+        private readonly Dictionary<(VkImageView, VkRenderPass), VkFramebuffer> _framebuffers = [];
+        private int _page;
+        private uint _offset;
 
-        public VkDescriptorSet[] AllocateSets(ReadOnlySpan<VkDescriptorSetLayout> layouts, ReadOnlySpan<VkDescriptorPoolSize> sizes)
+        public VkDescriptorBufferInfo Stage(ReadOnlySpan<byte> bytes)
         {
-            _pool = Vk.CreateDescriptorPool(device.Device, (uint)layouts.Length, sizes);
-            var sets = new VkDescriptorSet[layouts.Length];
-            for (var i = 0; i < layouts.Length; i++)
-                sets[i] = Vk.AllocateDescriptorSet(device.Device, _pool, layouts[i]);
-            return sets;
+            var alignment = Math.Max(4u, device.Limits.UniformAlignment);
+            var start = (_offset + alignment - 1) & ~(alignment - 1);
+            while (_page < _uploads.Count && start + bytes.Length > _uploads[_page].Capacity) {
+                _page++;
+                start = 0;
+            }
+            if (_page == _uploads.Count) {
+                var capacity = Math.Max(64 * 1024, bytes.Length);
+                _uploads.EnsureCapacity(_page + 1);
+                var page = device.AllocateBuffer((ulong)capacity, VkBufferUsageFlags.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT
+                    | VkBufferUsageFlags.VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+                try {
+                    // Coherent native memory stays mapped until the page is destroyed.
+                    fixed (byte* data = Vk.MapMemory<byte>(device.Device, page.Memory, capacity))
+                        _uploads.Add((page, (nint)data, (uint)capacity));
+                }
+                catch {
+                    device.DestroyBufferCore(page);
+                    throw;
+                }
+            }
+            var (allocation, mapped, _) = _uploads[_page];
+            bytes.CopyTo(new Span<byte>((byte*)mapped + start, bytes.Length));
+            _offset = start + (uint)bytes.Length;
+            return new() { Buffer = allocation.Buffer, Offset = start, Range = (ulong)bytes.Length };
         }
 
-        public void Write(VkCommandBuffer commands, VkDescriptorSet set, in PhysicalBinding binding, in BoundResource value)
+        public void Write(VkCommandBuffer commands, ReadOnlySpan<VkDescriptorSet> sets,
+            ReadOnlySpan<PhysicalBinding> bindings, ReadOnlySpan<BoundResource> resources)
         {
-            VkDescriptorBufferInfo buffer = default;
-            VkDescriptorImageInfo image = default;
-            var write = new VkWriteDescriptorSet {
-                SType = VkStructureType.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                DstSet = set,
-                DstBinding = binding.Index,
-                DescriptorCount = 1,
-                DescriptorType = DescriptorType(binding.Kind)
-            };
-            switch (binding.Kind) {
-                case BindingKind.StorageBuffer:
-                    buffer.Buffer = device.GetBuffer(value.Buffer.Id).Buffer;
-                    buffer.Offset = value.Buffer.First;
-                    buffer.Range = value.Buffer.Length;
-                    write.BufferInfo = &buffer;
-                    break;
-                case BindingKind.UniformBuffer:
-                    var constants = device.AllocateBuffer((ulong)value.Constants.Length,
-                        VkBufferUsageFlags.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-                    _constants.Add(constants);
-                    device.UploadCore(constants, 0, value.Constants.Span);
-                    buffer.Buffer = constants.Buffer;
-                    buffer.Range = (ulong)value.Constants.Length;
-                    write.BufferInfo = &buffer;
-                    break;
-                case BindingKind.Texture2D:
-                    image.ImageView = View(commands, value.Texture);
-                    image.ImageLayout = VkImageLayout.VK_IMAGE_LAYOUT_GENERAL;
-                    write.ImageInfo = &image;
-                    break;
-                case BindingKind.Sampler:
-                    image.Sampler = Sampler(value.Sampler);
-                    write.ImageInfo = &image;
-                    break;
+            // Batch native updates while bounding stack usage independently of device limits.
+            var capacity = Math.Min(32, resources.Length);
+            var buffers = stackalloc VkDescriptorBufferInfo[capacity];
+            var images = stackalloc VkDescriptorImageInfo[capacity];
+            Span<VkWriteDescriptorSet> writes = stackalloc VkWriteDescriptorSet[capacity];
+            for (var first = 0; first < resources.Length; first += capacity) {
+                var count = Math.Min(capacity, resources.Length - first);
+                for (var i = 0; i < count; i++) {
+                    ref readonly var value = ref resources[first + i];
+                    ref readonly var binding = ref bindings[first + i];
+                    var write = new VkWriteDescriptorSet {
+                        SType = VkStructureType.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                        DstSet = sets[(int)binding.Group],
+                        DstBinding = binding.Index,
+                        DescriptorCount = 1,
+                        DescriptorType = DescriptorType(binding.Kind)
+                    };
+                    switch (binding.Kind) {
+                        case BindingKind.StorageBuffer:
+                            buffers[i] = new() {
+                                Buffer = device.GetBuffer(value.Buffer.Id).Buffer,
+                                Offset = value.Buffer.First,
+                                Range = value.Buffer.Length
+                            };
+                            write.BufferInfo = &buffers[i];
+                            break;
+                        case BindingKind.UniformBuffer:
+                            buffers[i] = Stage(value.Constants.Span);
+                            write.BufferInfo = &buffers[i];
+                            break;
+                        case BindingKind.Texture2D:
+                            images[i] = new() {
+                                ImageView = View(commands, value.Texture),
+                                ImageLayout = VkImageLayout.VK_IMAGE_LAYOUT_GENERAL
+                            };
+                            write.ImageInfo = &images[i];
+                            break;
+                        case BindingKind.Sampler:
+                            images[i] = new() { Sampler = Sampler(value.Sampler) };
+                            write.ImageInfo = &images[i];
+                            break;
+                    }
+                    writes[i] = write;
+                }
+                Vk.UpdateDescriptorSets(device.Device, writes[..count]);
             }
-            Vk.UpdateDescriptorSets(device.Device, [write]);
         }
 
         private VkSampler Sampler(in SamplerDesc desc)
@@ -70,6 +102,7 @@ public sealed partial class VkGraphicsDevice
             static VkSamplerAddressMode Address(AddressMode mode) => mode == AddressMode.Repeat
                 ? VkSamplerAddressMode.VK_SAMPLER_ADDRESS_MODE_REPEAT
                 : VkSamplerAddressMode.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            if (_samplers.TryGetValue(desc, out var cached)) return cached;
             var filter = desc.Filter == Filter.Linear ? VkFilter.VK_FILTER_LINEAR : VkFilter.VK_FILTER_NEAREST;
             var sampler = Vk.CreateSampler(device.Device, new VkSamplerCreateInfo {
                 SType = VkStructureType.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -82,12 +115,13 @@ public sealed partial class VkGraphicsDevice
                 AddressModeW = VkSamplerAddressMode.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
                 MaxLod = 1000
             });
-            _samplers.Add(sampler);
+            _samplers.Add(desc, sampler);
             return sampler;
         }
 
         private VkImageView View(VkCommandBuffer commands, TextureView<TextureId> view)
         {
+            if (_views.TryGetValue(view, out var cached)) return cached;
             var texture = device.GetTexture(view.Id);
             var range = new VkImageSubresourceRange {
                 AspectMask = view.Range.Aspect == Aspect.Color ? VkImageAspectFlags.VK_IMAGE_ASPECT_COLOR_BIT
@@ -104,7 +138,7 @@ public sealed partial class VkGraphicsDevice
                 ViewType = VkImageViewType.VK_IMAGE_VIEW_TYPE_2D,
                 SubresourceRange = range
             });
-            _views.Add(handle);
+            _views.Add(view, handle);
 
             // Transition the whole image once. Aborting a command buffer must not publish the transition.
             if (!device._initializedImages.Contains(texture.Image) && device._pendingImages.Add(texture.Image)) {
@@ -136,16 +170,24 @@ public sealed partial class VkGraphicsDevice
             if (width > device._limits.MaxFramebufferWidth || height > device._limits.MaxFramebufferHeight)
                 throw new NotSupportedException("The selected render target exceeds the Vulkan framebuffer limits.");
             var view = View(commands, target.Color);
-            _pass = device.CreateRenderPass(ImageFormat(desc.Format), target.Load, target.Store);
-            _framebuffer = Vk.CreateFramebuffer(device.Device, new VkFramebufferCreateInfo {
-                SType = VkStructureType.VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-                RenderPass = _pass,
-                AttachmentCount = 1,
-                Attachments = &view,
-                Width = width,
-                Height = height,
-                Layers = 1
-            });
+            var format = ImageFormat(desc.Format);
+            var key = (format, target.Load, target.Store);
+            if (!_passes.TryGetValue(key, out var pass)) {
+                pass = device.CreateRenderPass(format, target.Load, target.Store);
+                _passes.Add(key, pass);
+            }
+            if (!_framebuffers.TryGetValue((view, pass), out var framebuffer)) {
+                framebuffer = Vk.CreateFramebuffer(device.Device, new VkFramebufferCreateInfo {
+                    SType = VkStructureType.VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+                    RenderPass = pass,
+                    AttachmentCount = 1,
+                    Attachments = &view,
+                    Width = width,
+                    Height = height,
+                    Layers = 1
+                });
+                _framebuffers.Add((view, pass), framebuffer);
+            }
             var area = new VkRect2D { Extent = new() { Width = width, Height = height } };
             var clear = new VkClearValue();
             clear.Color.Float32[0] = target.ClearColor.X;
@@ -154,8 +196,8 @@ public sealed partial class VkGraphicsDevice
             clear.Color.Float32[3] = target.ClearColor.W;
             Vk.BeginRenderPass(commands, new VkRenderPassBeginInfo {
                 SType = VkStructureType.VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-                RenderPass = _pass,
-                Framebuffer = _framebuffer,
+                RenderPass = pass,
+                Framebuffer = framebuffer,
                 RenderArea = area,
                 ClearValueCount = 1,
                 ClearValues = &clear
@@ -164,14 +206,25 @@ public sealed partial class VkGraphicsDevice
             Vk.SetScissor(commands, area);
         }
 
+        public void Reset()
+        {
+            foreach (var framebuffer in _framebuffers.Values) Vk.DestroyFramebuffer(device.Device, framebuffer);
+            _framebuffers.Clear();
+            foreach (var view in _views.Values) Vk.DestroyImageView(device.Device, view);
+            _views.Clear();
+            _page = 0;
+            _offset = 0;
+        }
+
         public void Dispose()
         {
-            if (_framebuffer != default) Vk.DestroyFramebuffer(device.Device, _framebuffer);
-            if (_pass != default) Vk.DestroyRenderPass(device.Device, _pass);
-            if (_pool != default) Vk.DestroyDescriptorPool(device.Device, _pool);
-            foreach (var view in _views) Vk.DestroyImageView(device.Device, view);
-            foreach (var sampler in _samplers) Vk.DestroySampler(device.Device, sampler);
-            foreach (var buffer in _constants) device.DestroyBufferCore(buffer);
+            Reset();
+            foreach (var pass in _passes.Values) Vk.DestroyRenderPass(device.Device, pass);
+            foreach (var sampler in _samplers.Values) Vk.DestroySampler(device.Device, sampler);
+            foreach (var page in _uploads) {
+                Vk.UnmapMemory(device.Device, page.Allocation.Memory);
+                device.DestroyBufferCore(page.Allocation);
+            }
         }
     }
 }

@@ -9,7 +9,8 @@ public enum BufferUsage
     Storage = 1,
     CopySrc = 2,
     CopyDst = 4,
-    Readback = 8
+    Readback = 8,
+    Indirect = 16
 }
 
 public readonly record struct BufferId(DeviceId Device, int Slot, uint Generation);

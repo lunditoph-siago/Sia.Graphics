@@ -12,6 +12,7 @@ public sealed partial class Dx12GraphicsDevice
         private readonly Resource?[] _buffers = new Resource?[k_FrameCount];
         private ComPtr<IDXGISwapChain3>? _chain;
         private PixelSize _size;
+        private uint _tearingFlag;
         private bool _occluded;
 
         protected override FrameStatus AcquireCore(PixelSize size, out Resource texture, out PixelSize actual)
@@ -25,6 +26,8 @@ public sealed partial class Dx12GraphicsDevice
             try {
                 if (_chain == null) {
                     using var factory = Dx12.CreateFactory();
+                    _tearingFlag = PresentMode == PresentMode.Immediate && Dx12.SupportsTearing(factory)
+                        ? (uint)DXGI_SWAP_CHAIN_FLAG.DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u;
                     var desc = new DXGI_SWAP_CHAIN_DESC1 {
                         Width = size.Width,
                         Height = size.Height,
@@ -33,7 +36,8 @@ public sealed partial class Dx12GraphicsDevice
                         BufferUsage = 0x20, // DXGI_USAGE_RENDER_TARGET_OUTPUT
                         BufferCount = k_FrameCount,
                         SwapEffect = DXGI_SWAP_EFFECT.DXGI_SWAP_EFFECT_FLIP_DISCARD,
-                        AlphaMode = DXGI_ALPHA_MODE.DXGI_ALPHA_MODE_IGNORE
+                        AlphaMode = DXGI_ALPHA_MODE.DXGI_ALPHA_MODE_IGNORE,
+                        Flags = _tearingFlag
                     };
                     var chain = Dx12.CreateSwapChainForHwnd(factory, _device._queue, window, desc);
                     try {
@@ -49,7 +53,7 @@ public sealed partial class Dx12GraphicsDevice
                 else if (size != _size) {
                     _device.DrainPresentation();
                     ReleaseBuffers();
-                    Dx12.ResizeBuffers(_chain, size.Width, size.Height);
+                    Dx12.ResizeBuffers(_chain, size.Width, size.Height, flags: _tearingFlag);
                     _size = size;
                 }
 
@@ -73,7 +77,9 @@ public sealed partial class Dx12GraphicsDevice
         {
             if (IsWindow(window) == 0) return FrameStatus.SurfaceLost;
             try {
-                return Status(Dx12.Present(_chain!, PresentMode == PresentMode.Fifo ? 1u : 0u));
+                const uint allowTearing = 0x200; // DXGI_PRESENT_ALLOW_TEARING
+                return Status(Dx12.Present(_chain!, PresentMode == PresentMode.Fifo ? 1u : 0u,
+                    _tearingFlag != 0 ? allowTearing : 0u));
             }
             catch (Exception error) when (TryMapError(error, out var status)) {
                 return status;

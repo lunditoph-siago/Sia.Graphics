@@ -22,17 +22,10 @@ public sealed partial class Dx12GraphicsDevice
         var texture = GetTexture(target.Color.Id);
         var range = target.Color.Range;
         var subresource = range.FirstLayer * GetTextureDesc(target.Color.Id).Mips + range.FirstMip;
-        var allocation = new Descriptors(this);
-        try {
-            Dx12.Transition(commands, texture, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET, subresource);
-            allocation.BeginRender(commands, target);
-            Dx12.Transition(commands, texture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON, subresource);
-            return allocation;
-        }
-        catch {
-            allocation.Dispose();
-            throw;
-        }
+        Dx12.Transition(commands, texture, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET, subresource);
+        _recording!.BeginRender(commands, target);
+        Dx12.Transition(commands, texture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON, subresource);
+        return null;
     }
 
     protected override NativePipeline CreateComputeCore(ShaderArtifact shader)
@@ -151,7 +144,7 @@ public sealed partial class Dx12GraphicsDevice
 
         public override IDisposable? Bind(Commands commands, ReadOnlySpan<BoundResource> resources, RenderTarget? target)
         {
-            var allocation = new Descriptors(_device);
+            var recording = _device._recording!;
             try {
                 Dx12.SetPipelineState(commands, _state);
                 if (target is { } draw) {
@@ -163,18 +156,17 @@ public sealed partial class Dx12GraphicsDevice
                 }
                 else Dx12.SetComputeRootSignature(commands, _signature);
 
-                allocation.Bind(commands, resources, target.HasValue, _views, _samplers, _states);
+                recording.Bind(commands, resources, target.HasValue, _views, _samplers, _states);
                 foreach (var (key, state) in _states)
                     Dx12.Transition(commands, key.Resource, D3D12_RESOURCE_STATE_COMMON, state, key.Subresource);
                 if (target is { } render) {
-                    allocation.BeginRender(commands, render);
+                    recording.BeginRender(commands, render);
                     _device._portableDraw = true;
                 }
-                return allocation;
+                return null;
             }
             catch {
                 _states.Clear();
-                allocation.Dispose();
                 throw;
             }
         }

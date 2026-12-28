@@ -30,15 +30,20 @@
     <WriteLinesToFile File="$(_SiaShaderOutput)/Selection.cache" Lines="$(_SiaShaderSelection)"
                       Overwrite="true" WriteOnlyWhenDifferent="true" />
     <ItemGroup>
-      <FileWrites Include="$(_SiaShaderOutput)/Selection.cache;$(_SiaShaderOutput)/Shaders.g.cs" />
+      <_SiaShaderDependencies Include="@(_SiaShaderTool->'%(RootDir)%(Directory)Sia.Shader.dll')" />
+      <_SiaShaderDependencies Include="@(_SiaShaderTool->'%(RootDir)%(Directory)dxc.exe');
+                                      @(_SiaShaderTool->'%(RootDir)%(Directory)dxcompiler.dll');
+                                      @(_SiaShaderTool->'%(RootDir)%(Directory)dxil.dll')"
+                              Condition="$([MSBuild]::IsOSPlatform('Windows')) and $(SiaShaderTargets.ToLowerInvariant().Contains('dxil'))" />
+      <FileWrites Include="$(_SiaShaderOutput)/Selection.cache;$(_SiaShaderOutput)/Shaders.cache;$(_SiaShaderOutput)/Shaders.g.cs" />
     </ItemGroup>
   </Target>
   <Target Name="CompileSiaShaders" BeforeTargets="CoreCompile" DependsOnTargets="ResolveProjectReferences;_PrepareSiaShaderSelection"
           Condition="'$(DesignTimeBuild)' != 'true'"
           Inputs="@(_SiaShaderAssembly);@(_SiaShaderAssembly->'%(RootDir)%(Directory)Sia.Shader.dll');
                   @(_SiaShaderTool);@(_SiaShaderTool->'%(RootDir)%(Directory)Sia.Shader.Compiler.dll');
-                  $(MSBuildAllProjects);$(MSBuildThisFileFullPath);$(_SiaShaderOutput)/Selection.cache"
-          Outputs="$(_SiaShaderOutput)/Shaders.g.cs">
+                  @(_SiaShaderDependencies);$(MSBuildAllProjects);$(MSBuildThisFileFullPath);$(_SiaShaderOutput)/Selection.cache"
+          Outputs="$(_SiaShaderOutput)/Shaders.cache;$(_SiaShaderOutput)/Shaders.g.cs">
     <Exec Command="&quot;$(_SiaShaderHost)&quot; &quot;@(_SiaShaderTool)&quot; --assembly &quot;@(_SiaShaderAssembly)&quot; --targets &quot;$(SiaShaderTargets)&quot; --output &quot;$(_SiaShaderOutput)&quot; $(_SiaShaderGraph) $(_SiaShaderSelection)" />
   </Target>
 </Project>

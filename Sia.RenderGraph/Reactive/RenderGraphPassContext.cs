@@ -63,6 +63,18 @@ public readonly ref struct RenderGraphPassContext
         _bindings.CommitWrites();
     }
 
+    public void DispatchIndirect<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Slice<BufferId, uint> groups)
+        where TArgs : struct, IBindings<BufferId, TextureId>
+    {
+        if (Pass.Kind != RenderGraphPassKind.Compute || !_batch.TryCompute(out var compute, _bindings))
+            throw new InvalidOperationException("Dispatch requires a compute pass.");
+        _bindings.BeginCommand();
+        _bindings.CheckBuffer(groups.AsBytes(), Access.Read, RenderGraphBufferUsage.Indirect);
+        compute.DispatchIndirect(pipeline, in args, groups);
+        // A zero grid is legal. An indirect write cannot establish initialization
+        // of a previously unwritten range for a subsequent read.
+    }
+
     public void Draw<TArgs>(in RenderTarget target, RenderPipeline<TArgs> pipeline, in TArgs args, DrawRange draw)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {

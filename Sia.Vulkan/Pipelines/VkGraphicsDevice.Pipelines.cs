@@ -7,18 +7,11 @@ namespace Sia.Vulkan;
 
 public sealed partial class VkGraphicsDevice
 {
-    protected override IDisposable RenderEmptyCore(VkCommandBuffer commands, in RenderTarget target)
+    protected override IDisposable? RenderEmptyCore(VkCommandBuffer commands, in RenderTarget target)
     {
-        var bindings = new Bindings(this);
-        try {
-            bindings.BeginRenderPass(commands, target);
-            Vk.EndRenderPass(commands);
-            return bindings;
-        }
-        catch {
-            bindings.Dispose();
-            throw;
-        }
+        Recording.Bindings.BeginRenderPass(commands, target);
+        Vk.EndRenderPass(commands);
+        return null;
     }
 
     protected override ShaderTarget Target => ShaderTarget.SpirV;
@@ -52,6 +45,10 @@ public sealed partial class VkGraphicsDevice
         private readonly ReadOnlyMemory<PhysicalBinding> _bindings;
         private readonly VkDescriptorSetLayout[] _sets;
         private readonly VkDescriptorPoolSize[] _sizes;
+        private const int k_SnapshotsPerPool = 8;
+        private readonly List<(VkDescriptorPool Pool, VkDescriptorSet[] Sets)> _pools = [];
+        private ulong _serial;
+        private int _snapshot;
         private readonly VkPipelineLayout _layout;
         private readonly VkPipeline _pipeline;
 
@@ -128,7 +125,9 @@ public sealed partial class VkGraphicsDevice
                     || resources > limits.MaxPerStageResources)
                     throw new NotSupportedException($"Too many Vulkan descriptors for the {visibility} stage.");
             }
-            return [.. totals.Select(static item => new VkDescriptorPoolSize { Type = item.Key, DescriptorCount = item.Value })];
+            return [.. totals.Select(static item => new VkDescriptorPoolSize {
+                Type = item.Key, DescriptorCount = checked(item.Value * k_SnapshotsPerPool)
+            })];
         }
 
         private VkDescriptorSetLayout CreateSetLayout(uint group)
@@ -150,27 +149,44 @@ public sealed partial class VkGraphicsDevice
             return Vk.CreateDescriptorSetLayout(_device.Device, CollectionsMarshal.AsSpan(bindings));
         }
 
+        // Interleave descriptor snapshots by frame slot so a new recording never
+        // updates a set still referenced by another command buffer.
+        private ReadOnlySpan<VkDescriptorSet> NextSets()
+        {
+            if (_serial != _device._serial) {
+                _serial = _device._serial;
+                _snapshot = _device._slot;
+            }
+            var index = _snapshot / k_SnapshotsPerPool;
+            if (index == _pools.Count) {
+                var sets = new VkDescriptorSet[_sets.Length * k_SnapshotsPerPool];
+                var pool = Vk.CreateDescriptorPool(_device.Device, (uint)sets.Length, _sizes);
+                try {
+                    for (var i = 0; i < sets.Length; i++)
+                        sets[i] = Vk.AllocateDescriptorSet(_device.Device, pool, _sets[i % _sets.Length]);
+                    _pools.Add((pool, sets));
+                }
+                catch {
+                    Vk.DestroyDescriptorPool(_device.Device, pool);
+                    throw;
+                }
+            }
+            var offset = _snapshot % k_SnapshotsPerPool * _sets.Length;
+            _snapshot += k_FrameCount;
+            return _pools[index].Sets.AsSpan(offset, _sets.Length);
+        }
+
         public override IDisposable? Bind(VkCommandBuffer commands, ReadOnlySpan<BoundResource> resources, RenderTarget? target)
         {
             Vk.BindPipeline(commands, _point, _pipeline);
-            if (resources.IsEmpty && target == null) return null;
-            var bindings = new Bindings(_device);
-            try {
-                if (_sets.Length != 0) {
-                    var sets = bindings.AllocateSets(_sets, _sizes);
-                    for (var i = 0; i < resources.Length; i++) {
-                        ref readonly var physical = ref _bindings.Span[i];
-                        bindings.Write(commands, sets[physical.Group], physical, resources[i]);
-                    }
-                    Vk.BindDescriptorSets(commands, _point, _layout, 0, sets);
-                }
-                if (target is { } draw) bindings.BeginRenderPass(commands, draw);
-                return bindings;
+            var recording = _device.Recording.Bindings;
+            if (_sets.Length != 0) {
+                var sets = NextSets();
+                recording.Write(commands, sets, _bindings.Span, resources);
+                Vk.BindDescriptorSets(commands, _point, _layout, 0, sets);
             }
-            catch {
-                bindings.Dispose();
-                throw;
-            }
+            if (target is { } draw) recording.BeginRenderPass(commands, draw);
+            return null;
         }
 
         public override void End(VkCommandBuffer commands)
@@ -183,6 +199,7 @@ public sealed partial class VkGraphicsDevice
         {
             if (_pipeline != default) Vk.DestroyPipeline(_device.Device, _pipeline);
             if (_layout != default) Vk.DestroyPipelineLayout(_device.Device, _layout);
+            foreach (var page in _pools) Vk.DestroyDescriptorPool(_device.Device, page.Pool);
             foreach (var set in _sets)
                 if (set != default) Vk.DestroyDescriptorSetLayout(_device.Device, set);
         }

@@ -14,6 +14,7 @@ public sealed partial class WgpuGraphicsDevice
     private WgpuHandle<WGPUQueue> _queue;
     private readonly WGPULimits _limits;
     private readonly Task _lost;
+    private Task _lastSubmission = Task.CompletedTask;
 
     /// <summary>Borrowed for native pipeline creation. The graphics device owns this reference.</summary>
     public WgpuHandle<WGPUDevice> Device => _device;
@@ -117,10 +118,16 @@ public sealed partial class WgpuGraphicsDevice
         if (desc.Usage.HasFlag(BufferUsage.CopySrc)) descriptor.Usage |= WGPUBufferUsage.CopySrc;
         if (desc.Usage.HasFlag(BufferUsage.CopyDst)) descriptor.Usage |= WGPUBufferUsage.CopyDst;
         if (desc.Usage.HasFlag(BufferUsage.Readback)) descriptor.Usage |= WGPUBufferUsage.MapRead;
+        if (desc.Usage.HasFlag(BufferUsage.Indirect)) descriptor.Usage |= WGPUBufferUsage.Indirect;
         return Wgpu.CreateBuffer(_device, in descriptor);
     }
 
-    protected override void DestroyBufferCore(WgpuHandle<WGPUBuffer> buffer) => Wgpu.Release(ref buffer);
+    protected override void DestroyBufferCore(WgpuHandle<WGPUBuffer> buffer)
+    {
+        // The owner has retired after its last submission. A cached group may still reference it.
+        Wgpu.DestroyBuffer(buffer);
+        Wgpu.Release(ref buffer);
+    }
 
     protected override WgpuHandle<WGPUTexture> CreateTextureCore(in TextureDesc desc)
     {
@@ -182,6 +189,23 @@ public sealed partial class WgpuGraphicsDevice
 
     protected override void PrepareCore(WgpuGraphicsCommands commands) => commands.Binding = true;
 
+    protected override void UploadCore(WgpuGraphicsCommands commands, WgpuHandle<WGPUBuffer> destination,
+        ulong byteOffset, scoped ReadOnlySpan<byte> data)
+    {
+        // WriteBuffer runs before the batch. Record the destination copy at its exact position.
+        if (TryStage(data, out var offset)) {
+            Wgpu.CopyBuffer(commands.Encoder, _stagingBuffer, destination, (ulong)data.Length, offset, byteOffset);
+            return;
+        }
+        var upload = CreateMappedBuffer(data, WGPUBufferUsage.CopySrc);
+        try {
+            Wgpu.CopyBuffer(commands.Encoder, upload, destination, (ulong)data.Length, destinationByteOffset: byteOffset);
+        }
+        finally {
+            Wgpu.Release(ref upload);
+        }
+    }
+
     protected override void CopyCore(WgpuGraphicsCommands commands, WgpuHandle<WGPUBuffer> source,
         WgpuHandle<WGPUBuffer> destination, ulong byteCount, ulong sourceByteOffset,
         ulong destinationByteOffset, BufferUsage destinationUsage)
@@ -189,6 +213,9 @@ public sealed partial class WgpuGraphicsDevice
 
     protected override void DispatchCore(WgpuGraphicsCommands commands, Grid groups)
         => Wgpu.DispatchWorkgroups(commands.ComputePass, groups);
+
+    protected override void DispatchIndirectCore(WgpuGraphicsCommands commands, WgpuHandle<WGPUBuffer> groups, ulong byteOffset)
+        => Wgpu.DispatchWorkgroupsIndirect(commands.ComputePass, groups, byteOffset);
 
     protected override void DrawCore(WgpuGraphicsCommands commands, DrawRange draw)
         => Wgpu.Draw(commands.RenderPass, draw.VertexCount, draw.InstanceCount, draw.FirstVertex, draw.FirstInstance);
@@ -205,6 +232,9 @@ public sealed partial class WgpuGraphicsDevice
     {
         var buffer = Wgpu.FinishCommandEncoder(commands.Encoder);
         try {
+            // The queue orders this snapshot after all earlier submissions using the same page.
+            if (_stagingSize != 0)
+                Wgpu.WriteBuffer<byte>(_queue, _stagingBuffer, _stagingData.AsSpan(0, _stagingSize));
             Wgpu.Submit(_queue, buffer);
         }
         finally {
@@ -212,13 +242,17 @@ public sealed partial class WgpuGraphicsDevice
         }
     }
 
-    protected override void EndCore(WgpuGraphicsCommands commands) => commands.Close();
+    protected override void EndCore(WgpuGraphicsCommands commands)
+    {
+        _stagingSize = 0;
+        commands.Close();
+    }
 
     protected override Task CompletionCore()
     {
         var completion = Wgpu.OnSubmittedWorkDoneAsync(_queue);
         PollCore();
-        return completion;
+        return _lastSubmission = completion;
     }
 
     // Keep Dawn event processing on the serialized device stream. A background pump
@@ -243,6 +277,7 @@ public sealed partial class WgpuGraphicsDevice
 
     protected override void DisposeCore()
     {
+        Wgpu.Release(ref _stagingBuffer);
         Wgpu.Release(ref _queue);
         Wgpu.Release(ref _device);
         Wgpu.Release(ref _adapter);

@@ -74,7 +74,7 @@ internal static class SdkHeaders
         typedef struct { long long QuadPart; } LARGE_INTEGER;
 
         #include "Unknwn.h"
-        #include "dxgi1_4.h"
+        #include "dxgi1_5.h"
         #include "d3d12.h"
         enum SiaSdk { SiaSdkVersion = D3D12_SDK_VERSION };
         """;

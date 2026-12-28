@@ -2,6 +2,19 @@ namespace Sia.D3D12;
 
 public static unsafe partial class Dx12
 {
+    internal static bool SupportsTearing(ComPtr<IDXGIFactory4> factory)
+    {
+        using var source = factory.Borrow();
+        var iid = IDXGIFactory5.Iid;
+        void* result;
+        if (((IUnknown*)source.Pointer)->QueryInterface(&iid, &result) < 0) return false;
+        using var owner = ComPtr<IDXGIFactory5>.Attach((IDXGIFactory5*)result);
+        using var query = owner.Borrow();
+        var supported = 0;
+        return query.Pointer->CheckFeatureSupport(DXGI_FEATURE.DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+            &supported, sizeof(int)) >= 0 && supported != 0;
+    }
+
     public static void MakeWindowAssociation(ComPtr<IDXGIFactory4> factory, nint window, uint flags)
     {
         using var source = factory.Borrow();

@@ -6,19 +6,27 @@ using Target = Sia.Shader.Artifacts.ShaderTarget;
 
 namespace Sia.Shader.Compiler.Tool;
 
-internal sealed class ShaderCatalogWriter
+internal sealed class ShaderCatalogWriter(bool graph)
 {
     private readonly StringBuilder _entries = new();
     private readonly StringBuilder _arguments = new();
-    private bool _graph;
 
-    public void Add(string name, PortableProgram program, List<string> stages, bool graph)
+    internal readonly record struct Fragment(string Declaration, string Arguments);
+
+    public void Add(Fragment fragment)
     {
-        _graph = graph;
+        _entries.Append(fragment.Declaration);
+        _arguments.Append(fragment.Arguments);
+    }
+
+    public Fragment Write(string name, PortableProgram program, List<string> stages)
+    {
         var kind = stages.Count == 1 ? "Compute" : "Render";
-        _entries.AppendLine($"    public static {kind}Program<{name}Args> @{name} {{ get; }} = new(");
-        _entries.AppendLine("        " + string.Join(",\n        ", stages) + ");");
-        ArgumentWriter.Write(_arguments, name, program, graph);
+        var declaration = $"    public static {kind}Program<{name}Args> @{name} {{ get; }} = new(" + Environment.NewLine
+            + "        " + string.Join(",\n        ", stages) + ");" + Environment.NewLine;
+        var arguments = new StringBuilder();
+        ArgumentWriter.Write(arguments, name, program, graph);
+        return new(declaration, arguments.ToString());
     }
 
     internal static string Artifact(string name, ShaderEntry entry, Target target, byte[] code, PhysicalBinding[] map)
@@ -39,7 +47,7 @@ internal sealed class ShaderCatalogWriter
         using Sia.Shader;
         using Sia.Shader.Artifacts;
         using Sia.Shader.Layout;
-        {{(_graph ? "using Sia.Graphics.Reactive;" : "")}}
+        {{(graph ? "using Sia.Graphics.Reactive;" : "")}}
 
         public static class Shaders
         {

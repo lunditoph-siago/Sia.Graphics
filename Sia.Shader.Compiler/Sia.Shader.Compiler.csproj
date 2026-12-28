@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Sia.Shader.Compiler.Tool" />
     <ProjectReference Include="../Sia.Shader/Sia.Shader.csproj" />
   </ItemGroup>
 </Project>

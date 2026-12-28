@@ -11,56 +11,96 @@ namespace Sia.D3D12;
 
 public sealed partial class Dx12GraphicsDevice
 {
-    // Nothing in these heaps may be overwritten while an earlier draw or dispatch is in flight.
-    private sealed unsafe class Descriptors(Dx12GraphicsDevice device) : IDisposable
+    private sealed unsafe partial class Submission
     {
-        private readonly List<IDisposable> _owned = [];
+        private readonly List<Resource> _owned = [];
+        private readonly HeapPages _views = new(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1024);
+        private readonly HeapPages _samplers = new(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 64);
+        private readonly HeapPages _targets = new(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 32);
 
-        private T Own<T>(T value) where T : IDisposable
+        private Resource Own(Resource value)
         {
             _owned.Add(value);
             return value;
         }
 
-        private Heap CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE type, int count) =>
-            Own(Dx12.CreateDescriptorHeap(device.Device, new() {
-                Type = type,
-                NumDescriptors = (uint)count,
-                Flags = type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV
-                    ? 0 : D3D12_DESCRIPTOR_HEAP_FLAGS.D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
-            }));
+        private readonly record struct Table(Heap Heap, D3D12_CPU_DESCRIPTOR_HANDLE Cpu, D3D12_GPU_DESCRIPTOR_HANDLE Gpu);
+
+        private sealed class HeapPages(D3D12_DESCRIPTOR_HEAP_TYPE type, int capacity) : IDisposable
+        {
+            private readonly List<(Table Start, int Count)> _pages = [];
+            private int _page;
+            private int _offset;
+            public uint Stride { get; private set; }
+
+            public Table Allocate(ComPtr<ID3D12Device> device, int count)
+            {
+                if (count == 0) return default;
+                // A root table must fit in one heap. Keep spilled heaps alive for earlier commands.
+                while (_page < _pages.Count && count > _pages[_page].Count - _offset) {
+                    _page++;
+                    _offset = 0;
+                }
+                if (_page == _pages.Count) {
+                    var size = Math.Max(capacity, count);
+                    Stride = Dx12.GetDescriptorHandleIncrementSize(device, type);
+                    var heap = Dx12.CreateDescriptorHeap(device, new() {
+                        Type = type,
+                        NumDescriptors = (uint)size,
+                        Flags = type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV
+                            ? 0 : D3D12_DESCRIPTOR_HEAP_FLAGS.D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
+                    });
+                    using var lease = heap.Borrow();
+                    D3D12_CPU_DESCRIPTOR_HANDLE cpu;
+                    D3D12_GPU_DESCRIPTOR_HANDLE gpu = default;
+                    lease.Pointer->GetCPUDescriptorHandleForHeapStart(&cpu);
+                    if (type != D3D12_DESCRIPTOR_HEAP_TYPE_RTV)
+                        lease.Pointer->GetGPUDescriptorHandleForHeapStart(&gpu);
+                    _pages.Add((new Table(heap, cpu, gpu), size));
+                }
+                var (handle, view, start) = _pages[_page].Start;
+                view.ptr += (uint)_offset * Stride;
+                start.ptr += (uint)_offset * Stride;
+                _offset += count;
+                return new(handle, view, start);
+            }
+
+            public void Reset() => _page = _offset = 0;
+
+            public void Dispose()
+            {
+                foreach (var page in _pages) page.Start.Heap.Dispose();
+            }
+        }
 
         public void Bind(Commands commands, ReadOnlySpan<BoundResource> resources, bool render, int views, int samplers,
             Dictionary<(Resource, uint), D3D12_RESOURCE_STATES> states)
         {
             if (resources.IsEmpty) return;
-            using var source = device.Device.Borrow();
+            using var source = _device.Device.Borrow();
             using var list = commands.Borrow();
-            using var viewHeap = views == 0 ? default : CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, views).Borrow();
-            using var samplerHeap = samplers == 0 ? default : CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, samplers).Borrow();
+            var viewTable = _views.Allocate(_device.Device, views);
+            var samplerTable = _samplers.Allocate(_device.Device, samplers);
+            using var viewHeap = views == 0 ? default : viewTable.Heap.Borrow();
+            using var samplerHeap = samplers == 0 ? default : samplerTable.Heap.Borrow();
             var heaps = stackalloc ID3D12DescriptorHeap*[2];
             uint count = 0;
             if (views > 0) heaps[count++] = viewHeap.Pointer;
             if (samplers > 0) heaps[count++] = samplerHeap.Pointer;
             list.Pointer->SetDescriptorHeaps(count, heaps);
             for (uint index = 0; index < count; index++) {
-                D3D12_GPU_DESCRIPTOR_HANDLE start;
-                heaps[index]->GetGPUDescriptorHandleForHeapStart(&start);
+                var start = index == 0 && views > 0 ? viewTable.Gpu : samplerTable.Gpu;
                 if (render) list.Pointer->SetGraphicsRootDescriptorTable(index + 1, start);
                 else list.Pointer->SetComputeRootDescriptorTable(index, start);
             }
 
-            var view = default(D3D12_CPU_DESCRIPTOR_HANDLE);
-            var sampler = default(D3D12_CPU_DESCRIPTOR_HANDLE);
-            if (views > 0) viewHeap.Pointer->GetCPUDescriptorHandleForHeapStart(&view);
-            if (samplers > 0) samplerHeap.Pointer->GetCPUDescriptorHandleForHeapStart(&sampler);
-            var viewSize = source.Pointer->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-            var samplerSize = source.Pointer->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+            var view = viewTable.Cpu;
+            var sampler = samplerTable.Cpu;
 
             foreach (ref readonly var resource in resources) {
                 switch (resource.Info.Kind) {
                     case BindingKind.StorageBuffer:
-                        var buffer = device.GetBuffer(resource.Buffer.Id);
+                        var buffer = _device.GetBuffer(resource.Buffer.Id);
                         var slice = resource.Buffer;
                         if (resource.ReadAliasesWrite) {
                             buffer = CopySlice(commands, buffer, slice);
@@ -74,8 +114,8 @@ public sealed partial class Dx12GraphicsDevice
                         WriteConstants(source.Pointer, view, resource.Constants.Span);
                         break;
                     case BindingKind.Texture2D:
-                        var texture = device.GetTexture(resource.Texture.Id);
-                        var desc = device.GetTextureDesc(resource.Texture.Id);
+                        var texture = _device.GetTexture(resource.Texture.Id);
+                        var desc = _device.GetTextureDesc(resource.Texture.Id);
                         var range = resource.Texture.Range;
                         // A Texture2D SRV cannot address one slice of a texture array.
                         if (desc.Layers > 1)
@@ -86,16 +126,16 @@ public sealed partial class Dx12GraphicsDevice
                         break;
                     case BindingKind.Sampler:
                         WriteSampler(source.Pointer, sampler, resource.Sampler);
-                        sampler.ptr += samplerSize;
+                        sampler.ptr += _samplers.Stride;
                         continue;
                 }
-                view.ptr += viewSize;
+                view.ptr += _views.Stride;
             }
         }
 
         private Resource CopySlice(Commands commands, Resource source, Slice<BufferId, byte> slice)
         {
-            var copy = Own(Dx12.CreateBuffer(device.Device, slice.Length));
+            var copy = Own(Dx12.CreateBuffer(_device.Device, slice.Length));
             Dx12.Transition(commands, source, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
             Dx12.Transition(commands, copy, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
             Dx12.CopyBuffer(commands, source, copy, slice.Length, slice.First);
@@ -106,7 +146,7 @@ public sealed partial class Dx12GraphicsDevice
 
         private Resource CopyLayer(Commands commands, Resource source, TextureDesc desc, Subresources range)
         {
-            var copy = Own(device.CreateTextureCore(desc with { Layers = 1, Usage = TextureUsage.Sampled }));
+            var copy = Own(_device.CreateTextureCore(desc with { Layers = 1, Usage = TextureUsage.Sampled }));
             using var from = source.Borrow();
             using var to = copy.Borrow();
             var src = new D3D12_TEXTURE_COPY_LOCATION { pResource = from.Pointer };
@@ -150,11 +190,9 @@ public sealed partial class Dx12GraphicsDevice
 
         private void WriteConstants(ID3D12Device* source, D3D12_CPU_DESCRIPTOR_HANDLE handle, ReadOnlySpan<byte> constants)
         {
-            var size = ((uint)constants.Length + 255) & ~255u;
-            var buffer = Own(Dx12.CreateBuffer(device.Device, size, D3D12_HEAP_TYPE.D3D12_HEAP_TYPE_UPLOAD));
-            Dx12.WriteBuffer(buffer, constants);
+            var (page, offset, size) = WritePage(constants);
             var view = new D3D12_CONSTANT_BUFFER_VIEW_DESC {
-                BufferLocation = Dx12.GetGpuVirtualAddress(buffer),
+                BufferLocation = page.Address + offset,
                 SizeInBytes = size
             };
             source->CreateConstantBufferView(&view, handle);
@@ -193,8 +231,8 @@ public sealed partial class Dx12GraphicsDevice
 
         public void BeginRender(Commands commands, in RenderTarget target)
         {
-            var texture = device.GetTexture(target.Color.Id);
-            var desc = device.GetTextureDesc(target.Color.Id);
+            var texture = _device.GetTexture(target.Color.Id);
+            var desc = _device.GetTextureDesc(target.Color.Id);
             var range = target.Color.Range;
             var rtv = new D3D12_RENDER_TARGET_VIEW_DESC { Format = ViewFormat(desc.Format) };
             if (desc.Layers > 1) {
@@ -207,8 +245,8 @@ public sealed partial class Dx12GraphicsDevice
                 rtv.ViewDimension = D3D12_RTV_DIMENSION.D3D12_RTV_DIMENSION_TEXTURE2D;
                 rtv.Data.Texture2D.MipSlice = range.FirstMip;
             }
-            var view = Dx12.GetCpuDescriptorHandleForHeapStart(CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1));
-            Dx12.CreateRenderTargetView(device.Device, texture, view, rtv);
+            var view = _targets.Allocate(_device.Device, 1).Cpu;
+            Dx12.CreateRenderTargetView(_device.Device, texture, view, rtv);
             Dx12.SetRenderTargets(commands, [view]);
             var width = Math.Max(1, (int)desc.Width >> (int)range.FirstMip);
             var height = Math.Max(1, (int)desc.Height >> (int)range.FirstMip);
@@ -221,10 +259,24 @@ public sealed partial class Dx12GraphicsDevice
             }
         }
 
-        public void Dispose()
+        private void ResetResources()
         {
             foreach (var owner in _owned) owner.Dispose();
             _owned.Clear();
+            _views.Reset();
+            _samplers.Reset();
+            _targets.Reset();
+            _page = 0;
+            _offset = 0;
+        }
+
+        private void DisposeResources()
+        {
+            foreach (var owner in _owned) owner.Dispose();
+            _views.Dispose();
+            _samplers.Dispose();
+            _targets.Dispose();
+            foreach (var upload in _uploads) upload.Dispose();
         }
     }
 }

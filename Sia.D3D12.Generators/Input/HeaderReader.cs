@@ -19,8 +19,11 @@ internal sealed class HeaderReader(Selection selection, CXCursor root)
         var sdk = Find(CXCursor_EnumDecl, "SiaSdk").Children().Single().EnumConstantDeclValue;
         var groups = selection.Groups().ToDictionary(group => group.File, group =>
             group.Interfaces.Select(pair => ReadInterface(pair.Key, pair.Value)).ToArray());
+        var records = new List<NativeRecord>();
+        foreach (var name in selection.Records)
+            records.Add(ReadRecord(Find(CXCursor_StructDecl, name), name, records));
         return new(checked((uint)sdk), selection.Enums.Select(ReadEnum).ToArray(),
-            selection.Records.Select(ReadRecord).ToArray(), selection.Exports.Select(ReadExport).ToArray(), groups);
+            records.ToArray(), selection.Exports.Select(ReadExport).ToArray(), groups);
     }
 
     private CXCursor Find(CXCursorKind kind, string symbol)
@@ -39,9 +42,8 @@ internal sealed class HeaderReader(Selection selection, CXCursor root)
             .ToDictionary(item => item.GetSpelling(), item => unchecked((int)item.EnumConstantDeclValue)));
     }
 
-    private NativeRecord ReadRecord(string name)
+    private NativeRecord ReadRecord(CXCursor type, string name, List<NativeRecord> records)
     {
-        var type = Find(CXCursor_StructDecl, name);
         var fields = new List<Field>();
         Field[] union = [];
         long size = 0, alignment = 1;
@@ -52,7 +54,7 @@ internal sealed class HeaderReader(Selection selection, CXCursor root)
                 if (union.Length != 0) throw new InvalidDataException($"Multiple unions in '{name}'.");
                 // Preserve declaration order, including fields after D3D12_ROOT_PARAMETER's union.
                 fields.Add(new("Data", "Union", 0));
-                union = field.Children().Where(child => child.Kind == CXCursor_FieldDecl).Select(ReadField).ToArray();
+                union = field.Children().Where(child => child.Kind == CXCursor_FieldDecl).Select(UnionField).ToArray();
             }
             else {
                 if (field.OffsetOfField != size * 8) throw new InvalidDataException($"Unsupported layout of '{name}'.");
@@ -64,6 +66,17 @@ internal sealed class HeaderReader(Selection selection, CXCursor root)
         if (type.Type.SizeOf != Align(size, alignment) || type.Type.AlignOf != alignment)
             throw new InvalidDataException($"Unsupported layout of '{name}'.");
         return new(name, fields.ToArray(), union);
+
+        Field UnionField(CXCursor field)
+        {
+            // D3D12_INDIRECT_ARGUMENT_DESC embeds unnamed structs in its union.
+            var nested = field.Type.Declaration;
+            if (nested.Kind != CXCursor_StructDecl || !nested.IsAnonymous) return ReadField(field);
+            var member = field.GetSpelling();
+            var nestedName = name + "_" + member;
+            records.Add(ReadRecord(nested, nestedName, records));
+            return new(member, nestedName, 0);
+        }
 
         static long Align(long offset, long boundary) => (offset + boundary - 1) & -boundary;
     }

@@ -19,7 +19,7 @@ public sealed class D3D12SourceGenerator : IIncrementalGenerator
         var files = context.AdditionalTextsProvider
             .Where(static file => Path.GetFileName(file.Path) is "Bindings.json" or
                 "Unknwn.h" or "d3d12.h" or "d3dcommon.h" or "dxgiformat.h" or
-                "dxgi.h" or "dxgi1_2.h" or "dxgi1_3.h" or "dxgi1_4.h" or
+                "dxgi.h" or "dxgi1_2.h" or "dxgi1_3.h" or "dxgi1_4.h" or "dxgi1_5.h" or
                 "dxgicommon.h" or "dxgitype.h" or "sal.h" or "concurrencysal.h")
             .Collect();
         context.RegisterSourceOutput(files.Combine(ClangParser.PackageRoot(context)),

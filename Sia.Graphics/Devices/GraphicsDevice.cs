@@ -40,7 +40,8 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
     public IBufferOwner CreateBuffer(in BufferDesc desc)
     {
         CheckIdle();
-        const BufferUsage valid = BufferUsage.Storage | BufferUsage.CopySrc | BufferUsage.CopyDst | BufferUsage.Readback;
+        const BufferUsage valid = BufferUsage.Storage | BufferUsage.CopySrc | BufferUsage.CopyDst
+            | BufferUsage.Readback | BufferUsage.Indirect;
         if (desc.Usage == 0 || (desc.Usage & ~valid) != 0 ||
             (desc.Usage.HasFlag(BufferUsage.Readback) && desc.Usage != (BufferUsage.Readback | BufferUsage.CopyDst)))
             throw new ArgumentException("Readback buffers require CopyDst alone. Other buffers require a supported GPU usage.", nameof(desc));
@@ -82,17 +83,24 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         return owner;
     }
 
+    private BufferOwner ValidateUpload(in Slice<BufferId, byte> destination, scoped ReadOnlySpan<byte> source)
+    {
+        if (IsLost) throw new DeviceLostException("Cannot upload to a lost device.");
+        var owner = Validate(destination, BufferUsage.CopyDst);
+        if (owner.Desc.Usage.HasFlag(BufferUsage.Readback) || (ulong)source.Length != destination.Length)
+            throw new ArgumentException("Upload needs a GPU destination of the same length as the source.", nameof(destination));
+        return owner;
+    }
+
     public Ticket Upload<T>(in Slice<BufferId, T> destination, scoped ReadOnlySpan<T> source)
         where T : unmanaged
     {
         CheckIdle();
-        if (IsLost) throw new DeviceLostException("Cannot upload to a lost device.");
         var view = destination.AsBytes();
-        var owner = Validate(view, BufferUsage.CopyDst);
-        if (owner.Desc.Usage.HasFlag(BufferUsage.Readback) || (ulong)source.Length != destination.Length)
-            throw new ArgumentException("Upload needs a GPU destination of the same length as the source.", nameof(destination));
+        var data = MemoryMarshal.AsBytes(source);
+        var owner = ValidateUpload(view, data);
         var ticket = NextTicket();
-        UploadCore(owner.Buffer, view.First, MemoryMarshal.AsBytes(source));
+        UploadCore(owner.Buffer, view.First, data);
         TrackSubmission(ticket);
         return ticket;
     }

@@ -7,23 +7,26 @@ public sealed partial class Dx12GraphicsDevice
 {
     private const int k_FrameCount = 3;
     private readonly Queue<Submission> _inFlight = new(k_FrameCount);
+    private EventWaitHandle? _capacity;
     private Submission? _recording;
     private Task _completion = Task.CompletedTask;
     private ulong _value;
     private volatile bool _quarantined;
 
-    private sealed class Submission : IDisposable
+    // The allocator, upload pages and descriptor heaps share one fence point.
+    private sealed partial class Submission : IDisposable
     {
+        private readonly Dx12GraphicsDevice _device;
         private readonly ComPtr<ID3D12CommandAllocator> _allocator;
         public Commands Commands { get; }
-        public ComPtr<ID3D12Resource>? Upload { get; set; }
         public ulong Point { get; set; }
 
-        public Submission(ComPtr<ID3D12Device> device)
+        public Submission(Dx12GraphicsDevice device)
         {
-            _allocator = Dx12.CreateCommandAllocator(device);
+            _device = device;
+            _allocator = Dx12.CreateCommandAllocator(device.Device);
             try {
-                Commands = Dx12.CreateCommandList(device, _allocator);
+                Commands = Dx12.CreateCommandList(device.Device, _allocator);
             }
             catch {
                 _allocator.Dispose();
@@ -33,17 +36,16 @@ public sealed partial class Dx12GraphicsDevice
 
         public void Reset()
         {
-            Upload?.Dispose();
-            Upload = null;
             Dx12.Reset(_allocator);
             Dx12.Reset(Commands, _allocator);
+            ResetResources();
         }
 
         public void Dispose()
         {
             Commands.Dispose();
             _allocator.Dispose();
-            Upload?.Dispose();
+            DisposeResources();
         }
     }
 
@@ -52,12 +54,11 @@ public sealed partial class Dx12GraphicsDevice
         try {
             var completed = _inFlight.Count == 0 ? 0 : Dx12.GetCompletedValue(_fence);
             if (_inFlight.TryPeek(out var oldest) && (_inFlight.Count == k_FrameCount || completed >= oldest.Point)) {
-                // Apply backpressure only at the bounded allocator limit, never at Present.
-                if (completed < oldest.Point) Dx12.Wait(_fence, oldest.Point);
+                if (completed < oldest.Point) WaitForSlot(oldest.Point);
                 _recording = _inFlight.Dequeue();
                 _recording.Reset();
             }
-            else _recording = new Submission(Device);
+            else _recording = new Submission(this);
             return _recording.Commands;
         }
         catch (Exception error) {
@@ -66,6 +67,17 @@ public sealed partial class Dx12GraphicsDevice
             if (DeviceRemoved(error)) throw new DeviceLostException("D3D12 device lost while beginning a command list.", error);
             throw;
         }
+    }
+
+    // Only the serialized recording stream waits here. Ticket callbacks have
+    // separate events and cannot consume the signal that releases this slot.
+    private void WaitForSlot(ulong point)
+    {
+        var signal = _capacity ??= new EventWaitHandle(false, EventResetMode.AutoReset);
+        Dx12.SetEventOnCompletion(_fence, point, signal);
+        do {
+            signal.WaitOne();
+        } while (Dx12.GetCompletedValue(_fence) < point);
     }
 
     protected override void SubmitCore(Commands commands)

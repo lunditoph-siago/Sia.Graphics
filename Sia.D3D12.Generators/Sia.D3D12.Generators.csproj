@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
-    <LangVersion>14</LangVersion>
+    <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -29,7 +29,8 @@
   <ItemGroup>
     <Content Include="build/$(PackageId).props" PackagePath="build/" />
     <Content Include="build/_._" PackagePath="lib/$(TargetFramework)/" />
-    <Content Include="$(OutputPath)$(AssemblyName).dll;$(PkgClangSharp_Interop)/lib/netstandard2.0/ClangSharp.Interop.dll"
+    <TargetPathWithTargetPlatformMoniker Include="$(PkgClangSharp_Interop)/lib/netstandard2.0/ClangSharp.Interop.dll" />
+    <Content Include="$(OutputPath)$(AssemblyName).dll;@(TargetPathWithTargetPlatformMoniker)"
              PackagePath="analyzers/dotnet/cs/" Visible="false" />
   </ItemGroup>
 </Project>

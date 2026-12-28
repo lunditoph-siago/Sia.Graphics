@@ -54,7 +54,7 @@ function Assert-ManagedPackage([string]$packageId, [string]$framework, [string[]
   }
 }
 
-Assert-ManagedPackage "Sia.Shader" "net10.0"
+Assert-ManagedPackage "Sia.Shader" "net11.0"
 Assert-ManagedPackage "Sia.Shader.Compiler" "net11.0" @("Sia.Shader")
 Assert-ManagedPackage "Sia.Spirv.Compiler" "net11.0" @("Sia.Shader", "Sia.Shader.Compiler", "Sia.Spirv.Runtime")
 Assert-ManagedPackage "Sia.Spirv.Runtime" "net10.0"

@@ -99,7 +99,7 @@ public sealed class RenderGraphBuilder
             passes);
     }
 
-    internal void AddAccess(
+    public void AddAccess(
         RenderGraphPassHandle pass,
         RenderGraphBufferHandle buffer,
         RenderGraphAccess access,
@@ -109,6 +109,7 @@ public sealed class RenderGraphBuilder
         EnsureMutable();
         ValidatePass(pass, nameof(pass));
         ValidateBuffer(buffer, nameof(buffer));
+        if (!Enum.IsDefined(access)) throw new ArgumentOutOfRangeException(nameof(access));
         RenderGraphValidation.Validate(usage, nameof(usage));
         if (usage == RenderGraphBufferUsage.None) {
             throw new ArgumentException(
@@ -134,7 +135,7 @@ public sealed class RenderGraphBuilder
         }
     }
 
-    internal void AddAccess(
+    public void AddAccess(
         RenderGraphPassHandle pass,
         RenderGraphTextureHandle texture,
         RenderGraphAccess access,
@@ -145,6 +146,7 @@ public sealed class RenderGraphBuilder
         EnsureMutable();
         ValidatePass(pass, nameof(pass));
         ValidateTexture(texture, nameof(texture));
+        if (!Enum.IsDefined(access)) throw new ArgumentOutOfRangeException(nameof(access));
         RenderGraphValidation.Validate(usage, nameof(usage));
         if (usage == RenderGraphTextureUsage.None) {
             throw new ArgumentException(
@@ -152,8 +154,9 @@ public sealed class RenderGraphBuilder
                 nameof(usage));
         }
 
-        if (!Enum.IsDefined(store) || store == StoreOp.Discard && !usage.HasFlag(RenderGraphTextureUsage.RenderAttachment))
-            throw new ArgumentException("Only a render attachment can discard its contents.", nameof(store));
+        if (!Enum.IsDefined(store) || store == StoreOp.Discard &&
+            (access == RenderGraphAccess.Read || !usage.HasFlag(RenderGraphTextureUsage.RenderAttachment)))
+            throw new ArgumentException("Only a writable render attachment can discard its contents.", nameof(store));
 
         var desc = _textures[texture.Index].Descriptor;
         var normalizedSubresources = subresources.Normalize(desc);
@@ -183,7 +186,7 @@ public sealed class RenderGraphBuilder
 
     private static ulong FirstFlag(ulong usage) => 1UL << System.Numerics.BitOperations.TrailingZeroCount(usage);
 
-    internal void AddDependency(
+    public void AddDependency(
         RenderGraphPassHandle pass,
         RenderGraphPassHandle dependency)
     {
@@ -199,7 +202,7 @@ public sealed class RenderGraphBuilder
         _passes[pass.Index].Dependencies.Add(dependency.Index);
     }
 
-    internal void MarkSideEffect(RenderGraphPassHandle pass)
+    public void MarkSideEffect(RenderGraphPassHandle pass)
     {
         EnsureMutable();
         ValidatePass(pass, nameof(pass));

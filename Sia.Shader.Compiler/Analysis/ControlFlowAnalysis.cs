@@ -5,10 +5,10 @@ namespace Sia.Shader.Compiler.Translation.Analysis;
 
 public static class ControlFlowAnalysis
 {
-    internal static HashSet<string> EntryFunctions(Module module, IReadOnlyDictionary<string, ControlFlowFunction>? frontendGraphs = null)
+    public static HashSet<string> EntryFunctions(Module module, IReadOnlyDictionary<string, ControlFlowFunction>? frontendGraphs = null)
         => CalledFunctions(module, module.Functions.Where(f => f.Stage is not null).Select(f => f.Name), frontendGraphs);
 
-    internal static HashSet<string> CalledFunctions(Module module, IEnumerable<string> roots,
+    public static HashSet<string> CalledFunctions(Module module, IEnumerable<string> roots,
         IReadOnlyDictionary<string, ControlFlowFunction>? frontendGraphs = null)
     {
         var functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -76,7 +76,7 @@ public static class ControlFlowAnalysis
         foreach (var name in children.SelectMany(Calls)) yield return name;
     }
 
-    internal static HashSet<int> Reachable(ControlFlowFunction function)
+    public static HashSet<int> Reachable(ControlFlowFunction function)
     {
         var blocks = function.Blocks.ToDictionary(b => b.Id);
         var visited = new HashSet<int>(); var queue = new Queue<int>(); queue.Enqueue(function.Entry);
@@ -86,23 +86,23 @@ public static class ControlFlowAnalysis
         }
         return visited;
     }
-    internal static Dictionary<int, List<(ControlFlowBlock Block, ControlFlowEdge Edge)>> Predecessors(ControlFlowFunction function)
+    public static Dictionary<int, List<(ControlFlowBlock Block, ControlFlowEdge Edge)>> Predecessors(ControlFlowFunction function)
     {
         var result = function.Blocks.ToDictionary(b => b.Id, _ => new List<(ControlFlowBlock, ControlFlowEdge)>());
         foreach (var block in function.Blocks)
             foreach (var edge in block.Terminator?.Edges ?? []) result[edge.Target].Add((block, edge));
         return result;
     }
-    internal static Dictionary<int, HashSet<int>> Dominators(ControlFlowFunction function)
+    public static Dictionary<int, HashSet<int>> Dominators(ControlFlowFunction function)
         => Dominators(function, Predecessors(function).ToDictionary(p => p.Key,
             p => (IReadOnlyList<(ControlFlowBlock Block, ControlFlowEdge Edge)>)p.Value));
 
-    internal static Dictionary<int, HashSet<int>> Dominators(ControlFlowFunction function,
+    public static Dictionary<int, HashSet<int>> Dominators(ControlFlowFunction function,
         IReadOnlyDictionary<int, IReadOnlyList<(ControlFlowBlock Block, ControlFlowEdge Edge)>> predecessors)
         => IntersectDominators(function.Blocks.Select(b => b.Id).ToArray(),
             predecessors.ToDictionary(p => p.Key, p => p.Value.Select(v => v.Block.Id).ToArray()), function.Entry);
 
-    internal static Dictionary<int, HashSet<int>> IntersectDominators(IReadOnlyList<int> ids,
+    public static Dictionary<int, HashSet<int>> IntersectDominators(IReadOnlyList<int> ids,
         IReadOnlyDictionary<int, int[]> incoming, int root)
     {
         var positions = ids.Select((id, i) => (id, i)).ToDictionary(p => p.id, p => p.i);
@@ -143,7 +143,7 @@ public static class ControlFlowAnalysis
         }
         return result;
     }
-    internal static void RemoveUnreachable(ControlFlowFunction function)
+    public static void RemoveUnreachable(ControlFlowFunction function)
     {
         var reachable = Reachable(function); function.Blocks.RemoveAll(b => !reachable.Contains(b.Id));
         foreach (var header in function.SelectionMerges.Keys.ToArray()) {
@@ -162,7 +162,7 @@ public static class ControlFlowAnalysis
         }
     }
 
-    internal static Dictionary<int, HashSet<int>> ControlDependencies(ControlFlowFunction function)
+    public static Dictionary<int, HashSet<int>> ControlDependencies(ControlFlowFunction function)
     {
         const int exit = -1;
         var blocks = function.Blocks.ToDictionary(b => b.Id);

@@ -8,7 +8,7 @@ namespace Sia.Shader.Compiler.Tool;
 
 internal static class ArgumentWriter
 {
-    internal static string Identifier(string name)
+    public static string Identifier(string name)
     {
         if (string.IsNullOrEmpty(name) || !(char.IsLetter(name[0]) || name[0] == '_') ||
             name.Any(c => !char.IsLetterOrDigit(c) && c != '_'))
@@ -42,7 +42,7 @@ internal static class ArgumentWriter
     private static string Member(ComputeScalarParameter scalar)
         => Field(scalar.Name[(scalar.Name.IndexOf('.') + 1)..].Replace('.', '_'));
 
-    internal static string[] Write(StringBuilder output, string name, PortableProgram program, bool graph)
+    public static string[] Write(StringBuilder output, string name, PortableProgram program, bool graph)
     {
         var args = new string[program.ArgumentOrder.Count];
         var graphArgs = new string[args.Length];

@@ -4,7 +4,7 @@ using Sia.Shader.Compiler.Translation.Valid;
 
 namespace Sia.Shader.Compiler.Translation.Front;
 
-internal interface ICanonicalModuleSource
+public interface ICanonicalModuleSource
 {
     public Module Declarations { get; }
     public bool UsesNativeValidation { get; }
@@ -18,14 +18,14 @@ internal interface ICanonicalModuleSource
     public void ValidateGraph(ControlFlowFunction graph);
 }
 
-internal readonly record struct CanonicalGraphImport(
+public readonly record struct CanonicalGraphImport(
     ControlFlowFunction? Graph,
     string? DeferredFeature = null,
     bool IsNative = false);
 
-internal sealed class StructuredModuleSource(Module declarations) : ICanonicalModuleSource
+public sealed class StructuredModuleSource(Module declarations) : ICanonicalModuleSource
 {
-    public Module Declarations { get; } = declarations;
+    public Module Declarations { get; } = declarations ?? throw new ArgumentNullException(nameof(declarations));
     public bool UsesNativeValidation => false;
     public IReadOnlyDictionary<string, ControlFlowFunction>? NativeGraphs => null;
 
@@ -35,18 +35,21 @@ internal sealed class StructuredModuleSource(Module declarations) : ICanonicalMo
 
     public void ValidateGraph(ControlFlowFunction graph) { }
 
-    internal static CanonicalGraphImport ReadGraph(ShaderFunction function, Module declarations)
+    public static CanonicalGraphImport ReadGraph(ShaderFunction function, Module declarations)
         => StructuredControlFlowReader.TryRead(function, declarations, out var graph, out var deferred)
             ? new(graph)
             : new(null, deferred);
 }
 
-internal sealed class NativeModuleSource(
+public sealed class NativeModuleSource(
     Module declarations,
     IReadOnlyDictionary<string, ControlFlowFunction>? graphs,
     Action<ControlFlowFunction, Module> validateGraph) : ICanonicalModuleSource
 {
-    public Module Declarations { get; } = declarations;
+    private readonly Action<ControlFlowFunction, Module> _validateGraph =
+        validateGraph ?? throw new ArgumentNullException(nameof(validateGraph));
+
+    public Module Declarations { get; } = declarations ?? throw new ArgumentNullException(nameof(declarations));
     public bool UsesNativeValidation => true;
     public IReadOnlyDictionary<string, ControlFlowFunction>? NativeGraphs { get; } = graphs;
 
@@ -65,5 +68,5 @@ internal sealed class NativeModuleSource(
             ? new(graph.Copy(), IsNative: true)
             : StructuredModuleSource.ReadGraph(function, Declarations);
 
-    public void ValidateGraph(ControlFlowFunction graph) => validateGraph(graph, Declarations);
+    public void ValidateGraph(ControlFlowFunction graph) => _validateGraph(graph, Declarations);
 }

@@ -22,8 +22,8 @@ public sealed class CompiledComputeShader
         EntryPoint = stage.EntryPoint;
         Wgsl = stage.Wgsl;
         WorkgroupSize = stage.WorkgroupSize;
-        Bindings = stage.Bindings.Select(static b => new ComputeBufferBinding(b.Name, b.Group, b.Binding,
-            b.MinimumSize, ComputeKernelExtensions.Usage(b.Kind), ComputeKernelExtensions.Access(b.Access))).ToArray();
+        Bindings = Array.AsReadOnly(stage.Bindings.Select(static b => new ComputeBufferBinding(b.Name, b.Group, b.Binding,
+            b.MinimumSize, b.Kind.ToRenderGraphUsage(), b.Access.ToRenderGraphAccess())).ToArray());
         Kernel = new(EntryPoint, WorkgroupSize,
             [.. Bindings.Select(static b => new ComputeParameter(b.Access, b.Usage))]);
     }

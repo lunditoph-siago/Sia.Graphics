@@ -5,7 +5,7 @@ namespace Sia.Shader.Compiler.Spirv;
 
 internal sealed partial class SpirvSynchronizationLowering
 {
-    internal static void Run(ControlFlowFunction graph, Module module)
+    public static void Run(ControlFlowFunction graph, Module module)
     {
         foreach (var block in graph.Blocks) {
             var output = new List<ControlFlowInstruction>();

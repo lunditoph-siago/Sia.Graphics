@@ -17,8 +17,8 @@ public static partial class WgslReader
             if (s_FloatingMath.Contains(function) && function != "sign")
                 for (var i = 0; i < arguments.Length; i++) {
                     var promote = arguments[i].Type switch {
-                        ShaderType.Scalar { Kind: ScalarKind.AbstractInt } => WgslNumbers.s_AbstractFloat,
-                        ShaderType.Vector { Component.Kind: ScalarKind.AbstractInt } v => new ShaderType.Vector(v.Size, WgslNumbers.s_AbstractFloat),
+                        ShaderType.Scalar { Kind: ScalarKind.AbstractInt } => WgslNumbers.AbstractFloat,
+                        ShaderType.Vector { Component.Kind: ScalarKind.AbstractInt } v => new ShaderType.Vector(v.Size, WgslNumbers.AbstractFloat),
                         _ => arguments[i].Type
                     };
                     if (function != "ldexp" || i == 0) arguments[i] = Materialize(arguments[i], promote);

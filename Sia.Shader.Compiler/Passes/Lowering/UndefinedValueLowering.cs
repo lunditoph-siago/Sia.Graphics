@@ -5,7 +5,7 @@ namespace Sia.Shader.Compiler.Translation.Legalization;
 
 internal static class UndefinedValueLowering
 {
-    internal static ControlFlowFunction Run(ControlFlowFunction input)
+    public static ControlFlowFunction Run(ControlFlowFunction input)
     {
         if (!input.Blocks.SelectMany(b => b.Instructions).Any(i => i.Operation is ValueOperation.Undefined)) return input;
         var output = input.Copy();
@@ -16,7 +16,7 @@ internal static class UndefinedValueLowering
         return output;
     }
 
-    internal static CanonicalModule Run(CanonicalModule input)
+    public static CanonicalModule Run(CanonicalModule input)
     {
         var known = new Dictionary<string, Expression>(StringComparer.Ordinal);
         var changed = false;

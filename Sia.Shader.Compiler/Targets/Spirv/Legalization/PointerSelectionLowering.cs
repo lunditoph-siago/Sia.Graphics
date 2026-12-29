@@ -59,7 +59,7 @@ internal sealed class PointerSelectionLowering(Module module, DiagnosticStage st
     }
     private static Expression Project(Expression pointer, Func<Expression, Expression> leaf) => pointer is Expression.Select s
         ? new Expression.Select(s.Condition, Project(s.Accept, leaf), Project(s.Reject, leaf)) { Span = pointer.Span } : leaf(pointer);
-    internal static bool Null(Expression expression) => expression switch {
+    private static bool Null(Expression expression) => expression switch {
         Expression.Construct { Type: ShaderType.Pointer, Components.Count: 0 } => true,
         Expression.Unary { Operator: "&" or "*" } u => Null(u.Operand),
         Expression.Access a => Null(a.Base),

@@ -18,7 +18,7 @@ internal static class CollectiveReadRecovery
         MemoryAccess: null, Pointer.Type: ShaderType.Pointer { Space: AddressSpace.Workgroup, Base: var type }
     } && instruction.Result is { } result && result.Type == type && CanonicalTypes.Data(type);
 
-    internal static IReadOnlyDictionary<string, ControlFlowFunction> Recover(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
+    public static IReadOnlyDictionary<string, ControlFlowFunction> Recover(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
     {
         var effects = ShaderEffectAnalysis.Compute(module, graphs);
         var candidates = new Dictionary<(string Function, int Value), Candidate>();
@@ -58,7 +58,7 @@ internal static class CollectiveReadRecovery
         return graphs;
     }
 
-    internal static CanonicalModule Run(CanonicalModule input)
+    public static CanonicalModule Run(CanonicalModule input)
     {
         ModuleValidator.Validate(input, native: true);
         var graphs = input.Functions.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
@@ -103,26 +103,6 @@ internal static class CollectiveReadRecovery
             }
             output[group.Key] = graph;
         }
-        return output;
-    }
-
-    internal static Module Run(Module input)
-    {
-        var parsed = new Dictionary<string, ControlFlowFunction>(StringComparer.Ordinal);
-        foreach (var function in input.Functions)
-            if (StructuredControlFlowReader.TryRead(function, input, out var graph, out _)) {
-                ControlFlowAnalysis.RemoveUnreachable(graph!); parsed.Add(function.Name, graph!);
-            }
-        var graphs = UniformityAnalysis.PrepareGraphs(input, parsed);
-        var recovered = Recover(input, graphs);
-        if (ReferenceEquals(recovered, graphs)) return input;
-        var output = new Module { VulkanMemoryModel = input.VulkanMemoryModel, WorkgroupInitializationRequired = input.WorkgroupInitializationRequired };
-        output.Structures.AddRange(input.Structures); output.Constants.AddRange(input.Constants); output.Globals.AddRange(input.Globals);
-        output.Enables.UnionWith(input.Enables); output.DiagnosticFilters.AddRange(input.DiagnosticFilters);
-        foreach (var function in input.Functions)
-            output.Functions.Add(recovered.TryGetValue(function.Name, out var graph) && !ReferenceEquals(graph, graphs[function.Name])
-                ? StructuredControlFlowLowering.Project(graph, input) : function);
-        ModuleValidator.Validate(output);
         return output;
     }
 }

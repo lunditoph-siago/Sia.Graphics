@@ -32,7 +32,7 @@ internal sealed class StructuredControlFlowReader
         foreach (var argument in signature.Arguments) _symbols[argument.Name] = argument.Type;
     }
 
-    internal static bool ReadHelperGraph(ShaderFunction function, Module module,
+    public static bool ReadHelperGraph(ShaderFunction function, Module module,
         out ControlFlowFunction? graph, out string? reason, IReadOnlyDictionary<string, ShaderEffects> effects)
         => TryRead(function, module, out graph, out reason, effects);
 
@@ -53,7 +53,7 @@ internal sealed class StructuredControlFlowReader
         catch (Unsupported exception) { deferredFeature = exception.Message; return false; }
     }
 
-    internal static StructuredControlFlowReader Native(ShaderFunction signature, Module module)
+    public static StructuredControlFlowReader Native(ShaderFunction signature, Module module)
     {
         var reader = new StructuredControlFlowReader(signature, module);
         reader._nativeMemory = true;
@@ -61,17 +61,17 @@ internal sealed class StructuredControlFlowReader
         reader._diagnosticScopes.Push(signature.DiagnosticFilters);
         return reader;
     }
-    internal ControlFlowFunction NativeGraph => _function;
-    internal ControlFlowBlock NativeCurrent => _current;
-    internal void NativeBegin(ControlFlowBlock block) => _current = block;
-    internal void NativeBind(string name, SsaValue value) => _scopes.Peek().Add(name, value);
-    internal void NativeBody(Block body)
+    public ControlFlowFunction NativeGraph => _function;
+    public ControlFlowBlock NativeCurrent => _current;
+    public void NativeBegin(ControlFlowBlock block) => _current = block;
+    public void NativeBind(string name, SsaValue value) => _scopes.Peek().Add(name, value);
+    public void NativeBody(Block body)
     {
         try { Body(body, scope: false); }
         catch (Unsupported exception) { throw new ShaderException(DiagnosticStage.SpirvParse, "Native CFG requires further translation: " + exception.Message); }
     }
-    internal SsaValue NativeValue(Expression expression) => NativeExpression(expression, place: false);
-    internal SsaValue NativeAddress(Expression expression) => NativeExpression(expression, place: true);
+    public SsaValue NativeValue(Expression expression) => NativeExpression(expression, place: false);
+    public SsaValue NativeAddress(Expression expression) => NativeExpression(expression, place: true);
     private SsaValue NativeExpression(Expression expression, bool place)
     {
         try { return place ? Place(expression) : Expr(expression); }

@@ -50,7 +50,7 @@ public static class LocalValueNumbering
         foreach (var block in graph.Blocks) {
             for (var i = 0; i < block.Instructions.Count; i++)
                 block.Instructions[i] = block.Instructions[i] with { Operation = block.Instructions[i].Operation.Map(Resolve) };
-            block.Terminator = block.Terminator!.Map(Resolve);
+            block.Terminator = block.Terminator!.MapOperands(Resolve);
             foreach (var edge in block.Terminator.Edges)
                 for (var i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Resolve(edge.Arguments[i]);
         }

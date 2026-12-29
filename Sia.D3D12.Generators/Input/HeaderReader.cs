@@ -14,7 +14,7 @@ internal sealed class HeaderReader(Selection selection, CXCursor root)
             cursor.Kind is CXCursor_EnumDecl or CXCursor_StructDecl && cursor.IsDefinition)
         .ToLookup(cursor => (cursor.Kind, cursor.GetSpelling()));
 
-    internal HeaderSet Read()
+    public HeaderSet Read()
     {
         var sdk = Find(CXCursor_EnumDecl, "SiaSdk").Children().Single().EnumConstantDeclValue;
         var groups = selection.Groups().ToDictionary(group => group.File, group =>

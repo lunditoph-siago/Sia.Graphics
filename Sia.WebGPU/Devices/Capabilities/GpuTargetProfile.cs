@@ -9,7 +9,7 @@ public sealed record GpuTargetProfile(
     ulong MaxVertexBufferArrayStride,
     ulong MaxBufferSize)
 {
-    internal static ShaderLimits GetShaderLimits(in WGPULimits limits, in WGPUCompatibilityModeLimits stages) => new() {
+    public static ShaderLimits GetShaderLimits(in WGPULimits limits, in WGPUCompatibilityModeLimits stages) => new() {
         MaxStorageBuffersPerShaderStage = Count(limits.MaxStorageBuffersPerShaderStage),
         MaxStorageBuffersInVertexStage = Count(stages.MaxStorageBuffersInVertexStage),
         MaxStorageBuffersInFragmentStage = Count(stages.MaxStorageBuffersInFragmentStage),

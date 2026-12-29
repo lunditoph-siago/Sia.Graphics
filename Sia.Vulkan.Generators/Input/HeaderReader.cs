@@ -8,7 +8,7 @@ namespace Sia.Vulkan.Generators;
 
 internal static class HeaderReader
 {
-    internal static HeaderSet Read(string source, CancellationToken token)
+    public static HeaderSet Read(string source, CancellationToken token)
         => ClangParser.Parse("vulkan.h", source,
             ["-x", "c", "-std=c11", "-nostdinc", "--target=x86_64-pc-windows-msvc"],
             unit => Read(unit.Cursor.Children(), token),

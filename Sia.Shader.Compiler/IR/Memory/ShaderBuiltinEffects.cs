@@ -2,7 +2,7 @@ using Sia.Shader.Compiler.Spirv;
 
 namespace Sia.Shader.Compiler.Translation.IR;
 
-internal static class ShaderBuiltinEffects
+public static class ShaderBuiltinEffects
 {
     private static readonly HashSet<string> s_FloatUnary = new("acos acosh asin asinh atan atanh ceil cos cosh degrees exp exp2 floor fract inverseSqrt log log2 quantizeToF16 radians round saturate sin sinh sqrt tan tanh trunc".Split(' '), StringComparer.Ordinal);
     private static readonly HashSet<string> s_IntegerUnary = new("countLeadingZeros countOneBits countTrailingZeros firstLeadingBit firstTrailingBit reverseBits".Split(' '), StringComparer.Ordinal);

@@ -1,7 +1,7 @@
 namespace Sia.RenderGraph;
 
 [Flags]
-internal enum RenderGraphFormatAspects : byte
+public enum RenderGraphFormatAspects : byte
 {
     None = 0,
     Color = 1,
@@ -9,7 +9,7 @@ internal enum RenderGraphFormatAspects : byte
     Stencil = 4
 }
 
-internal static class RenderGraphValidation
+public static class RenderGraphValidation
 {
     private const RenderGraphBufferUsage k_AllBufferUsage =
         RenderGraphBufferUsage.MapRead |
@@ -188,20 +188,21 @@ internal static class RenderGraphValidation
     public static bool Overlaps(
         RenderGraphBufferRange first,
         RenderGraphBufferRange second) =>
-        first.Offset < second.Offset + second.Size &&
-        second.Offset < first.Offset + first.Size;
+        Overlaps(first.Offset, first.Size, second.Offset, second.Size);
+
+    private static bool Overlaps(ulong first, ulong size, ulong second, ulong count)
+    {
+        // Zero extends to the end. Compare distances to avoid overflowing the end offset.
+        return first <= second ? size == 0 || second - first < size : count == 0 || first - second < count;
+    }
 
     public static bool Overlaps(
         RenderGraphTextureFormat format,
         RenderGraphTextureSubresourceRange first,
         RenderGraphTextureSubresourceRange second)
     {
-        var mipsOverlap =
-            first.BaseMipLevel < second.BaseMipLevel + second.MipLevelCount &&
-            second.BaseMipLevel < first.BaseMipLevel + first.MipLevelCount;
-        var layersOverlap =
-            first.BaseArrayLayer < second.BaseArrayLayer + second.ArrayLayerCount &&
-            second.BaseArrayLayer < first.BaseArrayLayer + first.ArrayLayerCount;
+        var mipsOverlap = Overlaps(first.BaseMipLevel, first.MipLevelCount, second.BaseMipLevel, second.MipLevelCount);
+        var layersOverlap = Overlaps(first.BaseArrayLayer, first.ArrayLayerCount, second.BaseArrayLayer, second.ArrayLayerCount);
         var availableAspects = GetFormatAspects(format);
         var aspectsOverlap =
             (GetRequestedAspects(availableAspects, first.Aspect) &
@@ -219,7 +220,8 @@ internal static class RenderGraphValidation
             RenderGraphTextureFormat.Depth24PlusStencil8 or
             RenderGraphTextureFormat.Depth32FloatStencil8 =>
                 RenderGraphFormatAspects.Depth | RenderGraphFormatAspects.Stencil,
-            _ => RenderGraphFormatAspects.Color
+            _ when format != RenderGraphTextureFormat.Undefined && Enum.IsDefined(format) => RenderGraphFormatAspects.Color,
+            _ => throw new ArgumentOutOfRangeException(nameof(format))
         };
 
     public static RenderGraphFormatAspects GetRequestedAspects(

@@ -5,11 +5,11 @@ namespace Sia.Shader.Compiler.Translation.Proc;
 
 internal static partial class PointerAliasAnalysis
 {
-    internal static bool HasPointerOperations(ControlFlowFunction graph) => graph.Blocks.SelectMany(b => b.Instructions)
+    public static bool HasPointerOperations(ControlFlowFunction graph) => graph.Blocks.SelectMany(b => b.Instructions)
         .Any(i => i.Operation is ValueOperation.Binary { Left.Type: ShaderType.Pointer }
             || i.Result?.Type is ShaderType.Pointer && i.Operation is ValueOperation.Construct { Components.Count: 0 } or ValueOperation.Undefined);
 
-    internal static Dictionary<int, HashSet<Root>> Origins(Module module, ControlFlowFunction graph)
+    public static Dictionary<int, HashSet<Root>> Origins(Module module, ControlFlowFunction graph)
         => CanonicalAnalysis.ComputeOrigins(module, graph);
     private sealed class CanonicalAnalysis(Module module, ControlFlowFunction graph, Func<string, Summary> callee,
         DiagnosticStage stage)
@@ -19,7 +19,7 @@ internal static partial class PointerAliasAnalysis
 
         private HashSet<Root> Roots(SsaValue value) => _origins.GetValueOrDefault(value.Id) ?? [];
 
-        internal static Dictionary<int, HashSet<Root>> ComputeOrigins(Module module, ControlFlowFunction graph)
+        public static Dictionary<int, HashSet<Root>> ComputeOrigins(Module module, ControlFlowFunction graph)
         {
             var origins = new Dictionary<int, HashSet<Root>>();
             HashSet<Root> Roots(SsaValue value) => origins.GetValueOrDefault(value.Id) ?? [];

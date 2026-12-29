@@ -20,7 +20,7 @@ internal sealed partial class RuntimeShaderLowering
     private uint _frameStride;
     private uint _liveWord;
 
-    internal static ComputeCoroutineCompilation CompileCoroutine(ShaderCompilationRequest request,
+    public static ComputeCoroutineCompilation CompileCoroutine(ShaderCompilationRequest request,
         ShaderKernel kernel, KernelAbiLayout layout)
     {
         using var stream = new MemoryStream(request.AssemblyImage.ToArray(), writable: false);

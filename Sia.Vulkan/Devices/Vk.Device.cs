@@ -8,7 +8,7 @@ public static unsafe partial class Vk
     public static VkDevice CreateDevice(VkPhysicalDevice physicalDevice, uint queueFamilyIndex, VkPhysicalDeviceFeatures features)
         => CreateDevice(physicalDevice, queueFamilyIndex, features, false);
 
-    internal static VkDevice CreateDevice(VkPhysicalDevice physicalDevice, uint queueFamilyIndex,
+    public static VkDevice CreateDevice(VkPhysicalDevice physicalDevice, uint queueFamilyIndex,
         VkPhysicalDeviceFeatures features, bool swapchain)
     {
         var priority = 1f;

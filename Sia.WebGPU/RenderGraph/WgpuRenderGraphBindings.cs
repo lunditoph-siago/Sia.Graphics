@@ -129,7 +129,7 @@ public sealed class WgpuRenderGraphBindings
         var descriptor = new RenderGraphBufferDescriptor("Copy scratch", size);
         const WGPUBufferUsage usage = WGPUBufferUsage.CopySrc | WGPUBufferUsage.CopyDst;
         var temporary = pool is null
-            ? WgpuRenderGraphExecutor.CreateBuffer(device, descriptor, usage)
+            ? WgpuRenderGraphBufferPlan.Create(device, descriptor, usage)
             : pool.RentBuffer(device, descriptor, usage);
         try {
             Wgpu.CopyBufferToBuffer(context.CommandEncoder, from, source.Range.Offset, temporary, 0, size);
@@ -141,35 +141,56 @@ public sealed class WgpuRenderGraphBindings
         }
     }
 
-    internal bool TryGetBuffer(
+    public bool TryGetBuffer(
         RenderGraphBufferHandle buffer,
-        out WgpuHandle<WGPUBuffer> handle,
-        out bool validated)
+        out WgpuHandle<WGPUBuffer> handle)
     {
         var found = _buffers.TryGetValue(buffer, out var binding);
         handle = binding.Handle;
-        validated = binding.Validated;
         return found;
     }
 
-    internal bool TryGetTexture(
+    public bool TryGetTexture(
         RenderGraphTextureHandle texture,
-        out WgpuHandle<WGPUTexture> handle,
-        out bool validated)
+        out WgpuHandle<WGPUTexture> handle)
     {
         var found = _textures.TryGetValue(texture, out var binding);
         handle = binding.Handle;
-        validated = binding.Validated;
         return found;
     }
 
     internal void MarkValidated(RenderGraphBufferHandle buffer) =>
         _buffers[buffer] = _buffers[buffer] with { Validated = true };
 
-    internal void MarkValidated(RenderGraphTextureHandle texture) =>
-        _textures[texture] = _textures[texture] with { Validated = true };
+    internal WgpuHandle<WGPUBuffer> GetImported(in WgpuRenderGraphBufferPlan plan)
+    {
+        var key = plan.Resource.Handle;
+        if (!_buffers.TryGetValue(key, out var binding)) {
+            throw new InvalidOperationException(
+                $"Imported buffer '{plan.Resource.Descriptor.Name}' has not been bound.");
+        }
+        if (!binding.Validated) {
+            plan.ValidateImported(binding.Handle);
+            _buffers[key] = binding with { Validated = true };
+        }
+        return binding.Handle;
+    }
 
-    internal bool TryGetHandler(
+    internal WgpuHandle<WGPUTexture> GetImported(in WgpuRenderGraphTexturePlan plan)
+    {
+        var key = plan.Resource.Handle;
+        if (!_textures.TryGetValue(key, out var binding)) {
+            throw new InvalidOperationException(
+                $"Imported texture '{plan.Resource.Descriptor.Name}' has not been bound.");
+        }
+        if (!binding.Validated) {
+            plan.ValidateImported(binding.Handle);
+            _textures[key] = binding with { Validated = true };
+        }
+        return binding.Handle;
+    }
+
+    public bool TryGetHandler(
         RenderGraphPassHandle pass,
         out WgpuRenderGraphPassHandler? handler) =>
         _handlers.TryGetValue(pass, out handler);

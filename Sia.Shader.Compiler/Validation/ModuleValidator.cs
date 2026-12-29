@@ -14,10 +14,16 @@ public static partial class ModuleValidator
         new Validator(module).Run();
     }
 
-    internal static void ValidateNative(Module module) => new Validator(module, allowNativePointerParameters: true).Run();
-
-    internal static void ValidateNative(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
+    public static void ValidateNative(Module module)
     {
+        ArgumentNullException.ThrowIfNull(module);
+        new Validator(module, allowNativePointerParameters: true).Run();
+    }
+
+    public static void ValidateNative(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(graphs);
         var reachable = graphs.ToDictionary(p => p.Key, p => {
             if (ControlFlowAnalysis.Reachable(p.Value).Count == p.Value.Blocks.Count) return p.Value;
             var copy = p.Value.Copy(); ControlFlowAnalysis.RemoveUnreachable(copy); return copy;
@@ -26,7 +32,7 @@ public static partial class ModuleValidator
         new Validator(module, allowNativePointerParameters: true).Run(reachable);
     }
 
-    internal static void Validate(CanonicalModule module, bool native = false)
+    public static void Validate(CanonicalModule module, bool native = false)
     {
         ControlFlowVerifier.Validate(module);
         new Validator(module.Declarations, allowNativePointerParameters: native).Run(module.Functions);

@@ -24,7 +24,7 @@ internal sealed class StructuredHelperInliner
     public static Module RunNonFunctionPointers(Module module, IReadOnlySet<string>? specialized = null) => Run(module,
         f => f.Stage is null && (f.Arguments.Any(a => a.Type is ShaderType.Pointer { Space: not AddressSpace.Function }) || specialized?.Contains(f.Name) == true));
 
-    internal static Module RunSelected(Module module, IReadOnlySet<string> helpers, IReadOnlySet<string> callers)
+    public static Module RunSelected(Module module, IReadOnlySet<string> helpers, IReadOnlySet<string> callers)
         => Run(module, f => helpers.Contains(f.Name), rewriteFunctions: callers);
 
     private static Module Run(Module module, Func<ShaderFunction, bool> select,

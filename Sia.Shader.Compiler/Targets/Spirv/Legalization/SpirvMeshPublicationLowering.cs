@@ -10,7 +10,7 @@ internal sealed record SpirvMeshPublication(ShaderFunction Function, uint Topolo
 
 internal static class SpirvMeshPublicationLowering
 {
-    internal static (SpirvPhysicalLayout Layout, IReadOnlyDictionary<string, SpirvMeshPublication> Publications) Run(
+    public static (SpirvPhysicalLayout Layout, IReadOnlyDictionary<string, SpirvMeshPublication> Publications) Run(
         SpirvPhysicalLayout layout, IReadOnlyDictionary<(string Entry, string? Member), ShaderFunction> conversions)
     {
         var input = layout.Module;

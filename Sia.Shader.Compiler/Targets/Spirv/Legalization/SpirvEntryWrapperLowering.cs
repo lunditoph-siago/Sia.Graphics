@@ -13,7 +13,7 @@ internal sealed record SpirvEntryWrapper(ShaderFunction Entry, SpirvFunctionCont
 
 internal static class SpirvEntryWrapperLowering
 {
-    internal static SpirvPhysicalLayout Prepare(SpirvPhysicalLayout layout,
+    public static SpirvPhysicalLayout Prepare(SpirvPhysicalLayout layout,
         IReadOnlyDictionary<(string Entry, string? Member), ShaderFunction>? conversions = null,
         IReadOnlyDictionary<string, ShaderFunction>? initializers = null,
         IReadOnlyDictionary<string, SpirvMeshPublication>? publications = null)

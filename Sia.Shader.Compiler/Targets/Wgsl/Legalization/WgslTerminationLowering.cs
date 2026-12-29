@@ -12,7 +12,7 @@ internal static class WgslTerminationLowering
     public static Module Run(Module input)
         => Run(input, null);
 
-    internal static CanonicalModule Run(CanonicalModule input)
+    public static CanonicalModule Run(CanonicalModule input)
     {
         ModuleValidator.Validate(input, native: true);
         input = InvocationTerminationControlFlow.PrepareWgsl(input);

@@ -79,7 +79,7 @@ internal static partial class SpirvIntegerArithmeticLowering
             return mapped is not null && ConstantEvaluator.TryEvaluateRuntime(mapped, out var value) ? value : null;
         }
 
-        internal Expression? Constant(SsaValue value)
+        public Expression? Constant(SsaValue value)
         {
             if (_known.TryGetValue(value.Id, out var cached)) return cached;
             _known.Add(value.Id, null);
@@ -97,7 +97,7 @@ internal static partial class SpirvIntegerArithmeticLowering
             return _known[value.Id] = expression is not null && ConstantEvaluator.TryEvaluateRuntime(expression, out var folded) ? folded : null;
         }
 
-        internal bool BoundedShift(SsaValue value, int bits)
+        public bool BoundedShift(SsaValue value, int bits)
         {
             if (Constant(value) is { } constant && SpirvIntegerArithmeticLowering.BoundedShift(constant, bits)) return true;
             return _definitions.GetValueOrDefault(value.Id) switch {
@@ -111,7 +111,7 @@ internal static partial class SpirvIntegerArithmeticLowering
             };
         }
 
-        internal bool RedundantMask(SsaValue value, SsaValue mask)
+        public bool RedundantMask(SsaValue value, SsaValue mask)
         {
             if (IntegerLanes(Constant(mask)) is not { Length: > 0 } lanes || lanes.Any(n => n != lanes[0])) return false;
             var maximum = lanes[0];

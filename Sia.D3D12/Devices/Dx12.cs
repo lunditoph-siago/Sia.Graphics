@@ -5,7 +5,7 @@ namespace Sia.D3D12;
 
 public static unsafe partial class Dx12
 {
-    internal static void Check(int result)
+    public static void Check(int result)
     {
         if (result < 0) Marshal.ThrowExceptionForHR(result, -1);
     }

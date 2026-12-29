@@ -11,7 +11,7 @@ public sealed record SpirvTarget
     public ImmutableHashSet<uint>? AllowedCapabilities { get; init; }
     public ImmutableHashSet<string>? AllowedExtensions { get; init; }
 
-    internal void Validate()
+    public void Validate()
     {
         if (Environment is not ("vulkan1.2" or "vulkan1.3" or "universal"))
             throw new ArgumentException("Unsupported shader target environment: " + Environment, nameof(Environment));

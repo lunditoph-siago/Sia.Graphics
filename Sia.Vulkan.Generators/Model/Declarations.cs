@@ -2,7 +2,7 @@ namespace Sia.Vulkan.Generators;
 
 internal sealed record Member(string Type, string Name, int Count)
 {
-    internal string FieldName {
+    public string FieldName {
         get {
             var name = Name;
             foreach (var prefix in new[] { "pfn", "pp", "p" }) {
@@ -20,20 +20,20 @@ internal sealed record Function(string Section, string Name, string Result, Memb
 
 internal sealed class HeaderSet
 {
-    internal Dictionary<string, string> Handles { get; } = [];
-    internal Dictionary<string, Record> Records { get; } = [];
-    internal Dictionary<string, List<string>> Enums { get; } = [];
-    internal Dictionary<string, string> Flags { get; } = [];
-    internal Dictionary<string, Function> Functions { get; } = [];
-    internal Dictionary<string, Function> Callbacks { get; } = [];
-    internal Dictionary<string, string> Aliases { get; } = new() {
+    public Dictionary<string, string> Handles { get; } = [];
+    public Dictionary<string, Record> Records { get; } = [];
+    public Dictionary<string, List<string>> Enums { get; } = [];
+    public Dictionary<string, string> Flags { get; } = [];
+    public Dictionary<string, Function> Functions { get; } = [];
+    public Dictionary<string, Function> Callbacks { get; } = [];
+    public Dictionary<string, string> Aliases { get; } = new() {
         ["void"] = "void", ["char"] = "byte", ["uint8_t"] = "byte", ["uint16_t"] = "ushort",
         ["int32_t"] = "int", ["uint32_t"] = "uint", ["uint64_t"] = "ulong", ["float"] = "float",
         ["size_t"] = "nuint", ["HWND"] = "nint", ["HINSTANCE"] = "nint", ["PFN_vkVoidFunction"] = "nint",
         ["Window"] = "nuint", ["VisualID"] = "nuint"
     };
 
-    internal string ManagedType(string type)
+    public string ManagedType(string type)
     {
         if (type is "Display*" or "wl_display*" or "wl_surface*") return "nint";
         var name = type.TrimEnd('*');
@@ -45,7 +45,7 @@ internal sealed class HeaderSet
         throw new InvalidDataException($"Unsupported Vulkan type {type}.");
     }
 
-    internal string Pointer(Function f)
+    public string Pointer(Function f)
     {
         var types = f.Parameters.Select(p => ManagedType(p.Type)).Append(ManagedType(f.Result));
         return $"delegate* unmanaged<{string.Join(", ", types)}>";

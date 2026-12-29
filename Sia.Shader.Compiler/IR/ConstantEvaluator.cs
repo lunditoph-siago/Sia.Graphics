@@ -11,7 +11,7 @@ public static class ConstantEvaluator
         try { value = EvaluateCore(expression); return true; }
         catch (NotConstant) { value = expression; return false; }
     }
-    internal static bool TryEvaluateRuntime(Expression expression, out Expression value)
+    public static bool TryEvaluateRuntime(Expression expression, out Expression value)
     {
         try { value = Eval(expression); return true; }
         catch (Exception e) when (e is NotConstant or ArithmeticException) { value = expression; return false; }

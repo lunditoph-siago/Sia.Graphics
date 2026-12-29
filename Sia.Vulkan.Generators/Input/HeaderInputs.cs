@@ -29,7 +29,7 @@ internal sealed class HeaderInputs
         struct wl_surface;
         """;
 
-    internal static string Compose(Dictionary<string, string?> files, bool win32)
+    public static string Compose(Dictionary<string, string?> files, bool win32)
     {
         string Require(string name) => files.TryGetValue(name, out var text) && !string.IsNullOrEmpty(text)
             ? text!.Replace("\r\n", "\n") : throw new InvalidDataException($"Missing Vulkan input {name}.");

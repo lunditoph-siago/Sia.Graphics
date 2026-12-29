@@ -1,13 +1,11 @@
 namespace Sia.Shader.Compiler.Diagnostics;
 
-internal static class AtomicElementRule
+public static class AtomicElementRule
 {
-    internal static bool Supports(string element) => element is "System.Int32" or "System.UInt32";
+    public static bool Supports(string element) => element is "System.Int32" or "System.UInt32";
 
-    internal static string CallerKey(string method, int arity, IEnumerable<string> parameters)
-        => $"{method}`{arity}({string.Join(",", parameters)})";
-
-    internal static CompilationDiagnostic Error(IntrinsicKind operation, string element, string method, int ilOffset)
+    public static CompilationDiagnostic Error(AtomicDiagnostic atomic, string method, int ilOffset)
         => new(CompilationDiagnosticIds.InvalidAtomicElement, CompilationDiagnosticSeverity.Error,
-            $"StorageBuffer<{element}>.{operation} requires an element type of int or uint.", method, ilOffset);
+            $"StorageBuffer<{atomic.Element}>.{atomic.Operation} requires an element type of int or uint.",
+            method, ilOffset) { Atomic = atomic };
 }

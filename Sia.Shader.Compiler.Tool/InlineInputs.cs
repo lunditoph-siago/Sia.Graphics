@@ -8,9 +8,9 @@ namespace Sia.Shader.Compiler.Tool;
 
 internal sealed record InlineInputs(string Key, InlineInputs.Source[] Sources)
 {
-    internal sealed record Source(string Text, string Declarations, int[] Ignored);
+    public sealed record Source(string Text, string Declarations, int[] Ignored);
 
-    internal static string KeyFor(BuildRequest request, CSharpCommandLineArguments args)
+    public static string KeyFor(BuildRequest request, CSharpCommandLineArguments args)
     {
         using var buffer = new MemoryStream();
         using var writer = new BinaryWriter(buffer);
@@ -32,10 +32,10 @@ internal sealed record InlineInputs(string Key, InlineInputs.Source[] Sources)
         return Convert.ToHexString(SHA256.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length)));
     }
 
-    internal static string Hash(string text)
+    public static string Hash(string text)
         => Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes(text.AsSpan())));
 
-    internal static Source Capture(string text, SyntaxTree tree, HashSet<MemberDeclarationSyntax> members)
+    public static Source Capture(string text, SyntaxTree tree, HashSet<MemberDeclarationSyntax> members)
     {
         var bodies = Bodies(tree);
         // Keep all signatures because an unused overload can change resolution at a shader call site.
@@ -49,7 +49,7 @@ internal sealed record InlineInputs(string Key, InlineInputs.Source[] Sources)
                 && owner is StructDeclarationSyntax or RecordDeclarationSyntax && members.Contains(owner));
     }
 
-    internal static bool Matches(Source previous, string text, SyntaxTree tree)
+    public static bool Matches(Source previous, string text, SyntaxTree tree)
         => previous.Ignored.Length != 0 && !tree.GetRoot().ContainsDiagnostics
             && previous.Declarations == Declarations(text, Bodies(tree), previous.Ignored);
 

@@ -6,7 +6,7 @@ namespace Sia.Shader.Compiler.Wgsl;
 
 internal static class WgslEntryPointLowering
 {
-    internal static CanonicalModule Run(CanonicalModule input)
+    public static CanonicalModule Run(CanonicalModule input)
     {
         ModuleValidator.Validate(input, native: true);
         Module Deferred(Module declarations)

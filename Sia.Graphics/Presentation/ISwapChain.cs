@@ -22,6 +22,7 @@ public interface ISwapChain : IAsyncDisposable
     public IGraphicsDevice Device { get; }
     public Format Format { get; }
     public PresentMode PresentMode { get; }
+    public TextureUsage Usage { get; }
 
     public FrameStatus Acquire(PixelSize size, out SurfaceFrame frame);
 }

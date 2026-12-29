@@ -7,8 +7,8 @@ namespace Sia.Shader.Compiler.Wgsl;
 
 internal static class WgslNumbers
 {
-    internal static readonly ShaderType.Scalar s_AbstractInt = new(ScalarKind.AbstractInt, 8);
-    internal static readonly ShaderType.Scalar s_AbstractFloat = new(ScalarKind.AbstractFloat, 8);
+    public static readonly ShaderType.Scalar AbstractInt = new(ScalarKind.AbstractInt, 8);
+    public static readonly ShaderType.Scalar AbstractFloat = new(ScalarKind.AbstractFloat, 8);
 
     public static Expression.Literal Parse(string source, SourceSpan span)
     {
@@ -35,7 +35,7 @@ internal static class WgslNumbers
                     var h = (Half)value; if (!Half.IsFinite(h)) throw new OverflowException();
                     return new(h, ShaderType.F16) { Span = span };
                 }
-                return new(value, s_AbstractFloat) { Span = span };
+                return new(value, AbstractFloat) { Span = span };
             }
             if (!hex && text.Length > 1 && text[0] == '0') throw new FormatException();
             var integer = hex ? BigInteger.Parse("0" + text[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture)
@@ -44,7 +44,7 @@ internal static class WgslNumbers
             if (wide && suffix == 'i') return new(checked((long)integer), new ShaderType.Scalar(ScalarKind.Sint, 8)) { Span = span };
             if (hasSuffix && suffix == 'u') return new(checked((uint)integer), ShaderType.U32) { Span = span };
             if (hasSuffix && suffix == 'i') return new(checked((int)integer), ShaderType.I32) { Span = span };
-            return new(checked((long)integer), s_AbstractInt) { Span = span };
+            return new(checked((long)integer), AbstractInt) { Span = span };
         }
         catch (Exception e) when (e is FormatException or OverflowException) {
             throw new ShaderException(DiagnosticStage.WgslParse, $"Numeric literal '{source}' is malformed or out of range.", span);

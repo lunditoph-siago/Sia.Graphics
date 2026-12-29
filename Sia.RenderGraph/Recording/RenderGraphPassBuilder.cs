@@ -66,7 +66,7 @@ public sealed class RenderGraphPassBuilder
         return this;
     }
 
-    internal RenderGraphPassBuilder Add(
+    public RenderGraphPassBuilder Add(
         RenderGraphBufferHandle buffer,
         RenderGraphAccess access,
         RenderGraphBufferUsage usage,
@@ -76,7 +76,7 @@ public sealed class RenderGraphPassBuilder
         return this;
     }
 
-    internal RenderGraphPassBuilder Add(
+    public RenderGraphPassBuilder Add(
         RenderGraphTextureHandle texture,
         RenderGraphAccess access,
         RenderGraphTextureUsage usage,

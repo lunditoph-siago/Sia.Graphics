@@ -14,7 +14,7 @@ internal sealed record Selection(
     [property: DataMember(IsRequired = true)] Dictionary<string, string[]> Queue,
     [property: DataMember(IsRequired = true)] Dictionary<string, string[]> Dxgi)
 {
-    internal IEnumerable<(string File, Dictionary<string, string[]> Interfaces)> Groups()
+    public IEnumerable<(string File, Dictionary<string, string[]> Interfaces)> Groups()
     {
         yield return ("Devices.g.cs", Devices);
         yield return ("Commands.g.cs", Commands);
@@ -22,7 +22,7 @@ internal sealed record Selection(
         yield return ("Dxgi.g.cs", Dxgi);
     }
 
-    internal static Selection Parse(string text)
+    public static Selection Parse(string text)
     {
         var serializer = new DataContractJsonSerializer(typeof(Selection),
             new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true });

@@ -78,7 +78,7 @@ internal sealed class WgpuRenderGraphGroupRenderPassState
         }
     }
 
-    internal void Reset()
+    public void Reset()
     {
         Encoder = default;
         RenderPassCount = 0;

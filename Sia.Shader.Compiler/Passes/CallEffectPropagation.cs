@@ -5,7 +5,7 @@ namespace Sia.Shader.Compiler.Translation.Proc;
 
 internal static class CallEffectPropagation
 {
-    internal static void Run(CanonicalModule module, ICollection<CanonicalPassTrace>? traces = null)
+    public static void Run(CanonicalModule module, ICollection<CanonicalPassTrace>? traces = null)
     {
         var effects = ShaderEffectAnalysis.Compute(module);
         foreach (var graph in module.Functions.Values) {

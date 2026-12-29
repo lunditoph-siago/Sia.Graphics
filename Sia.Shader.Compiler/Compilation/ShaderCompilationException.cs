@@ -7,7 +7,7 @@ public sealed class ShaderCompilationException : Exception
     public ShaderCompilationException(IReadOnlyList<CompilationDiagnostic> diagnostics)
         : base(CreateMessage(diagnostics))
     {
-        Diagnostics = diagnostics;
+        Diagnostics = Array.AsReadOnly(diagnostics.ToArray());
     }
 
     public ShaderCompilationException(string message)
@@ -15,15 +15,6 @@ public sealed class ShaderCompilationException : Exception
     {
         Diagnostics = [];
     }
-
-    internal ShaderCompilationException(CompilationDiagnostic error, IntrinsicKind intrinsic, string element, string callerKey)
-        : base($"{error.Method} IL_{error.IlOffset:X4}: error {error.Id}: {error.Message}")
-    {
-        Diagnostics = [error];
-        Atomic = (intrinsic, element, callerKey);
-    }
-
-    internal (IntrinsicKind Operation, string Element, string CallerKey)? Atomic { get; }
 
     public IReadOnlyList<CompilationDiagnostic> Diagnostics { get; }
 

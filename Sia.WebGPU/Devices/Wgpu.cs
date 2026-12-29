@@ -246,7 +246,7 @@ public static unsafe partial class Wgpu
         return new ReadOnlySpan<T>(pointer, length).ToArray();
     }
 
-    internal static WgpuException CreateRequestException(string operation, string status, WGPUStringView message)
+    private static WgpuException CreateRequestException(string operation, string status, WGPUStringView message)
         => CreateRequestException(operation, status, WgpuStringViewText.ToString(message));
 
     private static WgpuException CreateRequestException(string operation, string status, string? details)
@@ -358,7 +358,7 @@ public sealed class WgpuException : Exception
     {
     }
 
-    internal WgpuException(string message, Exception innerException)
+    public WgpuException(string message, Exception innerException)
         : base(message, innerException)
     {
     }

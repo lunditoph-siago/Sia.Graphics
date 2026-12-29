@@ -65,36 +65,25 @@ public sealed class WgpuRenderGraphResourcePool : IDisposable
             return entry.Handle;
         }
 
-        using var label = WgpuOwnedString.Create(resource.Name);
-        var descriptor = WGPUBufferDescriptor.Default;
-        descriptor.Label = label.View;
-        descriptor.Size = resource.Size;
-        descriptor.Usage = usage;
-        var buffer = Wgpu.CreateBuffer(device, in descriptor);
-        if (buffer.IsNull) {
-            throw new InvalidOperationException(
-                $"WebGPU could not create buffer '{resource.Name}'.");
-        }
+        var buffer = WgpuRenderGraphBufferPlan.Create(device, resource, usage);
         CreatedBuffers++;
         return buffer;
     }
 
     internal WgpuHandle<WGPUTexture> RentTexture(
         WgpuHandle<WGPUDevice> device,
-        in RenderGraphTextureDescriptor resource,
-        WGPUTextureDimension dimension,
-        WGPUTextureFormat format,
-        WGPUTextureUsage usage)
+        in WgpuRenderGraphTexturePlan plan)
     {
+        var resource = plan.Resource.Descriptor;
         var key = new TextureKey(
             resource.Width,
             resource.Height,
             resource.DepthOrArrayLayers,
             resource.MipLevelCount,
             resource.SampleCount,
-            dimension,
-            format,
-            usage);
+            plan.Dimension,
+            plan.Format,
+            plan.Usage);
         if (_textures.TryGetValue(key, out var available) && available.Count != 0) {
             var last = available.Count - 1;
             var entry = available[last];
@@ -103,24 +92,7 @@ public sealed class WgpuRenderGraphResourcePool : IDisposable
             return entry.Handle;
         }
 
-        using var label = WgpuOwnedString.Create(resource.Name);
-        var descriptor = WGPUTextureDescriptor.Default;
-        descriptor.Label = label.View;
-        descriptor.Usage = usage;
-        descriptor.Dimension = dimension;
-        descriptor.Size = new WGPUExtent3D {
-            Width = resource.Width,
-            Height = resource.Height,
-            DepthOrArrayLayers = resource.DepthOrArrayLayers,
-        };
-        descriptor.Format = format;
-        descriptor.MipLevelCount = resource.MipLevelCount;
-        descriptor.SampleCount = resource.SampleCount;
-        var texture = Wgpu.CreateTexture(device, in descriptor);
-        if (texture.IsNull) {
-            throw new InvalidOperationException(
-                $"WebGPU could not create texture '{resource.Name}'.");
-        }
+        var texture = plan.Create(device);
         CreatedTextures++;
         return texture;
     }

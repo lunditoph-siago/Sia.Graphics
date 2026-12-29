@@ -5,7 +5,7 @@ namespace Sia.Shader.Compiler.Metadata;
 
 internal static class ValueTypes
 {
-    internal static bool TryEnum(MetadataReader reader, KernelType type, out string underlying)
+    public static bool TryEnum(MetadataReader reader, KernelType type, out string underlying)
     {
         underlying = "";
         if (type.Definition.IsNil) return false;
@@ -22,7 +22,7 @@ internal static class ValueTypes
         return true;
     }
 
-    internal static bool TryStruct(MetadataReader reader, KernelType type, out TypeDefinition definition)
+    public static bool TryStruct(MetadataReader reader, KernelType type, out TypeDefinition definition)
     {
         definition = default;
         if (type.Definition.IsNil) return false;
@@ -31,7 +31,7 @@ internal static class ValueTypes
             && definition.GetGenericParameters().Count == type.Arguments.Length;
     }
 
-    internal static IEnumerable<(string Name, KernelType Type, int? Offset)> Fields(
+    public static IEnumerable<(string Name, KernelType Type, int? Offset)> Fields(
         MetadataReader reader, KernelType type, TypeDefinition definition)
     {
         var explicitLayout = (definition.Attributes & TypeAttributes.ExplicitLayout) != 0;
@@ -48,7 +48,7 @@ internal static class ValueTypes
         if (names.Count == 0) throw new InvalidDataException($"Shader struct '{type.Key}' has no fields.");
     }
 
-    internal static string FieldName(string name) =>
+    public static string FieldName(string name) =>
         name.StartsWith('<') && name.EndsWith(">k__BackingField", StringComparison.Ordinal)
             ? name[1..name.LastIndexOf('>')] : name;
 }

@@ -4,7 +4,7 @@ internal sealed record MeshShaderInfo(GlobalVariable Variable, ShaderType.Struct
     int VerticesMember, int PrimitivesMember, int VertexCountMember, int PrimitiveCountMember,
     ShaderType.Array Vertices, ShaderType.Array Primitives, uint Topology)
 {
-    internal static MeshShaderInfo Inspect(Module module, ShaderFunction entry)
+    public static MeshShaderInfo Inspect(Module module, ShaderFunction entry)
     {
         static ShaderException Error(string message) => new(DiagnosticStage.Validation, message);
         var variable = module.Globals.SingleOrDefault(g => g.Name == entry.MeshOutput)

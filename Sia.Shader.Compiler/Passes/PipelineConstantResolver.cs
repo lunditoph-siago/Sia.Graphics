@@ -7,13 +7,13 @@ namespace Sia.Shader.Compiler.Translation.Proc;
 
 public static class PipelineConstantResolver
 {
-    internal static Func<string, Expression> DefaultValues(Module module)
+    public static Func<string, Expression> DefaultValues(Module module)
     {
         var resolver = new Resolver(module, new Dictionary<string, double>());
         return resolver.Resolve;
     }
 
-    internal static Func<Expression, Expression> DefaultExpressions(Module module)
+    public static Func<Expression, Expression> DefaultExpressions(Module module)
     {
         var resolver = new Resolver(module, new Dictionary<string, double>());
         return resolver.ResolveExpression;
@@ -27,7 +27,7 @@ public static class PipelineConstantResolver
         Valid.ModuleValidator.Validate(result); return result;
     }
 
-    internal static CanonicalModule Resolve(CanonicalModule canonical, IReadOnlyDictionary<string, double> values)
+    public static CanonicalModule Resolve(CanonicalModule canonical, IReadOnlyDictionary<string, double> values)
     {
         ArgumentNullException.ThrowIfNull(canonical); ArgumentNullException.ThrowIfNull(values);
         Valid.ModuleValidator.Validate(canonical, native: true);
@@ -124,7 +124,7 @@ public static class PipelineConstantResolver
                         Define(_resolved[symbol.Name], Value(oldValue), mapped);
                     else block.Instructions.Add(mapped);
                 }
-                block.Terminator = block.Terminator!.Map(Value);
+                block.Terminator = block.Terminator!.MapOperands(Value);
                 foreach (var edge in block.Terminator.Edges)
                     for (var i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Value(edge.Arguments[i]);
             }

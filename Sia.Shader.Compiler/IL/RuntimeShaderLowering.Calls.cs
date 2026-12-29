@@ -98,12 +98,10 @@ internal sealed partial class RuntimeShaderLowering
             if (call.Owner is { Name: MetadataNames.k_StorageBufferName, ElementType: { } element }
                 && !AtomicElementRule.Supports(element.Name)) {
                 var method = $"{MetadataNames.GetTypeName(metadata, caller.GetDeclaringType())}.{metadata.GetString(caller.Name)}";
-                var name = element.Key;
-                var error = AtomicElementRule.Error(call.Intrinsic.Value, name, method, at);
                 var signature = caller.DecodeSignature(new KernelTypeProvider(), null);
-                var callerKey = AtomicElementRule.CallerKey(method, signature.GenericParameterCount,
-                    signature.ParameterTypes.Select(static p => p.IsByReference ? p.Key + "&" : p.Key));
-                throw new ShaderCompilationException(error, call.Intrinsic.Value, name, callerKey);
+                var details = new AtomicDiagnostic(call.Intrinsic.Value, element.Key, signature.GenericParameterCount,
+                    [.. signature.ParameterTypes.Select(static p => p.IsByReference ? p.Key + "&" : p.Key)]);
+                throw new ShaderCompilationException([AtomicElementRule.Error(details, method, at)]);
             }
             var array = receiver ?? throw Error(at, "Missing atomic buffer receiver.");
             var type = ValueType(array.Expression) as ShaderType.Array;

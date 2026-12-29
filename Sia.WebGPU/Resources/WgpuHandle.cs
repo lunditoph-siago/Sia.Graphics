@@ -7,9 +7,9 @@ public readonly unsafe record struct WgpuHandle<T>(nint Handle)
 
     public nint DangerousGetHandle() => Handle;
 
-    internal T* Pointer => (T*)Handle;
+    public T* Pointer => (T*)Handle;
 
-    internal static WgpuHandle<T> FromPointer(T* pointer)
+    public static WgpuHandle<T> FromPointer(T* pointer)
     {
         if (pointer == null) {
             throw new WgpuException($"WebGPU returned a null {typeof(T).Name} handle.");
@@ -18,7 +18,7 @@ public readonly unsafe record struct WgpuHandle<T>(nint Handle)
         return new WgpuHandle<T>((nint)pointer);
     }
 
-    internal static WgpuHandle<T> FromOptionalPointer(T* pointer) =>
+    public static WgpuHandle<T> FromOptionalPointer(T* pointer) =>
         new((nint)pointer);
 
     public override string ToString() => IsNull

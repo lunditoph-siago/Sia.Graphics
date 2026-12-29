@@ -2,7 +2,7 @@ namespace Sia.D3D12.Generators;
 
 internal static class SdkHeaders
 {
-    internal static HeaderSet Parse(Selection selection, string directory, Dictionary<string, string> headers)
+    public static HeaderSet Parse(Selection selection, string directory, Dictionary<string, string> headers)
     {
         // Use the Windows x86 ABI so Clang keeps __stdcall distinct from cdecl.
         foreach (var name in new[] { "rpc.h", "rpcndr.h", "oaidl.h", "ocidl.h", "wtypes.h", "winapifamily.h" })

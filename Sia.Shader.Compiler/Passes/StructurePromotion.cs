@@ -8,12 +8,12 @@ internal static class StructurePromotion
 {
     private static bool Local(ShaderType type) => type is ShaderType.Structure { IsLocal: true };
 
-    internal static IReadOnlySet<string>? Helpers(CanonicalModule module)
+    public static IReadOnlySet<string>? Helpers(CanonicalModule module)
         => !module.Declarations.Structures.Any(Local) ? null : module.Declarations.Functions
             .Where(f => f.Stage is null && (Local(f.ReturnType) || f.Arguments.Any(a => Local(a.Type))))
             .Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
 
-    internal static void Run(CanonicalModule module)
+    public static void Run(CanonicalModule module)
     {
         if (!module.Declarations.Structures.Any(Local)) return;
         foreach (var graph in module.Functions.Values) {

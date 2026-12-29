@@ -6,7 +6,7 @@ namespace Sia.Shader.Compiler.Spirv;
 
 internal sealed partial class SpirvMemoryAccessLowering
 {
-    internal static void Run(ControlFlowFunction graph, Module module)
+    public static void Run(ControlFlowFunction graph, Module module)
         => new SpirvMemoryAccessLowering(module).Graph(graph);
 
     private void Graph(ControlFlowFunction graph)

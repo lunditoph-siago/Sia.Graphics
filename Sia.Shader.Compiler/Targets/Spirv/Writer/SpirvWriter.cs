@@ -12,7 +12,7 @@ public sealed record SpirvWriteOptions(bool AdjustCoordinateSpace = true, bool C
 
 public static partial class SpirvWriter
 {
-    internal static SpirvBinary Emit(SpirvPhysicalLayout prepared) => new Writer(prepared.Module, prepared).Write();
+    private static SpirvBinary Emit(SpirvPhysicalLayout prepared) => new Writer(prepared.Module, prepared).Write();
 
     internal static SpirvBinary Emit(SpirvEntryPointLowering.Result prepared)
         => Emit(prepared.PhysicalLayout);

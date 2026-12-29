@@ -16,7 +16,7 @@ public sealed record ShaderTarget
     public ImmutableHashSet<string>? AllowedWgslEnables { get; init; }
     public ImmutableHashSet<ShaderStage>? AllowedStages { get; init; }
 
-    internal void Validate()
+    public void Validate()
     {
         ArgumentNullException.ThrowIfNull(ResourceLimits);
         ResourceLimits.Validate();

@@ -26,7 +26,7 @@ internal sealed record SpirvEntryAbi(uint Version, bool MeshShaderModule,
 
 internal static class SpirvEntryMetadataLowering
 {
-    internal static SpirvPhysicalLayout Prepare(SpirvPhysicalLayout layout, bool useLocalSizeId = false, uint? version = null)
+    public static SpirvPhysicalLayout Prepare(SpirvPhysicalLayout layout, bool useLocalSizeId = false, uint? version = null)
     {
         var module = layout.Module;
         bool PerPrimitive(ShaderType type) => type is ShaderType.Structure s && s.Members.Any(m => m.Binding?.PerPrimitive == true || PerPrimitive(m.Type));

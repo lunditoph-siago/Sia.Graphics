@@ -5,7 +5,7 @@ namespace Sia.Shader.Compiler.Spirv;
 
 internal static class SpirvWorkgroupInitializationLowering
 {
-    internal static ShaderFunction Create(Module module, HashSet<string> names)
+    public static ShaderFunction Create(Module module, HashSet<string> names)
     {
         string Fresh(string stem)
         {

@@ -8,10 +8,10 @@ namespace Sia.Shader.Compiler.Translation.Legalization;
 
 internal static class InvocationTerminationControlFlow
 {
-    internal static CanonicalModule PrepareSpirv(CanonicalModule input, DiagnosticStage stage)
+    public static CanonicalModule PrepareSpirv(CanonicalModule input, DiagnosticStage stage)
         => Prepare(input, stage, unreachable: false);
 
-    internal static CanonicalModule PrepareWgsl(CanonicalModule input)
+    public static CanonicalModule PrepareWgsl(CanonicalModule input)
         => Prepare(input, DiagnosticStage.WgslWrite, unreachable: true);
 
     private static CanonicalModule Prepare(CanonicalModule input, DiagnosticStage stage, bool unreachable)
@@ -120,7 +120,7 @@ internal static class InvocationTerminationControlFlow
         Statement.Switch sw => sw.Cases.Any(c => ContainsKill(c.Body)),
         _ => false
     });
-    internal static bool NeedsRelocation(Block body) => body.Statements.Any(s => s switch {
+    private static bool NeedsRelocation(Block body) => body.Statements.Any(s => s switch {
         Statement.Loop l => ContainsKill(l.Continuing) || NeedsRelocation(l.Body) || NeedsRelocation(l.Continuing),
         Statement.Nested n => NeedsRelocation(n.Body),
         Statement.If i => NeedsRelocation(i.Accept) || NeedsRelocation(i.Reject),

@@ -11,7 +11,7 @@ internal static partial class SpirvIntegerArithmeticLowering
     public static Module Run(Module input, bool divisionChecks)
         => StructuredModuleLowering.Run(Run(SpirvControlFlowLowering.Capture(input), divisionChecks));
 
-    internal static CanonicalModule Run(CanonicalModule canonical, bool divisionChecks)
+    public static CanonicalModule Run(CanonicalModule canonical, bool divisionChecks)
     {
         ModuleValidator.Validate(canonical);
         var input = canonical.Declarations;

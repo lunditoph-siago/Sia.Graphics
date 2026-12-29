@@ -30,11 +30,17 @@ public static class WgslConditionalCompiler
         return result;
     }
 
-    internal static string CompileModule(
+    public static string CompileModule(
         string source,
         WgslCompilationContext? context,
         List<WgslDiagnostic> diagnostics,
-        string moduleName) => CompileCore(source, context, diagnostics, true, moduleName);
+        string moduleName)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(diagnostics);
+        ArgumentException.ThrowIfNullOrWhiteSpace(moduleName);
+        return CompileCore(source, context, diagnostics, true, moduleName);
+    }
 
     private static string CompileCore(
         string source,

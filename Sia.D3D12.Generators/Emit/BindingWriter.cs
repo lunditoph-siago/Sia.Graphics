@@ -11,7 +11,7 @@ internal static class BindingWriter
             .AppendLine("using System.Runtime.InteropServices;")
             .AppendLine().AppendLine("namespace Sia.D3D12.Native;");
 
-    internal static Dictionary<string, string> Write(HeaderSet headers)
+    public static Dictionary<string, string> Write(HeaderSet headers)
     {
         var files = new Dictionary<string, string> {
             ["Types.g.cs"] = WriteTypes(headers),

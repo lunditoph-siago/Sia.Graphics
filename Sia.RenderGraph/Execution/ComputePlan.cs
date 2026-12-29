@@ -10,33 +10,31 @@ public sealed class ComputeKernel
 {
     public string Name { get; }
     public IReadOnlyList<ComputeParameter> Parameters { get; }
-    public ShaderLayout? Layout { get; private init; }
+    public ShaderLayout? Layout { get; }
     public WorkgroupSize? Workgroup { get; private init; }
 
     public static ComputeKernel FromShader(in ShaderEntry entry, ShaderLayout layout)
     {
-        ArgumentNullException.ThrowIfNull(layout);
         if (entry.Stage != ShaderStage.Compute || entry.Workgroup is not { X: > 0, Y: > 0, Z: > 0 })
             throw new ArgumentException("Expected a compute entry with a nonempty workgroup.", nameof(entry));
+        return new ComputeKernel(layout, entry.Name) { Workgroup = entry.Workgroup };
+    }
 
+    public ComputeKernel(ShaderLayout layout, string entryPoint)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+        ArgumentException.ThrowIfNullOrWhiteSpace(entryPoint);
         var bindings = layout.GetBindings();
         var parameters = new ComputeParameter[bindings.Length];
         for (var i = 0; i < bindings.Length; i++) {
             ref readonly var binding = ref bindings[i];
-            var usage = binding.Kind switch {
-                BindingKind.StorageBuffer => RenderGraphBufferUsage.Storage,
-                BindingKind.UniformBuffer => RenderGraphBufferUsage.Uniform,
-                _ => throw new NotSupportedException($"Expected a buffer at slot {binding.Slot.Index}.")
-            };
-            var access = binding.Access switch {
-                BindingAccess.Read => RenderGraphAccess.Read,
-                BindingAccess.Write => RenderGraphAccess.Write,
-                BindingAccess.ReadWrite => RenderGraphAccess.ReadWrite,
-                _ => throw new ArgumentOutOfRangeException(nameof(layout))
-            };
-            parameters[i] = new(access, usage);
+            if (binding.Kind is not (BindingKind.StorageBuffer or BindingKind.UniformBuffer))
+                throw new NotSupportedException($"Expected a buffer at slot {binding.Slot.Index}.");
+            parameters[i] = new(binding.Access.ToRenderGraphAccess(), binding.Kind.ToRenderGraphUsage());
         }
-        return new ComputeKernel(entry.Name, parameters) { Layout = layout, Workgroup = entry.Workgroup };
+        Name = entryPoint;
+        Layout = layout;
+        Parameters = Array.AsReadOnly(parameters);
     }
 
     public ComputeKernel(string name, params ReadOnlySpan<ComputeParameter> parameters)
@@ -52,7 +50,7 @@ public sealed class ComputeKernel
         Parameters = Array.AsReadOnly(parameters.ToArray());
     }
 
-    internal ComputeKernel(string name, WorkgroupSize workgroup, ReadOnlySpan<ComputeParameter> parameters)
+    public ComputeKernel(string name, WorkgroupSize workgroup, ReadOnlySpan<ComputeParameter> parameters)
         : this(name, parameters)
     {
         if (workgroup is not { X: > 0, Y: > 0, Z: > 0 })

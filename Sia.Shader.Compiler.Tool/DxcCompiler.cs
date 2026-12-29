@@ -6,7 +6,7 @@ namespace Sia.Shader.Compiler.Tool;
 
 internal static class DxcCompiler
 {
-    internal static string LocalPath { get; } = FindExecutable();
+    public static string LocalPath { get; } = FindExecutable();
 
     private static string FindExecutable()
     {
@@ -16,7 +16,7 @@ internal static class DxcCompiler
             ? bundled : Path.Combine(AppContext.BaseDirectory, "dxc.exe");
     }
 
-    internal static async Task<byte[]> CompileAsync(string source, ShaderEntry entry, string directory,
+    public static async Task<byte[]> CompileAsync(string source, ShaderEntry entry, string directory,
         string? executable, CancellationToken cancellation)
     {
         var profile = entry.Stage switch {

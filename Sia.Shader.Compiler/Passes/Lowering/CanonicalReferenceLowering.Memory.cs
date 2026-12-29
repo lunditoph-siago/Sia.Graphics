@@ -40,7 +40,7 @@ internal static partial class CanonicalReferenceLowering
                     var instruction = block.Instructions[i];
                     block.Instructions[i] = instruction with { Result = instruction.Result is { } result ? Value(result) : null, Operation = instruction.Operation.Map(Value) };
                 }
-                block.Terminator = block.Terminator!.Map(Value);
+                block.Terminator = block.Terminator!.MapOperands(Value);
                 foreach (var edge in block.Terminator.Edges)
                     for (var i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Value(edge.Arguments[i]);
             }

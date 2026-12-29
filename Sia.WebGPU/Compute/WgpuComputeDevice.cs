@@ -123,13 +123,13 @@ public sealed class WgpuComputeDevice : IDisposable
             var resource = item.Resource;
             if (!resource.IsImported || !resource.Lifetime.IsUsed) continue;
             var usage = item.Usage;
-            if (_bindings.TryGetBuffer(resource.Handle, out var buffer, out _)) {
-                usage = WgpuRenderGraphExecutor.ValidateImported(resource, usage, buffer);
+            if (_bindings.TryGetBuffer(resource.Handle, out var buffer)) {
+                usage = item.ValidateImported(buffer);
                 buffer = Wgpu.Retain(buffer);
             }
             else {
                 usage |= WGPUBufferUsage.CopySrc | WGPUBufferUsage.CopyDst;
-                buffer = WgpuRenderGraphExecutor.CreateBuffer(_device, resource.Descriptor, usage);
+                buffer = (item with { Usage = usage }).Create(_device);
                 _bindings.Bind(resource.Handle, buffer);
             }
             _imports.Add(resource.Handle, (buffer, usage));
@@ -246,7 +246,6 @@ public sealed class WgpuComputeDevice : IDisposable
                     cancellationToken.ThrowIfCancellationRequested();
                     lock (_gate) {
                         ObjectDisposedException.ThrowIf(_disposed, this);
-                        _scratch.ResetPasses();
                         WgpuRenderGraphExecutor.SubmitGroups(_bindings, _queue, _views, _scratch, start, index + 1);
                         completion = ReadAsync(_scratch._loopStatus, status);
                     }
@@ -259,7 +258,6 @@ public sealed class WgpuComputeDevice : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             if (start == groups.Count && slot.Readbacks.Count == 0) return;
             lock (_gate) {
-                _scratch.ResetPasses();
                 WgpuRenderGraphExecutor.SubmitGroups(_bindings, _queue, _views, _scratch, start, groups.Count,
                     slot.Readbacks);
                 completion = BeginCompletion(slot, batch);

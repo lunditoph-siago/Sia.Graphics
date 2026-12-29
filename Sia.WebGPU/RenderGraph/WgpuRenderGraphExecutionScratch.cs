@@ -10,10 +10,12 @@ public sealed class WgpuRenderGraphExecutionScratch
     internal readonly HashSet<RenderGraphTextureHandle> _ownedTextures = [];
     internal readonly List<WgpuHandle<WGPUTextureView>> _transientViews = [];
 
-    private readonly List<WgpuRenderGraphPassContext> _passContexts = [];
-    private int _passContextCursor;
-    private readonly List<WgpuRenderGraphGroupRenderPassState> _groupStates = [];
-    private int _groupStateCursor;
+    internal WgpuRenderGraphGroupRenderPassState GroupRenderPass { get; } = new();
+    internal ulong PassVersion { get; private set; }
+    internal WgpuRenderGraphPlan? Plan { get; private set; }
+    internal CompiledRenderGraphPass? Pass { get; private set; }
+    internal WgpuHandle<WGPUCommandEncoder> CommandEncoder { get; private set; }
+    internal WgpuRenderGraphViewCache? ViewCache { get; private set; }
     private bool _executing;
 
     public void Clear()
@@ -26,13 +28,6 @@ public sealed class WgpuRenderGraphExecutionScratch
         _ownedBuffers.Clear();
         _ownedTextures.Clear();
         _transientViews.Clear();
-        ResetPasses();
-    }
-
-    internal void ResetPasses()
-    {
-        _passContextCursor = 0;
-        _groupStateCursor = 0;
     }
 
     internal WgpuHandle<WGPUDevice> Device { get; private set; }
@@ -57,37 +52,26 @@ public sealed class WgpuRenderGraphExecutionScratch
         _executing = false;
     }
 
-    internal WgpuRenderGraphGroupRenderPassState RentGroupState()
-    {
-        if (_groupStateCursor < _groupStates.Count) {
-            var state = _groupStates[_groupStateCursor++];
-            state.Reset();
-            return state;
-        }
-
-        var created = new WgpuRenderGraphGroupRenderPassState();
-        _groupStates.Add(created);
-        _groupStateCursor++;
-        return created;
-    }
-
-    internal WgpuRenderGraphPassContext RentPassContext(
+    internal void InvokePass(
         WgpuRenderGraphPlan plan,
         CompiledRenderGraphPass pass,
         WgpuHandle<WGPUCommandEncoder> commandEncoder,
         WgpuRenderGraphViewCache viewCache,
-        WgpuRenderGraphGroupRenderPassState groupRenderPass)
+        WgpuRenderGraphPassHandler handler)
     {
-        if (_passContextCursor < _passContexts.Count) {
-            var context = _passContexts[_passContextCursor++];
-            context.Reset(plan, pass, commandEncoder, viewCache, groupRenderPass);
-            return context;
+        Plan = plan;
+        Pass = pass;
+        CommandEncoder = commandEncoder;
+        ViewCache = viewCache;
+        try {
+            handler(new WgpuRenderGraphPassContext(this));
         }
-
-        var created = new WgpuRenderGraphPassContext(
-            this, plan, pass, commandEncoder, viewCache, groupRenderPass);
-        _passContexts.Add(created);
-        _passContextCursor++;
-        return created;
+        finally {
+            ++PassVersion;
+            Plan = null;
+            Pass = null;
+            CommandEncoder = default;
+            ViewCache = null;
+        }
     }
 }

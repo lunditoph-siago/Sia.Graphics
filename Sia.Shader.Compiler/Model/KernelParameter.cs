@@ -11,7 +11,7 @@ public sealed record KernelParameter(
     StageIoLayout? StageIoLayout = null,
     int? BufferLength = null)
 {
-    internal string? EnumType { get; init; }
+    public string? EnumType { get; internal init; }
 
     public bool IsResource => Kind is not (
         KernelParameterKind.StageInput or

@@ -6,16 +6,16 @@ namespace Sia.Shader.Compiler.Wgsl;
 
 internal static class WgslLetPromotion
 {
-    private sealed class Scope(Scope? parent) { internal Scope? Parent { get; } = parent; }
+    private sealed class Scope(Scope? parent) { public Scope? Parent { get; } = parent; }
     private sealed class Candidate(Statement.Declare declaration)
     {
-        internal Statement.Declare Declaration { get; } = declaration;
-        internal List<(Scope Scope, int Order)> Writes { get; } = [];
-        internal List<(Scope Scope, int Order)> Reads { get; } = [];
-        internal bool _escapes;
+        public Statement.Declare Declaration { get; } = declaration;
+        public List<(Scope Scope, int Order)> Writes { get; } = [];
+        public List<(Scope Scope, int Order)> Reads { get; } = [];
+        public bool Escapes;
     }
 
-    internal static Module Run(Module input)
+    public static Module Run(Module input)
     {
         var output = new Module { VulkanMemoryModel = input.VulkanMemoryModel, WorkgroupInitializationRequired = input.WorkgroupInitializationRequired };
         output.Structures.AddRange(input.Structures); output.Globals.AddRange(input.Globals); output.Constants.AddRange(input.Constants);
@@ -64,7 +64,7 @@ internal static class WgslLetPromotion
         void Read(Expression expression, Scope scope, bool escape = false)
         {
             if (expression is Expression.Reference reference && candidates.TryGetValue(reference.Name, out var candidate)) {
-                candidate.Reads.Add((scope, order)); candidate._escapes |= escape;
+                candidate.Reads.Add((scope, order)); candidate.Escapes |= escape;
             }
             foreach (var operand in Operands(expression)) Read(operand, scope, escape || expression is Expression.Unary { Operator: "&" }
                 or Expression.Load { MemoryAccess: not null });
@@ -78,7 +78,7 @@ internal static class WgslLetPromotion
                     case Statement.Store store:
                         Read(store.Value, scope);
                         if (store.Target is Expression.Reference target && candidates.TryGetValue(target.Name, out var candidate)) {
-                            candidate.Writes.Add((scope, order)); candidate._escapes |= store.MemoryAccess is not null;
+                            candidate.Writes.Add((scope, order)); candidate.Escapes |= store.MemoryAccess is not null;
                         }
                         else Read(store.Target, scope, escape: true);
                         break;
@@ -102,7 +102,7 @@ internal static class WgslLetPromotion
             for (var current = scope; current is not null; current = current.Parent) if (ReferenceEquals(ancestor, current)) return true;
             return false;
         }
-        var promoted = candidates.Where(p => !p.Value._escapes && p.Value.Writes.Count == 1
+        var promoted = candidates.Where(p => !p.Value.Escapes && p.Value.Writes.Count == 1
             && p.Value.Reads.All(r => r.Order > p.Value.Writes[0].Order && Contains(p.Value.Writes[0].Scope, r.Scope)))
             .ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
         Expression E(Expression expression)

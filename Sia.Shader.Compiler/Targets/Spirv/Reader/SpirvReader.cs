@@ -9,7 +9,7 @@ public static partial class SpirvReader
 {
     public static Module Parse(ReadOnlySpan<byte> bytes, SpirvReadOptions? options = null) => ReadBinary(SpirvBinary.Parse(bytes), options);
     public static Module Parse(ReadOnlySpan<uint> words, SpirvReadOptions? options = null) => ReadBinary(SpirvBinary.Parse(words), options);
-    internal static Module ReadBinary(SpirvBinary binary, SpirvReadOptions? options = null,
+    private static Module ReadBinary(SpirvBinary binary, SpirvReadOptions? options = null,
         ICollection<CanonicalPassTrace>? traces = null, ICollection<CanonicalDeferral>? deferrals = null)
         => CreateReader(binary, options, deferrals).Read(traces, deferrals);
 

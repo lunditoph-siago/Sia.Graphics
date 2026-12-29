@@ -8,7 +8,7 @@ namespace Sia.Shader.Compiler.Translation.Proc;
 
 internal static partial class PointerAliasAnalysis
 {
-    internal sealed record Root(int Parameter = -1, string? Global = null, int Local = 0, bool IsUndefined = false)
+    public sealed record Root(int Parameter = -1, string? Global = null, int Local = 0, bool IsUndefined = false)
     {
         public bool IsNull => !IsUndefined && Parameter < 0 && Global is null && Local == 0;
     }

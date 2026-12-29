@@ -14,8 +14,12 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
     private readonly Dictionary<ShaderKernel, LoweredStage> _stages = [];
     private readonly CompilationSession? _session;
 
-    internal ProgramLinker(CompilationSession session)
-        : this(session.AssemblyImage, session.IntrinsicImage) => _session = session;
+    public ProgramLinker(CompilationSession session)
+        : this((session ?? throw new ArgumentNullException(nameof(session))).AssemblyImage, session.IntrinsicImage)
+    {
+        session.ThrowIfDisposed();
+        _session = session;
+    }
 
     private sealed record LoweredStage(ShaderKernel Kernel, KernelAbiLayout Layout, Module Module, ShaderFunction Function);
 
@@ -35,6 +39,7 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
     public PortableProgram Link(ShaderKernel entry, ShaderKernel? fragment = null)
     {
         ArgumentNullException.ThrowIfNull(entry);
+        _session?.ThrowIfDisposed();
         if (fragment is null ? entry.Stage != ShaderStage.Compute :
             entry.Stage != ShaderStage.Vertex || fragment.Stage != ShaderStage.Fragment)
             throw new ArgumentException("Expected one compute entry or a vertex and fragment pair.");
@@ -91,7 +96,7 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
                         MinimumSize = Math.Max(existing.MinimumSize, minSize)
                     };
                 }
-                else resources.Add(new(name, info, visibility, minSize, scalars));
+                else resources.Add(new(name, info, visibility, minSize, Array.AsReadOnly(scalars)));
                 var position = module.Globals.IndexOf(global);
                 module.Globals[position] = global with { Binding = new(0, (uint)slot.Index) };
             }

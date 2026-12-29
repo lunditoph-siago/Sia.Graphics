@@ -71,7 +71,7 @@ public sealed class ComputeWavefrontCompilation
         return sources;
     }
 
-    internal Artifacts.WavefrontArtifact Export() =>
+    public Artifacts.WavefrontArtifact Export() =>
         new(Prepare, Gather, Enumerable.Range(0, PipelineCount).Select(GetStage).ToArray(),
             MaxStepsPerRound, HeaderSize, ArgumentSize, _target.ResourceLimits.MaxStorageBufferBindingSize);
 

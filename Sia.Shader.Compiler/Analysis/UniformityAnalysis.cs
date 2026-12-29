@@ -68,7 +68,7 @@ internal static partial class UniformityAnalysis
     public static IReadOnlyList<UniformityDiagnostic> Analyze(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
         => AnalyzeCore(module, CollectiveReadRecovery.Recover(module, PrepareGraphs(module, graphs)));
 
-    internal static IReadOnlyDictionary<string, ControlFlowFunction> PrepareGraphs(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
+    public static IReadOnlyDictionary<string, ControlFlowFunction> PrepareGraphs(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
     {
         var effects = ShaderEffectAnalysis.Compute(module, graphs);
         graphs = graphs.ToDictionary(p => p.Key, p => CanonicalHelperInliner.Run(p.Value, module, StructuredControlFlowReader.ReadHelperGraph, graphs, calleeEffects: effects), StringComparer.Ordinal);
@@ -76,7 +76,7 @@ internal static partial class UniformityAnalysis
         return graphs;
     }
 
-    internal static IReadOnlyList<UniformityDiagnostic> AnalyzeCore(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs,
+    public static IReadOnlyList<UniformityDiagnostic> AnalyzeCore(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs,
         ISet<(string Function, int Value)>? divergentCollectives = null, bool privateInputCopies = false)
     {
         var summaries = new Dictionary<string, Summary>(StringComparer.Ordinal);

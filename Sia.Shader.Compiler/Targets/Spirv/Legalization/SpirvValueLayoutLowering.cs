@@ -92,7 +92,7 @@ internal sealed partial class SpirvValueLayoutLowering(SpirvPhysicalLayout input
         SsaValue Map(SsaValue value) => value with { Type = ValueType(value.Type) };
         foreach (var block in graph.Blocks) {
             for (var i = 0; i < block.Parameters.Count; i++) block.Parameters[i] = Map(block.Parameters[i]);
-            block.Terminator = block.Terminator!.Map(Map);
+            block.Terminator = block.Terminator!.MapOperands(Map);
             foreach (var edge in block.Terminator.Edges)
                 for (var i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Map(edge.Arguments[i]);
             var instructions = new List<ControlFlowInstruction>();
@@ -127,16 +127,9 @@ internal sealed partial class SpirvValueLayoutLowering(SpirvPhysicalLayout input
         }
     }
 
-    internal static SpirvPhysicalLayout Run(SpirvPhysicalLayout input, IDictionary<string, ControlFlowFunction> graphs,
+    public static SpirvPhysicalLayout Run(SpirvPhysicalLayout input, IDictionary<string, ControlFlowFunction> graphs,
         IReadOnlyList<ShaderType> workgroupOrder)
         => new SpirvValueLayoutLowering(input, graphs).Run(workgroupOrder);
-
-    internal static void Run(ControlFlowFunction graph, SpirvPhysicalLayout layout)
-    {
-        var pass = new SpirvValueLayoutLowering(layout, new Dictionary<string, ControlFlowFunction>(StringComparer.Ordinal));
-        pass.Graph(graph);
-        if (pass._helpers.Count != 0) throw new ShaderException(DiagnosticStage.SpirvWrite, "Graph access requires prepared aggregate conversions.");
-    }
 
     private SpirvPhysicalLayout Run(IReadOnlyList<ShaderType> workgroupOrder)
     {

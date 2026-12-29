@@ -6,7 +6,7 @@ namespace Sia.Shader.Compiler.Translation.Legalization;
 
 internal static class CanonicalControlFlowDispatcher
 {
-    internal static ControlFlowFunction Run(ControlFlowFunction input)
+    public static ControlFlowFunction Run(ControlFlowFunction input)
     {
         var topology = input.Blocks.ToDictionary(b => b.Id);
         var visited = new HashSet<int>(); var active = new HashSet<int>();
@@ -81,7 +81,7 @@ internal static class CanonicalControlFlowDispatcher
                 if (instruction.Result is { } value && slots.TryGetValue(value.Id, out var slot))
                     block.Instructions.Add(new(null, new ValueOperation.Store(slot, value), instruction.Span) { DiagnosticFilters = instruction.DiagnosticFilters });
             }
-            var terminator = original.Terminator!.Map(v => Use(v, block));
+            var terminator = original.Terminator!.MapOperands(v => Use(v, block));
             var join = continuing.Id;
             if (terminator is ControlFlowTerminator.Conditional or ControlFlowTerminator.Switch) {
                 var selectionMerge = output.Block(); selectionMerge.Terminator = new ControlFlowTerminator.Branch(new(continuing.Id));

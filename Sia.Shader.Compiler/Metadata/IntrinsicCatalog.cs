@@ -1,6 +1,6 @@
+using System.Collections.Immutable;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
-using System.Runtime.InteropServices;
 
 namespace Sia.Shader.Compiler.Metadata;
 
@@ -37,12 +37,12 @@ public sealed class IntrinsicCatalog : IDisposable
     }
 
     public static IntrinsicCatalog Open(ReadOnlyMemory<byte> assemblyImage)
-        => OpenOwned(assemblyImage.ToArray());
+        => Open(ImmutableArray.Create(assemblyImage.Span));
 
-    internal static IntrinsicCatalog OpenOwned(byte[] assemblyImage)
+    public static IntrinsicCatalog Open(ImmutableArray<byte> assemblyImage)
     {
-        if (assemblyImage.Length == 0) return new IntrinsicCatalog(null, null, null);
-        var peReader = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(assemblyImage));
+        if (assemblyImage.IsDefaultOrEmpty) return new IntrinsicCatalog(null, null, null);
+        var peReader = new PEReader(assemblyImage);
         try {
             return new IntrinsicCatalog(null, peReader, peReader.GetMetadataReader());
         }

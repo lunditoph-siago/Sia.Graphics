@@ -48,12 +48,12 @@ public sealed class WgslCompilationContext
         return new(symbols.Concat(plan), fingerprint);
     }
 
-    internal static bool IsIdentifier(string name) =>
+    public static bool IsIdentifier(string name) =>
         !string.IsNullOrEmpty(name) &&
         (char.IsAsciiLetter(name[0]) || name[0] == '_') &&
         name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
-    internal static WgslCompilationContext FromDefinitions(IReadOnlyDictionary<string, string>? definitions)
+    public static WgslCompilationContext FromDefinitions(IReadOnlyDictionary<string, string>? definitions)
     {
         if (definitions is null || definitions.Count == 0) {
             return Empty;
@@ -70,7 +70,7 @@ public sealed class WgslCompilationContext
         return new WgslCompilationContext(symbols);
     }
 
-    internal static bool IsReserved(string name) =>
+    public static bool IsReserved(string name) =>
         name.StartsWith("CAP_", StringComparison.Ordinal) ||
         name.StartsWith("WGSL_", StringComparison.Ordinal) ||
         name.StartsWith("LIMIT_", StringComparison.Ordinal) ||

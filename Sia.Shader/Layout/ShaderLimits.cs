@@ -48,11 +48,7 @@ public record ShaderLimits
         }
     }
 
-    public BufferBudget CreateBudget()
-    {
-        Validate();
-        return new(this);
-    }
+    public BufferBudget CreateBudget() => new(this);
 
     public struct BufferBudget
     {
@@ -61,8 +57,10 @@ public record ShaderLimits
         private (int Vertex, int Fragment, int Compute) _storage;
         private (int Vertex, int Fragment, int Compute) _uniform;
 
-        internal BufferBudget(ShaderLimits limits)
+        public BufferBudget(ShaderLimits limits)
         {
+            ArgumentNullException.ThrowIfNull(limits);
+            limits.Validate();
             _storageSize = limits.MaxStorageBufferBindingSize;
             _uniformSize = limits.MaxUniformBufferBindingSize;
             _storage = (limits.GetStorageBufferLimit(ShaderStage.Vertex),

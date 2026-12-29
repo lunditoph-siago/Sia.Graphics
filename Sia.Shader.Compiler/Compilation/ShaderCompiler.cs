@@ -2,6 +2,7 @@ using Sia.Shader.Compiler.IL;
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Model;
 using Sia.Shader.Compiler.Spirv;
+using Sia.Shader.Compiler.Translation.Back;
 using Sia.Shader.Compiler.Translation.IR;
 using Sia.Shader.Compiler.Translation.IR.ControlFlow;
 using Sia.Shader.Compiler.Translation.Legalization;
@@ -28,19 +29,18 @@ public sealed class ShaderCompiler
     }
 
     public string CompileWgsl(ShaderCompilationRequest request)
-    {
-        var module = Prepare(request);
-        return RuntimeShaderLowering.TryPrepareDirectOutput(module)
-            ? WgslWriter.WriteCanonical(module, request.Target)
-            : WgslWriter.Write(StructuredModuleLowering.Run(module), request.Target);
-    }
+        => Compile(request, WgslBackend.Instance);
 
     public byte[] CompileSpirv(ShaderCompilationRequest request, SpirvWriteOptions? options = null)
+        => Compile(request, options is null ? SpirvBackend.Default : new SpirvBackend(options)).ToBytes();
+
+    public TArtifact Compile<TPrepared, TArtifact>(ShaderCompilationRequest request, IShaderBackend<TPrepared, TArtifact> backend)
     {
+        ArgumentNullException.ThrowIfNull(backend);
         var module = Prepare(request);
         return RuntimeShaderLowering.TryPrepareDirectOutput(module)
-            ? SpirvWriter.WriteCanonical(module, request.Target, options)
-            : SpirvWriter.Write(StructuredModuleLowering.Run(module), request.Target, options);
+            ? ShaderOutputPipeline.WriteCanonical(module, request.Target, backend)
+            : ShaderOutputPipeline.Write(StructuredModuleLowering.Run(module), request.Target, backend);
     }
 
     public Module CompileModule(ShaderCompilationRequest request)
@@ -66,7 +66,7 @@ public sealed class ShaderCompiler
         out ShaderKernel resolved, out KernelAbiLayout layout, CompilationSession? session = null)
     {
         (resolved, layout) = Resolve(request, kernel);
-        if (session != null) return RuntimeShaderLowering.Prepare(session, resolved, layout);
+        if (session != null) return session.Prepare(resolved, layout);
         return RuntimeShaderLowering.Prepare(request.AssemblyImage, request.IntrinsicImage, resolved, layout);
     }
 

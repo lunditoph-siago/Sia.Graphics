@@ -8,13 +8,13 @@ using Sia.Shader.Compiler.Translation.Valid;
 
 namespace Sia.Shader.Compiler.Translation;
 
-internal sealed record CanonicalPassTrace(string Function, string Pass, string Before, string After,
+public sealed record CanonicalPassTrace(string Function, string Pass, string Before, string After,
     string PreservedAnalyses, string InvalidatedAnalyses)
 {
     public ControlFlowAnalyses Preserved { get; init; }
     public ControlFlowAnalyses Invalidated { get; init; }
 }
-internal sealed record CanonicalDeferral(string Function, string Feature);
+public sealed record CanonicalDeferral(string Function, string Feature);
 
 public static class CanonicalShaderPipeline
 {
@@ -36,11 +36,12 @@ public static class CanonicalShaderPipeline
     public static CanonicalModule Prepare(Module input)
         => Prepare(new StructuredModuleSource(input));
 
-    internal static CanonicalModule Prepare(
+    public static CanonicalModule Prepare(
         ICanonicalModuleSource source,
         ICollection<CanonicalPassTrace>? traces = null,
         ICollection<CanonicalDeferral>? deferrals = null)
     {
+        ArgumentNullException.ThrowIfNull(source);
         source.ValidateDeclarations();
         var input = source.Declarations;
         var entryFunctions = ControlFlowAnalysis.EntryFunctions(input, source.NativeGraphs);
@@ -49,7 +50,8 @@ public static class CanonicalShaderPipeline
         foreach (var function in input.Functions) {
             var imported = source.ReadGraph(function);
             if (imported.Graph is not { } graph) {
-                var reason = imported.DeferredFeature!;
+                var reason = imported.DeferredFeature ?? throw new ArgumentException(
+                    $"Missing graph or deferral reason for '{function.Name}'.", nameof(source));
                 deferredFunctions.Add(function.Name, reason);
                 deferrals?.Add(new(function.Name, reason));
                 continue;

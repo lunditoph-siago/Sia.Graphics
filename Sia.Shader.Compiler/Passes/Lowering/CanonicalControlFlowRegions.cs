@@ -12,7 +12,7 @@ internal static class CanonicalControlFlowRegions
         ModuleValidator.Validate(result, native: true); return result;
     }
 
-    internal static ControlFlowFunction Run(ControlFlowFunction input)
+    private static ControlFlowFunction Run(ControlFlowFunction input)
     {
         var graph = input.Copy(); SplitPartialJoins(graph); var blocks = graph.Blocks.ToDictionary(b => b.Id);
         var dominance = ControlFlowAnalysis.Dominators(graph); var predecessors = ControlFlowAnalysis.Predecessors(graph);
@@ -96,7 +96,7 @@ internal static class CanonicalControlFlowRegions
                     copy.Instructions.AddRange(block.Instructions.Select(i => i with { Result = i.Result is { } value ? Value(value) : null, Operation = i.Operation.Map(Value) }));
                     copy.Terminator = block.Terminator is ControlFlowTerminator.Branch branch
                         ? new ControlFlowTerminator.Branch(new(branch.Edge.Target, branch.Edge.Arguments.Select(Value)))
-                        : block.Terminator.Map(Value);
+                        : block.Terminator.MapOperands(Value);
                     ControlFlowEdge Edge(ControlFlowEdge candidate) => ReferenceEquals(candidate, edge) ? new(copy.Id, candidate.Arguments) : candidate;
                     parent.Terminator = parent.Terminator switch {
                         ControlFlowTerminator.Branch b => b with { Edge = Edge(b.Edge) },

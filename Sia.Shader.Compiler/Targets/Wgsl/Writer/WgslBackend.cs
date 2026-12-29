@@ -8,13 +8,16 @@ using Sia.Shader.Compiler.Translation.Valid;
 
 namespace Sia.Shader.Compiler.Wgsl;
 
-internal sealed class WgslBackend : IShaderBackend<Module, string>
+public sealed class WgslBackend : IShaderBackend<Module, string>
 {
     public static readonly WgslBackend Instance = new();
 
     private WgslBackend() { }
 
     public void ValidateInput(Module module, ShaderTarget target)
+        => WgslTargetValidator.Instance.ValidateModule(module, target);
+
+    public void ValidateInput(CanonicalModule module, ShaderTarget target)
         => WgslTargetValidator.Instance.ValidateModule(module, target);
 
     public void ValidatePrepared(Module module, ShaderTarget target)

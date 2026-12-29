@@ -27,9 +27,10 @@ public static unsafe partial class Wgpu
         return CreateWgslShaderModule(device, wgslString.View, labelString.View);
     }
 
-    internal static WgpuHandle<WGPUShaderModule> CreateWgslShaderModule(
+    public static WgpuHandle<WGPUShaderModule> CreateWgslShaderModule(
         WgpuHandle<WGPUDevice> device, scoped ReadOnlySpan<byte> wgsl)
     {
+        if (wgsl.IsEmpty) throw new ArgumentException("WGSL source is empty.", nameof(wgsl));
         fixed (byte* code = wgsl) {
             var source = new WGPUStringView { Data = code, Length = (nuint)wgsl.Length };
             return CreateWgslShaderModule(device, source, WGPUStringView.Default);

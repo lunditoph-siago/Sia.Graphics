@@ -16,7 +16,7 @@ internal static class BindingWriter
 
         """;
 
-    internal static Dictionary<string, string> Write(HeaderSet data, bool win32)
+    public static Dictionary<string, string> Write(HeaderSet data, bool win32)
     {
         if (data.Functions.ContainsKey("vkCreateWin32SurfaceKHR") != win32 ||
             data.Records.ContainsKey("VkWin32SurfaceCreateInfoKHR") != win32)
@@ -125,7 +125,7 @@ internal static class BindingWriter
                 if (f.Section == "VK_KHR_win32_surface" && platform != "Windows") continue;
                 output.AppendLine("        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]")
                     .AppendLine($"        [DllImport(\"{library}\", ExactSpelling = true)]")
-                    .AppendLine($"        internal static extern {Signature(data, f)};");
+                    .AppendLine($"        public static extern {Signature(data, f)};");
             }
             output.AppendLine("    }");
         }

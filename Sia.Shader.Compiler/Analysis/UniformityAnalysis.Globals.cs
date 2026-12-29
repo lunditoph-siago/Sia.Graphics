@@ -5,7 +5,7 @@ namespace Sia.Shader.Compiler.Translation.Proc;
 
 internal static partial class UniformityAnalysis
 {
-    internal static IReadOnlySet<string> UniformPrivateGlobals(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
+    public static IReadOnlySet<string> UniformPrivateGlobals(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
     {
         bool ConstantInitializer(Expression? expression)
         {

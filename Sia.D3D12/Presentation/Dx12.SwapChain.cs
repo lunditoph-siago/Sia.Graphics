@@ -2,7 +2,7 @@ namespace Sia.D3D12;
 
 public static unsafe partial class Dx12
 {
-    internal static bool SupportsTearing(ComPtr<IDXGIFactory4> factory)
+    public static bool SupportsTearing(ComPtr<IDXGIFactory4> factory)
     {
         using var source = factory.Borrow();
         var iid = IDXGIFactory5.Iid;

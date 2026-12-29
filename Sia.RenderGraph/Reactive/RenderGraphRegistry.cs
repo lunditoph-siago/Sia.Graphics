@@ -132,10 +132,10 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
         => _boundBuffers[handle];
     internal BoundTexture Texture(RenderGraphTextureHandle handle) => _boundTextures[handle];
 
-    internal IBufferOwner Buffer(RenderGraphBufferKey key)
+    private IBufferOwner Buffer(RenderGraphBufferKey key)
         => _buffersIn.TryGetValue(key, out var owner) ? owner.Value : _ownedBuffers[key];
 
-    internal BoundTexture Texture(RenderGraphTextureKey key)
+    private BoundTexture Texture(RenderGraphTextureKey key)
         => _boundTextures[_textureHandles[key]];
 
     protected override void CheckMutable()

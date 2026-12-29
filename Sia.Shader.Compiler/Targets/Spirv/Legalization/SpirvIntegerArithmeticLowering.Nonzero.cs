@@ -34,7 +34,7 @@ internal static partial class SpirvIntegerArithmeticLowering
     {
         private readonly Dictionary<int, bool> _nonzero = [];
 
-        internal bool Nonzero(SsaValue value)
+        public bool Nonzero(SsaValue value)
         {
             if (_nonzero.TryGetValue(value.Id, out var known)) return known;
             _nonzero.Add(value.Id, false);

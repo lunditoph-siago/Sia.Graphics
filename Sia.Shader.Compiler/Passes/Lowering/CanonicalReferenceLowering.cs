@@ -12,14 +12,14 @@ internal static partial class CanonicalReferenceLowering
     private sealed record Choice(Shape Shape, SsaValue Condition, SsaValue?[] Indices);
     private sealed record Encoded(SsaValue Tag, Dictionary<(string Shape, int Part), SsaValue> Indices);
 
-    internal static CanonicalModule Run(CanonicalModule input, bool lowerPointers = true)
+    public static CanonicalModule Run(CanonicalModule input, bool lowerPointers = true)
     {
         input = LocalizePrivateSlots(input);
         var result = input with { Functions = input.Functions.ToDictionary(p => p.Key, p => Run(p.Value, lowerPointers), StringComparer.Ordinal) };
         ModuleValidator.Validate(result, native: true); return result;
     }
 
-    internal static ControlFlowFunction Run(ControlFlowFunction input, bool lowerPointers = true)
+    public static ControlFlowFunction Run(ControlFlowFunction input, bool lowerPointers = true)
     {
         var memory = input.Blocks.SelectMany(b => b.Instructions).Any(i => i.Operation is ValueOperation.Local
             && i.Result?.Type is ShaderType.Pointer { Base: ShaderType.Pointer });

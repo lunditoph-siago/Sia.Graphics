@@ -33,8 +33,11 @@ public sealed class CilFrontend
         return Analyze(peReader, intrinsics, "<memory>");
     }
 
-    internal static CilFrontendResult Analyze(PEReader peReader, IntrinsicCatalog intrinsics, string assemblyPath)
+    public static CilFrontendResult Analyze(PEReader peReader, IntrinsicCatalog intrinsics, string assemblyPath)
     {
+        ArgumentNullException.ThrowIfNull(peReader);
+        ArgumentNullException.ThrowIfNull(intrinsics);
+        ArgumentException.ThrowIfNullOrWhiteSpace(assemblyPath);
         if (!peReader.HasMetadata) {
             throw new BadImageFormatException(
                 $"'{assemblyPath}' does not contain managed metadata.");

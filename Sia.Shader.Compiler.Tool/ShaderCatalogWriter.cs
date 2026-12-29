@@ -12,7 +12,7 @@ internal sealed class ShaderCatalogWriter(bool graph)
     private readonly StringBuilder _arguments = new();
     private readonly Dictionary<string, string> _typeOwners = new(StringComparer.Ordinal);
 
-    internal readonly record struct Fragment(string Declaration, string Arguments, string[] TypeNames);
+    public readonly record struct Fragment(string Declaration, string Arguments, string[] TypeNames);
 
     public void Add(string name, Fragment fragment)
     {
@@ -37,7 +37,7 @@ internal sealed class ShaderCatalogWriter(bool graph)
         return new(declaration, arguments.ToString(), typeNames);
     }
 
-    internal static string Artifact(string name, ShaderEntry entry, Target target, byte[] code, PhysicalBinding[] map)
+    public static string Artifact(string name, ShaderEntry entry, Target target, byte[] code, PhysicalBinding[] map)
     {
         var group = entry.Workgroup is { } g ? $"new WorkgroupSize({g.X}, {g.Y}, {g.Z})" : "null";
         var bindings = string.Join(", ", map.Select(static b =>

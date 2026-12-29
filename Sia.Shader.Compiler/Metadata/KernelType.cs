@@ -11,8 +11,8 @@ public sealed record KernelType(
 {
     public static KernelType Void { get; } = new("System.Void");
 
-    internal TypeDefinitionHandle Definition { get; init; }
-    internal ImmutableArray<KernelType> Arguments { get; init; } = [];
+    public TypeDefinitionHandle Definition { get; internal init; }
+    public ImmutableArray<KernelType> Arguments { get; internal init; } = [];
     internal string Key => ElementType is not null ? $"{Name}<{ElementType.Key}>" :
         Arguments.IsEmpty ? Name : $"{Name}<{string.Join(",", Arguments.Select(a => a.Key))}>";
 
@@ -20,7 +20,7 @@ public sealed record KernelType(
         other is not null && Name == other.Name && IsByReference == other.IsByReference &&
         ElementType == other.ElementType && Arguments.SequenceEqual(other.Arguments);
 
-    internal static bool SignatureMatches(MethodSignature<KernelType> candidate, MethodSignature<KernelType> target) =>
+    public static bool SignatureMatches(MethodSignature<KernelType> candidate, MethodSignature<KernelType> target) =>
         candidate.Header.Equals(target.Header) &&
         candidate.GenericParameterCount == target.GenericParameterCount &&
         candidate.RequiredParameterCount == target.RequiredParameterCount &&

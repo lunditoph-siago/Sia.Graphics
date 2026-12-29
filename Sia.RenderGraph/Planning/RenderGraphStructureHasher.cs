@@ -1,8 +1,8 @@
 namespace Sia.RenderGraph;
 
-internal static class RenderGraphStructureHasher
+public static partial class RenderGraphCompiler
 {
-    public static RenderGraphStructureHash Compute(RenderGraphDefinition definition, int[]? scheduledPasses)
+    private static RenderGraphStructureHash ComputeStructureHash(RenderGraphDefinition definition, int[]? scheduledPasses)
     {
         var hash = new StableHash64();
         hash.Add(scheduledPasses is null ? 1u : 2u);

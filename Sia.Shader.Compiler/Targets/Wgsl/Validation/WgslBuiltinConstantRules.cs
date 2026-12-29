@@ -4,7 +4,7 @@ namespace Sia.Shader.Compiler.Wgsl;
 
 internal static class WgslBuiltinConstantRules
 {
-    internal static int? InvalidArgument(string name, ShaderType type, Func<int, Expression?> constant)
+    public static int? InvalidArgument(string name, ShaderType type, Func<int, Expression?> constant)
     {
         double[]? Numbers(int index) => constant(index) switch {
             Expression.Literal literal => [Number(literal.Value)],

@@ -28,11 +28,9 @@ public static partial class SpirvWriter
         return SpirvIntegerArithmeticLowering.Run(canonical, options?.EmitIntegerDivisionChecks ?? true);
     }
 
-    internal static byte[] WriteCanonical(CanonicalModule module, ShaderTarget target, SpirvWriteOptions? options)
+    public static byte[] WriteCanonical(CanonicalModule module, ShaderTarget target, SpirvWriteOptions? options = null)
     {
         var backend = options is null ? SpirvBackend.Default : new SpirvBackend(options);
-        backend.ValidateInput(module, target);
-        ModuleValidator.Validate(module);
         return ShaderOutputPipeline.WriteCanonical(module, target, backend).ToBytes();
     }
 

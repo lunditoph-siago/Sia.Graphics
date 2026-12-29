@@ -103,7 +103,7 @@ public static unsafe partial class Dx12
         list.Pointer->ResourceBarrier(1, &barrier);
     }
 
-    internal static D3D12_RESOURCE_BARRIER TransitionBarrier(ID3D12Resource* resource,
+    public static D3D12_RESOURCE_BARRIER TransitionBarrier(ID3D12Resource* resource,
         D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after, uint subresource = uint.MaxValue)
     {
         var barrier = new D3D12_RESOURCE_BARRIER { Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION };

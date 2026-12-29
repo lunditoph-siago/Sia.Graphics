@@ -29,15 +29,17 @@ public static partial class Wgpu
         CancellationToken cancellationToken = default)
         => RequestDefaultAdapterAsync(instance, default, cancellationToken);
 
-    internal static async Task<WgpuHandle<WGPUAdapter>> RequestDefaultAdapterAsync(
-        WgpuHandle<WGPUInstance> instance, WgpuHandle<WGPUSurface> surface, CancellationToken cancellationToken)
+    public static async Task<WgpuHandle<WGPUAdapter>> RequestDefaultAdapterAsync(
+        WgpuHandle<WGPUInstance> instance, WgpuHandle<WGPUSurface> surface, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var options = WGPURequestAdapterOptions.Default;
-        unsafe { options.CompatibleSurface = surface.Pointer; }
-        // The second request can outlive the caller's original instance reference.
+        // A fallback request can outlive the caller's references.
         var retained = Retain(instance);
+        WgpuHandle<WGPUSurface> compatible = default;
         try {
+            if (!surface.IsNull) compatible = Retain(surface);
+            unsafe { options.CompatibleSurface = compatible.Pointer; }
             options.FeatureLevel = WGPUFeatureLevel.Core;
             var core = await RequestAdapterOnceAsync(retained, in options, cancellationToken)
                 .ConfigureAwait(OperatingSystem.IsBrowser());
@@ -49,6 +51,7 @@ public static partial class Wgpu
             return compatibility.GetOrThrow(core);
         }
         finally {
+            Release(ref compatible);
             Release(ref retained);
         }
     }

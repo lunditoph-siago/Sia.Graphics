@@ -8,7 +8,7 @@ namespace Sia.Shader.Compiler.Wgsl;
 
 internal static class WgslUniformInputLowering
 {
-    internal static CanonicalModule Run(CanonicalModule input)
+    public static CanonicalModule Run(CanonicalModule input)
     {
         var entries = input.Functions.Values.Where(g => g.Signature.Stage is not null).ToArray();
         if (entries.Length != 1 || input.Functions.Count != input.Declarations.Functions.Count) return input;

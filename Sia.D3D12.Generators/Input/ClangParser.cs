@@ -8,11 +8,11 @@ namespace Sia.D3D12.Generators;
 
 internal static class ClangParser
 {
-    internal static IncrementalValueProvider<string> PackageRoot(IncrementalGeneratorInitializationContext context)
+    public static IncrementalValueProvider<string> PackageRoot(IncrementalGeneratorInitializationContext context)
         => context.AnalyzerConfigOptionsProvider.Select(static (options, _) =>
             options.GlobalOptions.TryGetValue("build_property.NuGetPackageRoot", out var path) ? path : "");
 
-    internal static TResult Parse<TResult>(
+    public static TResult Parse<TResult>(
         string fileName,
         string source,
         string[] arguments,
@@ -47,19 +47,19 @@ internal static class ClangParser
         }
     }
 
-    internal static string GetSpelling(this CXCursor cursor)
+    public static string GetSpelling(this CXCursor cursor)
     {
         using var spelling = cursor.Spelling;
         return spelling.CString;
     }
 
-    internal static string GetSpelling(this CXType type)
+    public static string GetSpelling(this CXType type)
     {
         using var spelling = type.Spelling;
         return spelling.CString;
     }
 
-    internal static unsafe IReadOnlyList<CXCursor> Children(this CXCursor cursor)
+    public static unsafe IReadOnlyList<CXCursor> Children(this CXCursor cursor)
     {
         var children = new List<CXCursor>();
         var handle = GCHandle.Alloc(children);
@@ -82,7 +82,7 @@ internal static class ClangParser
     private static readonly Type? s_NativeLibrary = typeof(Marshal).Assembly.GetType("System.Runtime.InteropServices.NativeLibrary");
     private static Libraries? s_Libraries;
 
-    internal static void Initialize(string root)
+    public static void Initialize(string root)
     {
         var interop = typeof(CXIndex).Assembly;
         lock (interop) {
@@ -90,8 +90,7 @@ internal static class ClangParser
             var runtime = new Libraries(root);
             if (s_NativeLibrary == null) {
                 // The .NET Framework host resolves preloaded DLLs by name.
-                _ = runtime._clang.Value;
-                _ = runtime._clangSharp.Value;
+                runtime.Preload();
             }
             else {
                 // NativeLibrary is absent from netstandard2.0.
@@ -111,10 +110,10 @@ internal static class ClangParser
 
     private sealed class Libraries
     {
-        internal readonly Lazy<IntPtr> _clang;
-        internal readonly Lazy<IntPtr> _clangSharp;
+        private readonly Lazy<IntPtr> _clang;
+        private readonly Lazy<IntPtr> _clangSharp;
 
-        internal Libraries(string root)
+        public Libraries(string root)
         {
             if (string.IsNullOrWhiteSpace(root) || !Path.IsPathRooted(root))
                 throw new InvalidOperationException("Expose NuGetPackageRoot to the binding generator.");
@@ -135,6 +134,12 @@ internal static class ClangParser
                     "runtimes", rid, "native", name + extension);
                 return new Lazy<IntPtr>(() => Load(path));
             }
+        }
+
+        public void Preload()
+        {
+            _ = _clang.Value;
+            _ = _clangSharp.Value;
         }
 
         public IntPtr Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)

@@ -6,14 +6,13 @@ namespace Sia.Shader.Compiler.Hlsl;
 
 public static class HlslWriter
 {
-    public static string Write(Module module)
+    public static string Write(Module module) => Write(module, null);
+
+    public static string Write(Module module, List<IoBinding>? fragmentInputs)
     {
         ArgumentNullException.ThrowIfNull(module);
-        return Write(module, null);
+        return new Writer(module, fragmentInputs).Emit();
     }
-
-    internal static string Write(Module module, List<IoBinding>? fragmentInputs)
-        => new Writer(module, fragmentInputs).Emit();
 
     private static NotSupportedException Unsupported(string detail)
         => new($"HLSL output does not support {detail}.");

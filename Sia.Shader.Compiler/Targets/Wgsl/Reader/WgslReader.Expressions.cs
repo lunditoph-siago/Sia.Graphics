@@ -229,7 +229,7 @@ public static partial class WgslReader
         {
             ShaderType type;
             if (name.Templates.Count == 0 && name.Text.Length == 4 && name.Text.StartsWith("vec", StringComparison.Ordinal) && name.Text[3] is >= '2' and <= '4') {
-                var scalar = arguments.Length == 0 ? WgslNumbers.s_AbstractInt : arguments[0].Type switch { ShaderType.Scalar s => s, ShaderType.Vector v => v.Component, _ => throw Error("Invalid vector component.") };
+                var scalar = arguments.Length == 0 ? WgslNumbers.AbstractInt : arguments[0].Type switch { ShaderType.Scalar s => s, ShaderType.Vector v => v.Component, _ => throw Error("Invalid vector component.") };
                 foreach (var argument in arguments.Skip(1)) {
                     var other = argument.Type is ShaderType.Vector v ? v.Component : argument.Type;
                     if (scalar != other) scalar = Implicit(scalar, other) && other is ShaderType.Scalar s ? s : Implicit(other, scalar) ? scalar : throw Error("Vector components have incompatible types.");
@@ -237,10 +237,10 @@ public static partial class WgslReader
                 type = new ShaderType.Vector(name.Text[3] - '0', scalar);
             }
             else if (name.Templates.Count == 0 && name.Text.Length == 6 && name.Text.StartsWith("mat", StringComparison.Ordinal) && name.Text[3] is >= '2' and <= '4' && name.Text[4] == 'x' && name.Text[5] is >= '2' and <= '4') {
-                var scalar = WgslNumbers.s_AbstractFloat;
+                var scalar = WgslNumbers.AbstractFloat;
                 foreach (var argument in arguments) {
                     var component = argument.Type switch { ShaderType.Scalar s => s, ShaderType.Vector v => v.Component, ShaderType.Matrix m => m.Component, _ => throw Error("Invalid matrix component.", name.Span) };
-                    if (component.Kind == ScalarKind.AbstractInt) component = WgslNumbers.s_AbstractFloat;
+                    if (component.Kind == ScalarKind.AbstractInt) component = WgslNumbers.AbstractFloat;
                     if (Implicit(scalar, component)) scalar = component;
                     else if (!Implicit(component, scalar)) throw Error("Matrix components have incompatible types.", name.Span);
                 }

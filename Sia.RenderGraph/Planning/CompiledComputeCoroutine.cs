@@ -22,21 +22,31 @@ public sealed class CompiledComputeCoroutine
         ArgumentNullException.ThrowIfNull(compilation);
         if (compilation.Stages.Count == 0 || compilation.FrameStride == 0)
             throw new ArgumentException("Expected at least one stage and a nonzero frame stride.", nameof(compilation));
-        Compilation = compilation;
+        Compilation = compilation with {
+            Bindings = Array.AsReadOnly(compilation.Bindings.ToArray()),
+            Stages = Array.AsReadOnly(compilation.Stages.Select(static stage =>
+                stage with { Bindings = Array.AsReadOnly(stage.Bindings.ToArray()) }).ToArray()),
+            Wavefront = compilation.Wavefront is { } wavefront
+                ? wavefront with { Stages = Array.AsReadOnly(wavefront.Stages.ToArray()) }
+                : null
+        };
         var slots = new Dictionary<uint, int>();
-        foreach (var binding in compilation.Bindings)
+        foreach (var binding in Compilation.Bindings)
             slots.Add(binding, slots.Count);
-        _stages = new CompiledComputeShader[compilation.Stages.Count];
+        _stages = new CompiledComputeShader[Compilation.Stages.Count];
         _arguments = new int[_stages.Length][];
         for (var i = 0; i < _stages.Length; ++i) {
-            var stage = _stages[i] = new(compilation.Stages[i]) {
-                Wavefront = i == 0 && compilation.Wavefront is not null ? this : null
+            var stage = _stages[i] = new(Compilation.Stages[i]) {
+                Wavefront = i == 0 && Compilation.Wavefront is not null ? this : null
             };
+            if (stage.Bindings.Count == 0 || stage.Bindings.Count - 1 > slots.Count)
+                throw new ArgumentException("Expected data bindings followed by a frame binding.", nameof(compilation));
             var arguments = _arguments[i] = new int[stage.Bindings.Count - 1];
             for (var j = 0; j < arguments.Length; ++j)
-                arguments[j] = slots[stage.Bindings[j].Binding];
+                if (!slots.TryGetValue(stage.Bindings[j].Binding, out arguments[j]))
+                    throw new ArgumentException("Unknown coroutine binding.", nameof(compilation));
         }
-        if (compilation.Wavefront is null) return;
+        if (Compilation.Wavefront is null) return;
         var parameters = new ComputeParameter[slots.Count + 1];
         foreach (var group in _stages.SelectMany(static s => s.Bindings.SkipLast(1)).GroupBy(static b => b.Binding)) {
             var first = group.First();

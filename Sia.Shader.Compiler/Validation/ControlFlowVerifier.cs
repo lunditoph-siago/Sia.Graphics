@@ -4,10 +4,11 @@ using Sia.Shader.Compiler.Translation.IR.ControlFlow;
 
 namespace Sia.Shader.Compiler.Translation.Valid;
 
-internal static class ControlFlowVerifier
+public static class ControlFlowVerifier
 {
     public static void Validate(CanonicalModule module)
     {
+        ArgumentNullException.ThrowIfNull(module);
         void Require(bool condition, string message)
         {
             if (!condition) throw new ShaderException(DiagnosticStage.Validation, "Canonical module: " + message);
@@ -34,9 +35,14 @@ internal static class ControlFlowVerifier
         foreach (var function in module.Functions.Values) Validate(function, module.Declarations, calleeEffects: effects);
     }
 
-    public static void Validate(ControlFlowFunction function, Module module, ControlFlowAnalysisContext? analyses = null,
+    public static void Validate(ControlFlowFunction function, Module module)
+        => Validate(function, module, null);
+
+    internal static void Validate(ControlFlowFunction function, Module module, ControlFlowAnalysisContext? analyses = null,
         IReadOnlyDictionary<string, ShaderEffects>? calleeEffects = null)
     {
+        ArgumentNullException.ThrowIfNull(function);
+        ArgumentNullException.ThrowIfNull(module);
         analyses?.RequireFunction(function);
         analyses ??= new ControlFlowAnalysisContext(function);
         void Require(bool condition, string message, SourceSpan span = default)

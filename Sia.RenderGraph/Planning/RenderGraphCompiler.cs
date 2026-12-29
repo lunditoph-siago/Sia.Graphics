@@ -53,7 +53,7 @@ public static partial class RenderGraphCompiler
             passes,
             passGroups,
             passStatuses,
-            RenderGraphStructureHasher.Compute(definition, scheduled ? executionOrder : null),
+            ComputeStructureHash(definition, scheduled ? executionOrder : null),
             definition.PassCount);
     }
 

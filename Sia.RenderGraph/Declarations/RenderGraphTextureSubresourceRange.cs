@@ -13,8 +13,11 @@ public readonly record struct RenderGraphTextureSubresourceRange(
         => RenderGraphValidation.Normalize(descriptor, this);
 
     public bool Contains(in RenderGraphTextureSubresourceRange view)
-        => view.BaseMipLevel >= BaseMipLevel && view.BaseArrayLayer >= BaseArrayLayer
-            && (ulong)view.BaseMipLevel + view.MipLevelCount <= (ulong)BaseMipLevel + MipLevelCount
-            && (ulong)view.BaseArrayLayer + view.ArrayLayerCount <= (ulong)BaseArrayLayer + ArrayLayerCount
+        => Contains(BaseMipLevel, MipLevelCount, view.BaseMipLevel, view.MipLevelCount)
+            && Contains(BaseArrayLayer, ArrayLayerCount, view.BaseArrayLayer, view.ArrayLayerCount)
             && (Aspect == RenderGraphTextureAspect.All || Aspect == view.Aspect);
+
+    private static bool Contains(uint start, uint count, uint viewStart, uint viewCount)
+        => viewStart >= start && (count == 0 ||
+            viewCount != 0 && (ulong)viewStart + viewCount <= (ulong)start + count);
 }

@@ -7,16 +7,18 @@ using Sia.Shader.Compiler.IL;
 using Sia.Shader.Compiler.Metadata;
 using Sia.Shader.Compiler.Model;
 
-namespace Sia.Shader.Compiler.Tool;
+namespace Sia.Shader.Compiler;
 
-internal sealed class ShaderDependencies(PEReader pe, IntrinsicCatalog intrinsics)
+public sealed partial class CompilationSession
 {
-    private readonly MetadataReader _reader = pe.GetMetadataReader();
-    private readonly CilCallResolver _calls = new(pe.GetMetadataReader(), intrinsics);
-    private readonly KernelTypeProvider _types = new();
+    private static readonly KernelTypeProvider s_Types = new();
 
-    public string? Fingerprint(ShaderKernel entry, ShaderKernel? fragment)
+    public string? GetIlDependencyFingerprint(ShaderKernel entry, ShaderKernel? fragment = null)
     {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(entry);
+        var reader = _reader.GetMetadataReader();
+        var calls = _dependencyCalls ??= new CilCallResolver(reader, _intrinsics);
         using var buffer = new MemoryStream();
         using var writer = new BinaryWriter(buffer);
         var declarations = new HashSet<TypeDefinitionHandle>();
@@ -34,7 +36,7 @@ internal sealed class ShaderDependencies(PEReader pe, IntrinsicCatalog intrinsic
 
         void Visit(int token, GenericContext? caller, bool root = false)
         {
-            var call = _calls.Resolve(token, caller);
+            var call = calls.Resolve(token, caller);
             writer.Write(call.DeclaringType);
             writer.Write(call.Name);
             writer.Write(call.Signature.Header.RawValue);
@@ -54,22 +56,22 @@ internal sealed class ShaderDependencies(PEReader pe, IntrinsicCatalog intrinsic
             var id = (call.MetadataToken, call.Owner.Key, string.Join(",", arguments.Select(t => t.Key)));
             if (!methods.Add(id)) return;
             active.Add(call.MetadataToken);
-            var method = _reader.GetMethodDefinition((MethodDefinitionHandle)handle);
+            var method = reader.GetMethodDefinition((MethodDefinitionHandle)handle);
             writer.Write((int)method.Attributes);
             writer.Write((int)method.ImplAttributes);
             Attributes(method.GetCustomAttributes());
             writer.Write(method.GetParameters().Count);
             foreach (var param in method.GetParameters()) {
-                var parameter = _reader.GetParameter(param);
+                var parameter = reader.GetParameter(param);
                 writer.Write(parameter.SequenceNumber);
-                writer.Write(_reader.GetString(parameter.Name));
+                writer.Write(reader.GetString(parameter.Name));
                 Attributes(parameter.GetCustomAttributes());
             }
 
-            var body = pe.GetMethodBody(method.RelativeVirtualAddress);
+            var body = _reader.GetMethodBody(method.RelativeVirtualAddress);
             if (body.ExceptionRegions.Length != 0) throw new InvalidDataException("Exception regions are not supported.");
             var locals = body.LocalSignature.IsNil ? [] :
-                _reader.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(_types, context);
+                reader.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(s_Types, context);
             writer.Write(locals.Length);
             foreach (var local in locals) Type(local);
             var il = body.GetILBytes() ?? throw new InvalidDataException("Missing CIL.");
@@ -81,18 +83,18 @@ internal sealed class ShaderDependencies(PEReader pe, IntrinsicCatalog intrinsic
                 else if (op.OpCode.OperandType == OperandType.InlineField) {
                     var field = MetadataTokens.EntityHandle(op.Operand.GetInt32(op.Offset));
                     if (field.Kind == HandleKind.FieldDefinition) {
-                        var definition = _reader.GetFieldDefinition((FieldDefinitionHandle)field);
-                        writer.Write(_reader.GetString(definition.Name));
-                        Type(KernelType.Local(_reader, definition.GetDeclaringType()));
+                        var definition = reader.GetFieldDefinition((FieldDefinitionHandle)field);
+                        writer.Write(reader.GetString(definition.Name));
+                        Type(KernelType.Local(reader, definition.GetDeclaringType()));
                     }
                     else {
-                        var reference = _reader.GetMemberReference((MemberReferenceHandle)field);
-                        writer.Write(_reader.GetString(reference.Name));
-                        Type(KernelType.Decode(_reader, MetadataTokens.GetToken(reference.Parent)));
+                        var reference = reader.GetMemberReference((MemberReferenceHandle)field);
+                        writer.Write(reader.GetString(reference.Name));
+                        Type(KernelType.Decode(reader, MetadataTokens.GetToken(reference.Parent)));
                     }
                 }
                 else if (op.OpCode.OperandType == OperandType.InlineType)
-                    Type(KernelType.Decode(_reader, op.Operand.GetInt32(op.Offset)));
+                    Type(KernelType.Decode(reader, op.Operand.GetInt32(op.Offset)));
                 else if (op.OpCode.OperandType is OperandType.InlineString or OperandType.InlineTok or OperandType.InlineSig)
                     throw new NotSupportedException("Untracked shader metadata.");
             }
@@ -106,20 +108,20 @@ internal sealed class ShaderDependencies(PEReader pe, IntrinsicCatalog intrinsic
             if (type.ElementType != null) Type(type.ElementType);
             foreach (var argument in type.Arguments) Type(argument);
             if (type.Definition.IsNil || !declarations.Add(type.Definition)) return;
-            var definition = _reader.GetTypeDefinition(type.Definition);
+            var definition = reader.GetTypeDefinition(type.Definition);
             writer.Write((int)definition.Attributes);
             writer.Write(definition.GetLayout().PackingSize);
             writer.Write(definition.GetLayout().Size);
-            writer.Write(MetadataNames.GetTypeName(_reader, definition.BaseType));
+            writer.Write(MetadataNames.GetTypeName(reader, definition.BaseType));
             writer.Write(definition.GetGenericParameters().Count);
             Attributes(definition.GetCustomAttributes());
             foreach (var handle in definition.GetFields()) {
-                var field = _reader.GetFieldDefinition(handle);
+                var field = reader.GetFieldDefinition(handle);
                 if ((field.Attributes & System.Reflection.FieldAttributes.Static) != 0) continue;
-                writer.Write(_reader.GetString(field.Name));
+                writer.Write(reader.GetString(field.Name));
                 writer.Write(field.GetOffset());
                 Attributes(field.GetCustomAttributes());
-                Type(field.DecodeSignature(_types, null));
+                Type(field.DecodeSignature(s_Types, null));
             }
         }
 
@@ -127,9 +129,9 @@ internal sealed class ShaderDependencies(PEReader pe, IntrinsicCatalog intrinsic
         {
             writer.Write(attributes.Count);
             foreach (var handle in attributes) {
-                var attribute = _reader.GetCustomAttribute(handle);
-                writer.Write(MetadataNames.GetAttributeTypeName(_reader, attribute));
-                var bytes = _reader.GetBlobBytes(attribute.Value);
+                var attribute = reader.GetCustomAttribute(handle);
+                writer.Write(MetadataNames.GetAttributeTypeName(reader, attribute));
+                var bytes = reader.GetBlobBytes(attribute.Value);
                 writer.Write(bytes.Length);
                 writer.Write(bytes);
             }

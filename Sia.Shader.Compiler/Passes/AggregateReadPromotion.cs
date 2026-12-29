@@ -8,7 +8,7 @@ internal static class AggregateReadPromotion
 {
     private sealed record Address(SsaValue Root, IReadOnlyList<ControlFlowInstruction> Path);
 
-    internal static void Run(ControlFlowFunction graph, bool dynamicCompositeIndexing = false)
+    public static void Run(ControlFlowFunction graph, bool dynamicCompositeIndexing = false)
     {
         var instructions = graph.Blocks.SelectMany(b => b.Instructions).ToArray();
         var definitions = instructions.Where(i => i.Result is not null).ToDictionary(i => i.Result!.Value.Id, i => i.Operation);

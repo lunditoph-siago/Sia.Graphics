@@ -56,7 +56,7 @@ public readonly record struct TypeLayout(uint Alignment, uint Size, bool IsRunti
         return new(alignment, RoundUp(alignment, size), runtime);
     }
 
-    internal static TypeLayout Of(ShaderType type, MatrixStorageLayout matrix)
+    public static TypeLayout Of(ShaderType type, MatrixStorageLayout matrix)
     {
         if (type is ShaderType.Matrix m) {
             var vector = Of(new ShaderType.Vector(matrix.RowMajor ? m.Columns : m.Rows, m.Component));

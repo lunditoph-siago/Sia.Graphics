@@ -13,7 +13,7 @@ internal static class SpirvRayQueryLowering
     private static bool HighLevel(string name) => name.StartsWith("rayQuery", StringComparison.Ordinal)
         || name is "getCommittedHitVertexPositions" or "getCandidateHitVertexPositions";
 
-    internal static CanonicalModule Run(CanonicalModule input)
+    public static CanonicalModule Run(CanonicalModule input)
     {
         ModuleValidator.Validate(input, native: true);
         var graphs = input.Functions.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
@@ -54,7 +54,7 @@ internal static class SpirvRayQueryLowering
         private ControlFlowInstruction _origin = null!;
         private int _nextName;
 
-        internal FunctionLowering(ControlFlowFunction input, Module module, IReadOnlyDictionary<string, ShaderEffects> calleeEffects)
+        public FunctionLowering(ControlFlowFunction input, Module module, IReadOnlyDictionary<string, ShaderEffects> calleeEffects)
         {
             _graph = input.Copy(); _module = module; _calleeEffects = calleeEffects;
             _definitions = _graph.Blocks.SelectMany(b => b.Instructions).Where(i => i.Result is not null).ToDictionary(i => i.Result!.Value.Id);
@@ -80,7 +80,7 @@ internal static class SpirvRayQueryLowering
                 _graph.Value(new ShaderType.Pointer(ShaderType.F32, AddressSpace.Function)), _graph.Value(new ShaderType.Pointer(ShaderType.F32, AddressSpace.Function))));
         }
 
-        internal ControlFlowFunction Run()
+        public ControlFlowFunction Run()
         {
             foreach (var block in _graph.Blocks.ToArray()) {
                 var instructions = block.Instructions.ToArray(); block.Instructions.Clear();

@@ -35,14 +35,14 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
     private static Expression.Reference Place(string name, ShaderType type) => new(name, new ShaderType.Pointer(type, AddressSpace.Function));
     private static Expression Zero(ShaderType type) => new Expression.Construct(type, []);
 
-    internal static CanonicalModule Prepare(ReadOnlyMemory<byte> assemblyImage, ReadOnlyMemory<byte> intrinsicImage,
+    public static CanonicalModule Prepare(ReadOnlyMemory<byte> assemblyImage, ReadOnlyMemory<byte> intrinsicImage,
         ShaderKernel kernel, KernelAbiLayout layout)
     {
         return Prepare(ReadCanonical(assemblyImage, intrinsicImage, kernel, layout));
     }
 
-    internal static CanonicalModule Prepare(CompilationSession session, ShaderKernel kernel, KernelAbiLayout layout)
-        => Prepare(ReadCanonical(session.Reader, session.Intrinsics, kernel, layout));
+    public static CanonicalModule Prepare(PEReader reader, IntrinsicCatalog intrinsics, ShaderKernel kernel, KernelAbiLayout layout)
+        => Prepare(ReadCanonical(reader, intrinsics, kernel, layout));
 
     private static CanonicalModule Prepare(CanonicalModule frontend)
     {
@@ -55,7 +55,7 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
         return CanonicalControlFlowRegions.Run(canonical);
     }
 
-    internal static bool TryPrepareDirectOutput(CanonicalModule module)
+    public static bool TryPrepareDirectOutput(CanonicalModule module)
     {
         if (module.DeferredFunctions.Count != 0 || module.Functions.Values.Any(static graph =>
             graph.Signature.Stage is not (null or ShaderStage.Compute) || graph.Loops.Count != 0
@@ -74,7 +74,7 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
         return true;
     }
 
-    internal static CanonicalModule ReadCanonical(ReadOnlyMemory<byte> assemblyImage, ReadOnlyMemory<byte> intrinsicImage,
+    private static CanonicalModule ReadCanonical(ReadOnlyMemory<byte> assemblyImage, ReadOnlyMemory<byte> intrinsicImage,
         ShaderKernel kernel, KernelAbiLayout layout)
     {
         using var stream = new MemoryStream(assemblyImage.ToArray(), writable: false);

@@ -6,7 +6,7 @@ internal static class OverrideExpressions
 
     public static bool IsValid(Expression expression, IReadOnlyDictionary<string, ShaderConstant> constants) => new Checker(constants).IsValid(expression);
 
-    internal sealed class Checker(IReadOnlyDictionary<string, ShaderConstant> constants)
+    public sealed class Checker(IReadOnlyDictionary<string, ShaderConstant> constants)
     {
         private readonly HashSet<string> _active = new(StringComparer.Ordinal);
         private readonly Dictionary<Expression, bool> _expressions = new(ReferenceEqualityComparer.Instance);

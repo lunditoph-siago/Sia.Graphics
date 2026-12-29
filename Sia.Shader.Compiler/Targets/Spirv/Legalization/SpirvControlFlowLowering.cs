@@ -18,7 +18,7 @@ internal sealed record SpirvRuntimeArrayLength(SsaValue? Structure, string? Glob
 
 internal static class SpirvControlFlowLowering
 {
-    internal static CanonicalModule Capture(Module module)
+    public static CanonicalModule Capture(Module module)
     {
         var graphs = new Dictionary<string, ControlFlowFunction>(StringComparer.Ordinal);
         var deferred = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -28,14 +28,14 @@ internal static class SpirvControlFlowLowering
         return new(module, graphs, deferred, module.Functions.Where(f => f.Stage is not null).Select(f => f.Name).ToHashSet(StringComparer.Ordinal));
     }
 
-    internal static bool TryRead(ShaderFunction function, Module module, out ControlFlowFunction? graph, out string? reason,
+    private static bool TryRead(ShaderFunction function, Module module, out ControlFlowFunction? graph, out string? reason,
         IReadOnlyDictionary<string, ShaderEffects>? calleeEffects = null)
     {
         if (!StructuredControlFlowReader.TryRead(function, module, out graph, out reason, calleeEffects)) return false;
         return TryPrepare(graph!, module, out reason, calleeEffects);
     }
 
-    internal static bool TryPrepare(ControlFlowFunction graph, Module module, out string? reason,
+    public static bool TryPrepare(ControlFlowFunction graph, Module module, out string? reason,
         IReadOnlyDictionary<string, ShaderEffects>? calleeEffects = null)
     {
         reason = null;
@@ -57,7 +57,7 @@ internal static class SpirvControlFlowLowering
         return true;
     }
 
-    internal static SpirvPhysicalLayout Prepare(SpirvPhysicalLayout layout,
+    public static SpirvPhysicalLayout Prepare(SpirvPhysicalLayout layout,
         IReadOnlyDictionary<string, ControlFlowFunction>? ownedGraphs = null)
     {
         var functions = new Dictionary<string, SpirvFunctionControlFlow>(StringComparer.Ordinal);
@@ -102,7 +102,7 @@ internal static class SpirvControlFlowLowering
         };
     }
 
-    internal static SpirvFunctionControlFlow Prepare(ControlFlowFunction input, Module module,
+    public static SpirvFunctionControlFlow Prepare(ControlFlowFunction input, Module module,
         IReadOnlyDictionary<string, ShaderEffects>? calleeEffects = null)
     {
         ControlFlowVerifier.Validate(input, module, calleeEffects: calleeEffects);

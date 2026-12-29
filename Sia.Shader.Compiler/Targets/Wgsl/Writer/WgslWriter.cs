@@ -62,7 +62,7 @@ public static partial class WgslWriter
         return $"texture_{(image.Multisampled ? "multisampled_" : "")}{dimension}<{TypeName(image.Component)}>";
     }
 
-    internal static string Space(AddressSpace space) => space switch {
+    private static string Space(AddressSpace space) => space switch {
         AddressSpace.Function => "function",
         AddressSpace.Private => "private",
         AddressSpace.Workgroup => "workgroup",
@@ -72,7 +72,7 @@ public static partial class WgslWriter
         AddressSpace.TaskPayload => "task_payload",
         _ => throw new ShaderException(DiagnosticStage.WgslWrite, "Handle space is implicit in WGSL.")
     };
-    internal static string Access(StorageAccess access) => access switch {
+    private static string Access(StorageAccess access) => access switch {
         StorageAccess.Read => "read",
         StorageAccess.Write => "write",
         StorageAccess.ReadWrite => "read_write",
@@ -80,7 +80,6 @@ public static partial class WgslWriter
         _ => throw new ShaderException(DiagnosticStage.WgslWrite, "Empty storage access.")
     };
 
-    internal static string Expr(Expression expression) => Expr(expression, null);
     private static string Expr(Expression expression, Func<Expression.Convert, string>? bitcast)
     {
         string E(Expression value) => Expr(value, bitcast);

@@ -5,7 +5,7 @@ namespace Sia.Shader.Compiler.Translation.Proc;
 
 internal static partial class PointerAliasAnalysis
 {
-    internal static bool IsZero(SsaValue value, IReadOnlyDictionary<int, ControlFlowInstruction> definitions)
+    public static bool IsZero(SsaValue value, IReadOnlyDictionary<int, ControlFlowInstruction> definitions)
         => definitions.GetValueOrDefault(value.Id)?.Operation switch {
             ValueOperation.Literal literal => literal.Value is 0 or 0u or 0L or 0UL or (short)0 or (ushort)0,
             ValueOperation.Construct { Components.Count: 0 } => true,
@@ -14,7 +14,7 @@ internal static partial class PointerAliasAnalysis
             _ => false
         };
 
-    internal static Dictionary<int, HashSet<ShaderType?>> Containers(Module module, ControlFlowFunction graph)
+    public static Dictionary<int, HashSet<ShaderType?>> Containers(Module module, ControlFlowFunction graph)
     {
         var roots = Origins(module, graph);
         var containers = roots.Keys.ToDictionary(id => id, _ => new HashSet<ShaderType?>());

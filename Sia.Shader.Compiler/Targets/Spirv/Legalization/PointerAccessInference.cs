@@ -6,7 +6,7 @@ namespace Sia.Shader.Compiler.Spirv;
 
 internal static class PointerAccessInference
 {
-    internal static void Run(ControlFlowFunction graph)
+    public static void Run(ControlFlowFunction graph)
     {
         var values = graph.Blocks.SelectMany(b => b.Parameters.Concat(b.Instructions.Where(i => i.Result is not null).Select(i => i.Result!.Value)))
             .Where(v => v.Type is ShaderType.Pointer).ToDictionary(v => v.Id, v => v);
@@ -44,7 +44,7 @@ internal static class PointerAccessInference
                 var instruction = block.Instructions[i];
                 block.Instructions[i] = instruction with { Result = instruction.Result is { } result ? Value(result) : null, Operation = instruction.Operation.Map(Value) };
             }
-            block.Terminator = block.Terminator!.Map(Value);
+            block.Terminator = block.Terminator!.MapOperands(Value);
             foreach (var edge in block.Terminator.Edges)
                 for (var i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Value(edge.Arguments[i]);
         }

@@ -6,7 +6,7 @@ namespace Sia.Shader.Compiler.Translation.Proc;
 
 internal static class LocalValuePromotion
 {
-    internal static bool IsDefinitelyAssigned(ControlFlowFunction function, SsaValue slot,
+    public static bool IsDefinitelyAssigned(ControlFlowFunction function, SsaValue slot,
         IReadOnlyDictionary<int, IReadOnlyList<(ControlFlowBlock Block, ControlFlowEdge Edge)>>? predecessors = null)
     {
         predecessors ??= new ControlFlowAnalysisContext(function).Predecessors;
@@ -134,7 +134,7 @@ internal static class LocalValuePromotion
         } while (changed);
         foreach (var block in function.Blocks) {
             for (var i = 0; i < block.Instructions.Count; i++) block.Instructions[i] = block.Instructions[i] with { Operation = block.Instructions[i].Operation.Map(Resolve) };
-            block.Terminator = block.Terminator!.Map(Resolve);
+            block.Terminator = block.Terminator!.MapOperands(Resolve);
             foreach (var edge in block.Terminator.Edges)
                 for (var i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Resolve(edge.Arguments[i]);
         }

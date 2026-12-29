@@ -180,15 +180,15 @@ public static class WgpuRenderGraphExecutor
         try {
             for (var groupIndex = start; groupIndex < end; groupIndex++) {
                 var group = plan.Graph.PassGroups[groupIndex];
-                var groupRenderPass = scratch.RentGroupState();
+                var groupRenderPass = scratch.GroupRenderPass;
+                groupRenderPass.Reset();
                 try {
                     for (var offset = 0; offset < group.Count; offset++) {
                         var pass = plan.Graph.Passes[group.StartExecutionIndex + offset];
                         if (!bindings.TryGetHandler(pass.Handle, out var handler) || handler is null)
                             throw new InvalidOperationException($"Render graph pass '{pass.Name}' has no execution handler.");
 
-                        var context = scratch.RentPassContext(plan, pass, commandEncoder, viewCache, groupRenderPass);
-                        handler(context);
+                        scratch.InvokePass(plan, pass, commandEncoder, viewCache, handler);
                     }
                 }
                 finally {
@@ -250,21 +250,12 @@ public static class WgpuRenderGraphExecutor
             }
 
             if (resource.IsImported) {
-                if (!bindings.TryGetBuffer(resource.Handle, out var imported, out var validated)) {
-                    throw new InvalidOperationException(
-                        $"Imported buffer '{resource.Descriptor.Name}' has not been bound.");
-                }
-
-                if (!validated) {
-                    ValidateImported(resource, item.Usage, imported);
-                    bindings.MarkValidated(resource.Handle);
-                }
-                buffers.Add(resource.Handle, imported);
+                buffers.Add(resource.Handle, bindings.GetImported(item));
                 continue;
             }
 
             var buffer = resourcePool is null
-                ? CreateBuffer(device, resource.Descriptor, item.Usage)
+                ? item.Create(device)
                 : resourcePool.RentBuffer(device, resource.Descriptor, item.Usage);
 
             buffers.Add(resource.Handle, buffer);
@@ -288,108 +279,16 @@ public static class WgpuRenderGraphExecutor
             }
 
             if (resource.IsImported) {
-                if (!bindings.TryGetTexture(resource.Handle, out var imported, out var validated)) {
-                    throw new InvalidOperationException(
-                        $"Imported texture '{resource.Descriptor.Name}' has not been bound.");
-                }
-
-                if (!validated) {
-                    ValidateImported(resource, item, imported);
-                    bindings.MarkValidated(resource.Handle);
-                }
-                textures.Add(resource.Handle, imported);
+                textures.Add(resource.Handle, bindings.GetImported(item));
                 continue;
             }
 
             var texture = resourcePool is null
-                ? CreateTexture(device, resource.Descriptor, item)
-                : resourcePool.RentTexture(
-                    device,
-                    resource.Descriptor,
-                    item.Dimension,
-                    item.Format,
-                    item.Usage);
+                ? item.Create(device)
+                : resourcePool.RentTexture(device, item);
 
             textures.Add(resource.Handle, texture);
             ownedTextures.Add(resource.Handle);
-        }
-    }
-
-    internal static WGPUBufferUsage ValidateImported(
-        CompiledRenderGraphBuffer resource,
-        WGPUBufferUsage usage,
-        WgpuHandle<WGPUBuffer> handle)
-    {
-        var actual = Wgpu.GetBufferInfo(handle);
-        if (actual.Size < resource.Descriptor.Size ||
-            (actual.Usage & usage) != usage) {
-            throw new InvalidOperationException(
-                $"Imported buffer '{resource.Descriptor.Name}' does not match the compiled render graph descriptor.");
-        }
-        return actual.Usage;
-    }
-
-    internal static WgpuHandle<WGPUBuffer> CreateBuffer(
-        WgpuHandle<WGPUDevice> device,
-        in RenderGraphBufferDescriptor resource,
-        WGPUBufferUsage usage)
-    {
-        using var label = WgpuOwnedString.Create(resource.Name);
-        var descriptor = WGPUBufferDescriptor.Default;
-        descriptor.Label = label.View;
-        descriptor.Size = resource.Size;
-        descriptor.Usage = usage;
-        var buffer = Wgpu.CreateBuffer(device, in descriptor);
-        if (buffer.IsNull) {
-            throw new InvalidOperationException(
-                $"WebGPU could not create buffer '{resource.Name}'.");
-        }
-        return buffer;
-    }
-
-    private static WgpuHandle<WGPUTexture> CreateTexture(
-        WgpuHandle<WGPUDevice> device,
-        in RenderGraphTextureDescriptor resource,
-        WgpuRenderGraphTexturePlan plan)
-    {
-        using var label = WgpuOwnedString.Create(resource.Name);
-        var descriptor = WGPUTextureDescriptor.Default;
-        descriptor.Label = label.View;
-        descriptor.Usage = plan.Usage;
-        descriptor.Dimension = plan.Dimension;
-        descriptor.Size = new WGPUExtent3D {
-            Width = resource.Width,
-            Height = resource.Height,
-            DepthOrArrayLayers = resource.DepthOrArrayLayers,
-        };
-        descriptor.Format = plan.Format;
-        descriptor.MipLevelCount = resource.MipLevelCount;
-        descriptor.SampleCount = resource.SampleCount;
-        var texture = Wgpu.CreateTexture(device, in descriptor);
-        if (texture.IsNull) {
-            throw new InvalidOperationException(
-                $"WebGPU could not create texture '{resource.Name}'.");
-        }
-        return texture;
-    }
-
-    private static void ValidateImported(
-        CompiledRenderGraphTexture resource,
-        WgpuRenderGraphTexturePlan plan,
-        WgpuHandle<WGPUTexture> handle)
-    {
-        var actual = Wgpu.GetTextureInfo(handle);
-        var descriptor = resource.Descriptor;
-        if (actual.Size.Width != descriptor.Width ||
-            actual.Size.Height != descriptor.Height ||
-            actual.Size.DepthOrArrayLayers != descriptor.DepthOrArrayLayers ||
-            actual.Dimension != plan.Dimension ||
-            actual.Format != plan.Format ||
-            actual.MipLevelCount != descriptor.MipLevelCount ||
-            actual.SampleCount != descriptor.SampleCount ||
-            (actual.Usage & plan.Usage) != plan.Usage) {
-            throw new InvalidOperationException(
-                $"Imported texture '{descriptor.Name}' does not match the compiled render graph descriptor.");
         }
     }
 

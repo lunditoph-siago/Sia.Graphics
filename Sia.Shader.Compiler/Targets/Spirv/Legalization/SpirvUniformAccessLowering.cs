@@ -29,7 +29,7 @@ internal sealed partial class SpirvUniformAccessLowering(SpirvPhysicalLayout lay
     private static ShaderException Error(string message, SourceSpan span = default) => new(DiagnosticStage.SpirvWrite, message, span);
     private string Name(string stem) { string name; do name = stem + _next++; while (!_names.Add(name)); return name; }
 
-    internal static SpirvPhysicalLayout Run(SpirvPhysicalLayout input, IDictionary<string, ControlFlowFunction>? ownedGraphs = null,
+    public static SpirvPhysicalLayout Run(SpirvPhysicalLayout input, IDictionary<string, ControlFlowFunction>? ownedGraphs = null,
         IReadOnlyDictionary<string, string>? deferred = null)
     {
         var pass = new SpirvUniformAccessLowering(input);

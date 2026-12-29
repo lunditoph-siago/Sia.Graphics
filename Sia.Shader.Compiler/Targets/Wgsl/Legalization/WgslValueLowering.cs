@@ -9,7 +9,7 @@ namespace Sia.Shader.Compiler.Wgsl;
 
 internal static class WgslValueLowering
 {
-    internal static CanonicalModule Run(CanonicalModule input)
+    public static CanonicalModule Run(CanonicalModule input)
     {
         var graphs = input.Functions.ToDictionary(p => p.Key, p => p.Value.Copy(), StringComparer.Ordinal);
         foreach (var graph in graphs.Values) {
@@ -60,7 +60,7 @@ internal static class WgslValueLowering
             for (var i = 0; i < block.Instructions.Count; i++)
                 block.Instructions[i] = block.Instructions[i] with { Operation = block.Instructions[i].Operation.Map(Resolve) };
             block.Instructions.RemoveAll(i => i.Result is { } value && replacements.ContainsKey(value.Id));
-            block.Terminator = block.Terminator!.Map(Resolve);
+            block.Terminator = block.Terminator!.MapOperands(Resolve);
             foreach (var edge in block.Terminator.Edges)
                 for (var p = 0; p < edge.Arguments.Count; p++) edge.Arguments[p] = Resolve(edge.Arguments[p]);
         }
@@ -111,7 +111,7 @@ internal static class WgslValueLowering
         foreach (var block in graph.Blocks) {
             for (var i = 0; i < block.Instructions.Count; i++) block.Instructions[i] = block.Instructions[i] with { Operation = block.Instructions[i].Operation.Map(Resolve) };
             block.Instructions.RemoveAll(i => i.Result is { } value && replacements.ContainsKey(value.Id));
-            block.Terminator = block.Terminator!.Map(Resolve);
+            block.Terminator = block.Terminator!.MapOperands(Resolve);
             foreach (var edge in block.Terminator.Edges)
                 for (var p = 0; p < edge.Arguments.Count; p++) edge.Arguments[p] = Resolve(edge.Arguments[p]);
         }

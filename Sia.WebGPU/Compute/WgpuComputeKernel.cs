@@ -17,7 +17,7 @@ public sealed unsafe class WgpuComputeKernel : IDisposable
     private WgpuHandle<WGPUBindGroupLayout> _layout;
     private IWgpuComputeLoop? _loop;
 
-    internal bool IsLoop => _loop is not null;
+    public bool IsLoop => _loop is not null;
 
     public WgpuComputeKernel(WgpuHandle<WGPUDevice> device, IWgpuComputeLoop loop)
     {

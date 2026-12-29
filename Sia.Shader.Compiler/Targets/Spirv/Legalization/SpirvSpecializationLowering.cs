@@ -6,16 +6,16 @@ namespace Sia.Shader.Compiler.Spirv;
 
 internal abstract record SpirvSpecializationValue(int Identity, ShaderType Type)
 {
-    internal sealed record Constant(int Id, Expression Value) : SpirvSpecializationValue(Id, Value.Type);
-    internal sealed record Reference(int Id, string Name, ShaderType ValueType) : SpirvSpecializationValue(Id, ValueType);
-    internal sealed record Instruction(int Id, ShaderType ValueType, Op? Operation,
+    public sealed record Constant(int Id, Expression Value) : SpirvSpecializationValue(Id, Value.Type);
+    public sealed record Reference(int Id, string Name, ShaderType ValueType) : SpirvSpecializationValue(Id, ValueType);
+    public sealed record Instruction(int Id, ShaderType ValueType, Op? Operation,
         IReadOnlyList<SpirvSpecializationValue> Values, IReadOnlyList<uint> Literals)
         : SpirvSpecializationValue(Id, ValueType);
 }
 
 internal sealed class SpirvSpecializationLowering(Module module)
 {
-    internal Dictionary<Expression, SpirvSpecializationValue> Expressions { get; } = new(ReferenceEqualityComparer.Instance);
+    public Dictionary<Expression, SpirvSpecializationValue> Expressions { get; } = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, SpirvSpecializationValue> _values = new(StringComparer.Ordinal);
     private readonly Dictionary<ShaderType, int> _types = [];
     private readonly Dictionary<string, ShaderConstant> _constants = module.Constants.ToDictionary(c => c.Name, StringComparer.Ordinal);
@@ -41,7 +41,7 @@ internal sealed class SpirvSpecializationLowering(Module module)
         if (!ConstantEvaluator.TryEvaluate(expression, out var value)) throw Error("Expected a constant value.", expression.Span);
         return Intern("constant:" + ConstantKey(value), id => new SpirvSpecializationValue.Constant(id, value));
     }
-    internal SpirvSpecializationValue Composite(ShaderType type, params SpirvSpecializationValue[] operands)
+    public SpirvSpecializationValue Composite(ShaderType type, params SpirvSpecializationValue[] operands)
         => Instruction(null, type, operands, []);
     private SpirvSpecializationValue Instruction(Op? op, ShaderType type, SpirvSpecializationValue[] operands, params uint[] literals)
         => Intern("instruction:" + TypeId(type) + ":" + op + ":" + string.Join(',', operands.Select(v => v.Identity)) + ":" + string.Join(',', literals),
@@ -52,7 +52,7 @@ internal sealed class SpirvSpecializationLowering(Module module)
         _ => throw Error("Specialization operation requires scalar/vector data.")
     };
     private static bool Integer(ShaderType type) => Component(type).Kind is ScalarKind.Sint or ScalarKind.Uint;
-    internal SpirvSpecializationValue Convert(ShaderType destination, Expression operand, bool bitcast = false)
+    public SpirvSpecializationValue Convert(ShaderType destination, Expression operand, bool bitcast = false)
     {
         var source = operand.Type; var value = Lower(operand);
         if (source == destination) return value;
@@ -74,7 +74,7 @@ internal sealed class SpirvSpecializationLowering(Module module)
             return Instruction(Op.FConvert, destination, [value]);
         throw Error("This specialization conversion requires PipelineConstants resolution.", operand.Span);
     }
-    internal SpirvSpecializationValue Lower(Expression expression)
+    public SpirvSpecializationValue Lower(Expression expression)
     {
         if (!Expressions.TryGetValue(expression, out var value)) Expressions.Add(expression, value = LowerCore(expression));
         return value;

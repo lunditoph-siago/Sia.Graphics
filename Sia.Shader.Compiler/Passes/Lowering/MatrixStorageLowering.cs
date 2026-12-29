@@ -11,7 +11,7 @@ internal sealed partial class MatrixStorageLowering
     private sealed record MatrixColumn(SsaValue Rows, ShaderType.Matrix Matrix, SsaValue Column);
     private sealed record Address(SsaValue Pointer, Node Node, MatrixColumn? Column = null);
 
-    internal static CanonicalModule Run(CanonicalModule input)
+    public static CanonicalModule Run(CanonicalModule input)
     {
         if (!HasLayout(input.Declarations)) return input;
         ModuleValidator.Validate(input, native: true);
@@ -197,7 +197,7 @@ internal sealed partial class MatrixStorageLowering
                     current.Instructions.Add(instruction with { Result = instruction.Result is { } original ? Data(original) : null, Operation = operation });
                 }
             }
-            current.Terminator = terminator.Map(Value);
+            current.Terminator = terminator.MapOperands(Value);
             foreach (var edge in current.Terminator.Edges)
                 for (var i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Value(edge.Arguments[i]);
             if (current != block && graph.SelectionMerges.Remove(block.Id, out var merge)) graph.SelectionMerges.Add(current.Id, merge);

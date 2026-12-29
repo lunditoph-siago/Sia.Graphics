@@ -5,7 +5,7 @@ namespace Sia.Graphics.Reactive;
 
 public sealed partial class WgpuRenderGraphRegistry
 {
-    private readonly Dictionary<RenderGraphPassKey, (long HandlerId, ReactiveRenderGraphPassAdapter Adapter)>
+    private readonly Dictionary<RenderGraphPassKey, (long HandlerId, WgpuRenderGraphPassHandler Adapter)>
         _passAdapters = [];
 
     private WgpuRenderGraphBindings BuildBindings(WgpuRenderGraphPlan plan)
@@ -62,7 +62,7 @@ public sealed partial class WgpuRenderGraphRegistry
                     $"Bound render graph pass '{key}' has not been registered.");
             }
             if (plan.Graph.IsPassLive(handle)) {
-                bindings.SetPassHandler(handle, GetOrCreateAdapter(key, entry).Handler);
+                bindings.SetPassHandler(handle, GetOrCreateAdapter(key, entry));
             }
         }
     }
@@ -76,7 +76,7 @@ public sealed partial class WgpuRenderGraphRegistry
         return false;
     }
 
-    private ReactiveRenderGraphPassAdapter GetOrCreateAdapter(
+    private WgpuRenderGraphPassHandler GetOrCreateAdapter(
         RenderGraphPassKey key,
         Entry<WgpuReactiveRenderGraphPassHandler> entry)
     {
@@ -84,7 +84,7 @@ public sealed partial class WgpuRenderGraphRegistry
             return cached.Adapter;
         }
 
-        var adapter = new ReactiveRenderGraphPassAdapter(
+        var adapter = WgpuReactiveRenderGraphPassContext.Bind(
             entry.Value,
             _bufferHandles,
             _textureHandles);

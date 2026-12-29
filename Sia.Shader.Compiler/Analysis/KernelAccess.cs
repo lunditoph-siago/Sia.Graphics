@@ -11,7 +11,7 @@ public static class KernelAccess
     public static IReadOnlyDictionary<ResourceBinding, StorageAccess> Analyze(Module module)
         => Analyze(module, false);
 
-    internal static IReadOnlyDictionary<ResourceBinding, StorageAccess> Analyze(Module module, bool allowUnused,
+    public static IReadOnlyDictionary<ResourceBinding, StorageAccess> Analyze(Module module, bool allowUnused,
         bool includeSampledResources = false)
     {
         ArgumentNullException.ThrowIfNull(module);

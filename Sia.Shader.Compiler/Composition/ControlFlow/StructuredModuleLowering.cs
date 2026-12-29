@@ -6,7 +6,7 @@ namespace Sia.Shader.Compiler.Translation.Legalization;
 
 internal static class StructuredModuleLowering
 {
-    internal static Module Run(CanonicalModule canonical, bool nativeValidation = false)
+    public static Module Run(CanonicalModule canonical, bool nativeValidation = false)
     {
         canonical = ShaderValueLowering.Run(canonical);
         if (RequiresTargetHelperInlining(canonical)) {

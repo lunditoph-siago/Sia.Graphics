@@ -18,7 +18,7 @@ internal static class StructuredControlFlowLowering
         return output;
     }
 
-    internal static ShaderFunction Project(ControlFlowFunction graph, Module module)
+    public static ShaderFunction Project(ControlFlowFunction graph, Module module)
         => Run(CanonicalReferenceLowering.Run(UndefinedValueLowering.Run(graph)), module);
 
     private static ShaderFunction Run(ControlFlowFunction function, Module module, bool compactValues = false)

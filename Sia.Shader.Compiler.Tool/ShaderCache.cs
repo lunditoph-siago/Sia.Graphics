@@ -127,7 +127,7 @@ internal sealed class ShaderCache
         return Hash(DxcCompiler.LocalPath) + Hash(compiler) + Hash(validator);
     }
 
-    internal static string Hash(string path)
+    public static string Hash(string path)
     {
         using var stream = File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(stream));

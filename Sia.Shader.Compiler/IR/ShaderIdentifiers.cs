@@ -1,6 +1,6 @@
 namespace Sia.Shader.Compiler.Translation.IR;
 
-internal static class ShaderIdentifiers
+public static class ShaderIdentifiers
 {
     private static readonly HashSet<string> s_Reserved = new((
         "alias break case const const_assert continue continuing default diagnostic discard else enable false fn for " +

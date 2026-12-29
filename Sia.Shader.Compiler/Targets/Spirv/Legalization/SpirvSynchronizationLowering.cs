@@ -197,16 +197,15 @@ internal sealed partial class SpirvSynchronizationLowering(Module input)
             }) Names(child);
         }
     }
-    internal static Module Run(Module module) => new SpirvSynchronizationLowering(module).Run();
-    internal static Module Run(Module module, IReadOnlySet<string> functions) => new SpirvSynchronizationLowering(module).Run(functions);
-    private Module Run(IReadOnlySet<string>? selected = null)
+    public static Module Run(Module module, IReadOnlySet<string> functions) => new SpirvSynchronizationLowering(module).Run(functions);
+    private Module Run(IReadOnlySet<string> selected)
     {
         foreach (var f in input.Functions) { foreach (var a in f.Arguments) _names.Add(a.Name); Names(f.Body); }
         var output = new Module { VulkanMemoryModel = input.VulkanMemoryModel, WorkgroupInitializationRequired = input.WorkgroupInitializationRequired };
         output.Structures.AddRange(input.Structures); output.Constants.AddRange(input.Constants); output.Globals.AddRange(input.Globals);
         output.Enables.UnionWith(input.Enables); output.DiagnosticFilters.AddRange(input.DiagnosticFilters);
         foreach (var f in input.Functions) {
-            if (selected is not null && !selected.Contains(f.Name)) { output.Functions.Add(f); continue; }
+            if (!selected.Contains(f.Name)) { output.Functions.Add(f); continue; }
             _scopes.Push(f.Arguments.ToDictionary(a => a.Name, _ => new Local(false), StringComparer.Ordinal));
             var body = Body(f.Body); _scopes.Pop();
             if (ReferenceEquals(body, f.Body)) { output.Functions.Add(f); continue; }

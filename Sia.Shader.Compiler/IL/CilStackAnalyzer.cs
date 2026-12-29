@@ -51,7 +51,7 @@ internal sealed class CilStackAnalyzer(
         }
     }
 
-    internal int? ArgumentSource(ShaderCilView view, CilBasicBlock block, int callIndex, int depth)
+    public int? ArgumentSource(ShaderCilView view, CilBasicBlock block, int callIndex, int depth)
     {
         // Buffer addresses cannot cross block boundaries during lowering.
         for (var index = callIndex - 1; index >= 0; index--) {

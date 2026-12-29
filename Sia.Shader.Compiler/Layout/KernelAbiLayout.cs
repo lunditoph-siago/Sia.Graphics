@@ -10,7 +10,7 @@ public sealed class KernelAbiLayout
     private readonly ImmutableArray<ParameterSlot> _slots;
 
     public KernelAbi Abi { get; }
-    internal ImmutableArray<ComputeScalarParameter> Scalars { get; }
+    public ImmutableArray<ComputeScalarParameter> Scalars { get; }
     public int ScalarCount => Scalars.Length;
     public PackedParameters? PackedParameters { get; }
 

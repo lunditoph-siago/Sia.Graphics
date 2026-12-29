@@ -12,7 +12,7 @@ internal static class AtomicStorageLowering
         && (call.Arguments.FirstOrDefault().Type is ShaderType.Pointer { Base: ShaderType.Scalar }
             || call.Function.StartsWith("textureAtomic", StringComparison.Ordinal) && call.Arguments.FirstOrDefault().Type is ShaderType.Image);
 
-    internal static CanonicalModule Run(CanonicalModule input)
+    public static CanonicalModule Run(CanonicalModule input)
     {
         if (!input.Functions.Values.SelectMany(g => g.Blocks).SelectMany(b => b.Instructions).Any(i => Native(i.Operation))) return input;
         ModuleValidator.Validate(input, native: true);
@@ -152,7 +152,7 @@ internal static class AtomicStorageLowering
                         Copy(store.Pointer, store.Value, store.Value.Type, false, store.MemoryAccess);
                     else current.Instructions.Add(instruction);
                 }
-                current.Terminator = terminator.Map(Value);
+                current.Terminator = terminator.MapOperands(Value);
                 foreach (var edge in current.Terminator.Edges)
                     for (var i = 0; i < edge.Arguments.Count; i++) edge.Arguments[i] = Value(edge.Arguments[i]);
                 if (current != block && graph.SelectionMerges.Remove(block.Id, out var merge)) graph.SelectionMerges.Add(current.Id, merge);

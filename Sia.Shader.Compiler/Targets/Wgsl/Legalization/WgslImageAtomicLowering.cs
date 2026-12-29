@@ -33,7 +33,7 @@ internal static class WgslImageAtomicLowering
         }
     }
 
-    internal static CanonicalModule Run(CanonicalModule input)
+    public static CanonicalModule Run(CanonicalModule input)
     {
         foreach (var instruction in input.Functions.Values.SelectMany(g => g.Blocks).SelectMany(b => b.Instructions)) {
             if (instruction.Operation is not ValueOperation.Builtin { ImageAccess: { } access } call) continue;

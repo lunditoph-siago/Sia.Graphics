@@ -5,7 +5,7 @@ namespace Sia.Shader.Compiler.Tool;
 internal sealed record BuildRequest(string? Assembly, string? Sources, string Output, Target[] Targets, bool Graph,
     string? Dxc, string? Intrinsics, string? Entry, IReadOnlyList<(string Name, string Vertex, string Fragment)> Renders)
 {
-    internal static BuildRequest Parse(string[] args)
+    public static BuildRequest Parse(string[] args)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         var renders = new List<(string Name, string Vertex, string Fragment)>();

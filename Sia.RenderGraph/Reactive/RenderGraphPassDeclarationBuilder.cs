@@ -12,8 +12,6 @@ public sealed class RenderGraphPassDeclarationBuilder
     private readonly List<RenderGraphPassKey> _dependencies = [];
     private bool _sideEffect;
 
-    internal RenderGraphPassDeclarationBuilder() { }
-
     public RenderGraphPassDeclarationBuilder Read(
         RenderGraphBufferKey buffer,
         RenderGraphBufferUsage usage,
@@ -82,13 +80,13 @@ public sealed class RenderGraphPassDeclarationBuilder
         return this;
     }
 
-    internal bool Matches(RenderGraphPassDeclarationBuilder other)
-        => _sideEffect == other._sideEffect
+    public bool Matches(RenderGraphPassDeclarationBuilder? other)
+        => other is not null && _sideEffect == other._sideEffect
             && CollectionsMarshal.AsSpan(_buffers).SequenceEqual(CollectionsMarshal.AsSpan(other._buffers))
             && CollectionsMarshal.AsSpan(_textures).SequenceEqual(CollectionsMarshal.AsSpan(other._textures))
             && CollectionsMarshal.AsSpan(_dependencies).SequenceEqual(CollectionsMarshal.AsSpan(other._dependencies));
 
-    internal void Clear()
+    public void Clear()
     {
         _buffers.Clear();
         _textures.Clear();
@@ -96,8 +94,9 @@ public sealed class RenderGraphPassDeclarationBuilder
         _sideEffect = false;
     }
 
-    internal void AppendTo(RenderGraphPassDeclarationBuilder pass)
+    public void AppendTo(RenderGraphPassDeclarationBuilder pass)
     {
+        ArgumentNullException.ThrowIfNull(pass);
         pass._buffers.AddRange(_buffers);
         pass._textures.AddRange(_textures);
         pass._dependencies.AddRange(_dependencies);
@@ -109,6 +108,10 @@ public sealed class RenderGraphPassDeclarationBuilder
         IReadOnlyDictionary<RenderGraphTextureKey, RenderGraphTextureHandle> textures,
         IReadOnlyDictionary<RenderGraphPassKey, RenderGraphPassHandle> passes)
     {
+        ArgumentNullException.ThrowIfNull(pass);
+        ArgumentNullException.ThrowIfNull(buffers);
+        ArgumentNullException.ThrowIfNull(textures);
+        ArgumentNullException.ThrowIfNull(passes);
         foreach (var use in _buffers) {
             if (!buffers.TryGetValue(use.Key, out var buffer))
                 throw new InvalidOperationException($"Render graph buffer '{use.Key}' has not been registered.");

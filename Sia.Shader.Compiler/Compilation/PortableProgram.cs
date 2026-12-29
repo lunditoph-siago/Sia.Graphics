@@ -2,6 +2,7 @@ using Sia.Shader.Artifacts;
 using Sia.Shader.Compiler.Hlsl;
 using Sia.Shader.Compiler.Spirv;
 using Sia.Shader.Compiler.Translation;
+using Sia.Shader.Compiler.Translation.Back;
 using Sia.Shader.Compiler.Translation.IR.ControlFlow;
 using Sia.Shader.Compiler.Wgsl;
 using Sia.Shader.Compiler.Model;
@@ -30,9 +31,61 @@ public sealed class PortableProgram
             _canonical = new(() => CanonicalShaderPipeline.Prepare(module));
         }
 
-        public string WriteWgsl() => WgslWriter.WriteCanonical(_canonical.Value, ShaderTarget.Default);
-        public byte[] WriteSpirv() => SpirvWriter.WriteCanonical(_canonical.Value, ShaderTarget.Default, null);
+        public string WriteWgsl() => WriteWgsl(ShaderTarget.Default);
+        public string WriteWgsl(ShaderTarget target) => WgslWriter.WriteCanonical(_canonical.Value, target);
+        public byte[] WriteSpirv() => WriteSpirv(ShaderTarget.Default);
+        public byte[] WriteSpirv(ShaderTarget target, SpirvWriteOptions? options = null)
+            => SpirvWriter.WriteCanonical(_canonical.Value, target, options);
         public string WriteHlsl() => HlslWriter.Write(_module, _fragmentInputs);
+
+        public TArtifact Write<TPrepared, TArtifact>(ShaderTarget target, IShaderBackend<TPrepared, TArtifact> backend)
+        {
+            ArgumentNullException.ThrowIfNull(target);
+            ArgumentNullException.ThrowIfNull(backend);
+            // An external backend can mutate the IR. Keep it separate from the linked stage and its cached graphs.
+            var source = _canonical.Value;
+            var input = source.Declarations.WithFunctions(source.Declarations.Functions.Select(CopyFunction));
+            var graphs = new Dictionary<string, ControlFlowFunction>(source.Functions.Count, StringComparer.Ordinal);
+            foreach (var function in input.Functions) {
+                if (source.Functions.TryGetValue(function.Name, out var graph))
+                    graphs.Add(function.Name, graph.Copy(function));
+            }
+            return ShaderOutputPipeline.WriteCanonical(source with { Declarations = input, Functions = graphs }, target, backend);
+        }
+
+        private static ShaderFunction CopyFunction(ShaderFunction source)
+        {
+            var copy = new ShaderFunction(source.Name) {
+                Stage = source.Stage,
+                ReturnType = source.ReturnType,
+                ReturnBinding = source.ReturnBinding,
+                TaskPayload = source.TaskPayload,
+                MeshOutput = source.MeshOutput,
+                WorkgroupSize = [.. source.WorkgroupSize],
+                EarlyDepthTest = source.EarlyDepthTest,
+                ConservativeDepth = source.ConservativeDepth,
+                Body = CopyBlock(source.Body)
+            };
+            copy.Arguments.AddRange(source.Arguments);
+            copy.DiagnosticFilters.AddRange(source.DiagnosticFilters);
+            return copy;
+        }
+
+        private static Block CopyBlock(Block source)
+        {
+            var copy = new Block();
+            copy.DiagnosticFilters.AddRange(source.DiagnosticFilters);
+            foreach (var statement in source.Statements) {
+                copy.Statements.Add(statement switch {
+                    Statement.Nested s => s with { Body = CopyBlock(s.Body) },
+                    Statement.If s => s with { Accept = CopyBlock(s.Accept), Reject = CopyBlock(s.Reject) },
+                    Statement.Loop s => s with { Body = CopyBlock(s.Body), Continuing = CopyBlock(s.Continuing) },
+                    Statement.Switch s => s with { Cases = [.. s.Cases.Select(c => c with { Body = CopyBlock(c.Body) })] },
+                    _ => statement
+                });
+            }
+            return copy;
+        }
     }
 
     public IReadOnlyList<Stage> Stages { get; }

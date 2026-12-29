@@ -5,7 +5,7 @@ namespace Sia.Shader.Compiler.Translation.Legalization;
 
 internal sealed partial class MatrixStorageLowering(Module input)
 {
-    internal static bool HasLayout(Module module)
+    public static bool HasLayout(Module module)
     {
         bool Has(ShaderType type) => type switch {
             ShaderType.Structure s => s.Members.Any(m => m.MatrixLayout is not null || Has(m.Type)),
@@ -16,7 +16,7 @@ internal sealed partial class MatrixStorageLowering(Module input)
         return module.Structures.Any(Has) || module.Globals.Any(g => Has(g.Type));
     }
 
-    internal static Module RunDeferred(Module input) => HasLayout(input) ? new MatrixStorageLowering(input).Structured() : input;
+    public static Module RunDeferred(Module input) => HasLayout(input) ? new MatrixStorageLowering(input).Structured() : input;
 
     private sealed record Node(ShaderType Original, ShaderType Logical, ShaderType Physical,
         MatrixStorageLayout? Matrix = null, IReadOnlyList<Node>? Members = null, Node? Element = null);

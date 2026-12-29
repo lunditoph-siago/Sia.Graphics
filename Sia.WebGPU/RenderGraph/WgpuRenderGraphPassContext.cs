@@ -3,48 +3,28 @@ using Sia.RenderGraph;
 
 namespace Sia.WebGPU;
 
-public sealed class WgpuRenderGraphPassContext
+public readonly struct WgpuRenderGraphPassContext
 {
-    private WgpuRenderGraphViewCache _viewCache;
-    private WgpuRenderGraphGroupRenderPassState _groupRenderPass;
+    private readonly WgpuRenderGraphExecutionScratch _execution;
+    private readonly ulong _version;
 
-    internal WgpuRenderGraphPassContext(
-        WgpuRenderGraphExecutionScratch execution,
-        WgpuRenderGraphPlan plan,
-        CompiledRenderGraphPass pass,
-        WgpuHandle<WGPUCommandEncoder> commandEncoder,
-        WgpuRenderGraphViewCache viewCache,
-        WgpuRenderGraphGroupRenderPassState groupRenderPass)
+    internal WgpuRenderGraphPassContext(WgpuRenderGraphExecutionScratch execution)
     {
-        Execution = execution;
-        Plan = plan;
-        Pass = pass;
-        CommandEncoder = commandEncoder;
-        _viewCache = viewCache;
-        _groupRenderPass = groupRenderPass;
+        _execution = execution;
+        _version = execution.PassVersion;
     }
 
-    internal WgpuRenderGraphExecutionScratch Execution { get; }
+    internal WgpuRenderGraphExecutionScratch Execution =>
+        _execution is not null && _execution.PassVersion == _version
+            ? _execution
+            : throw new InvalidOperationException(
+                "The render graph pass context is only valid while its handler executes.");
 
-    internal void Reset(
-        WgpuRenderGraphPlan plan,
-        CompiledRenderGraphPass pass,
-        WgpuHandle<WGPUCommandEncoder> commandEncoder,
-        WgpuRenderGraphViewCache viewCache,
-        WgpuRenderGraphGroupRenderPassState groupRenderPass)
-    {
-        Plan = plan;
-        Pass = pass;
-        CommandEncoder = commandEncoder;
-        _viewCache = viewCache;
-        _groupRenderPass = groupRenderPass;
-    }
+    public WgpuRenderGraphPlan Plan => Execution.Plan!;
 
-    public WgpuRenderGraphPlan Plan { get; private set; }
+    public CompiledRenderGraphPass Pass => Execution.Pass!;
 
-    public CompiledRenderGraphPass Pass { get; private set; }
-
-    public WgpuHandle<WGPUCommandEncoder> CommandEncoder { get; private set; }
+    public WgpuHandle<WGPUCommandEncoder> CommandEncoder => Execution.CommandEncoder;
 
     public WgpuHandle<WGPUBuffer> GetBuffer(RenderGraphBufferHandle buffer)
     {
@@ -157,7 +137,7 @@ public sealed class WgpuRenderGraphPassContext
             return view;
         }
 
-        return _viewCache.GetOrCreate(textureHandle, in descriptor);
+        return Execution.ViewCache!.GetOrCreate(textureHandle, in descriptor);
     }
 
     public WgpuHandle<WGPURenderPassEncoder> GetOrBeginRenderPass(
@@ -239,10 +219,11 @@ public sealed class WgpuRenderGraphPassContext
                 depthStencil.StencilReadOnly ? WgpuConstants.True : WgpuConstants.False;
         }
 
-        if (_groupRenderPass.CanReuse(Pass.Handle, colorAttachments, depthStencilAttachment)) {
-            return _groupRenderPass.Encoder;
+        var groupRenderPass = Execution.GroupRenderPass;
+        if (groupRenderPass.CanReuse(Pass.Handle, colorAttachments, depthStencilAttachment)) {
+            return groupRenderPass.Encoder;
         }
-        _groupRenderPass.End();
+        groupRenderPass.End();
 
         fixed (WGPURenderPassColorAttachment* attachmentsPtr = lowered) {
             var descriptor = WGPURenderPassDescriptor.Default;
@@ -256,7 +237,7 @@ public sealed class WgpuRenderGraphPassContext
                 throw new InvalidOperationException(
                     $"WebGPU could not begin the render pass for pass '{Pass.Name}'.");
             }
-            _groupRenderPass.SetEncoder(encoder, Pass.Handle, colorAttachments, depthStencilAttachment);
+            groupRenderPass.SetEncoder(encoder, Pass.Handle, colorAttachments, depthStencilAttachment);
             return encoder;
         }
     }
@@ -293,13 +274,13 @@ public sealed class WgpuRenderGraphPassContext
 
     private static (bool Depth, bool Stencil) DepthStencilAspects(
         RenderGraphTextureFormat format, RenderGraphTextureAspect aspect) => format switch {
-        RenderGraphTextureFormat.Depth24PlusStencil8 or RenderGraphTextureFormat.Depth32FloatStencil8 =>
-            (aspect != RenderGraphTextureAspect.StencilOnly, aspect != RenderGraphTextureAspect.DepthOnly),
-        RenderGraphTextureFormat.Depth16Unorm or RenderGraphTextureFormat.Depth24Plus or
-            RenderGraphTextureFormat.Depth32Float => (true, false),
-        RenderGraphTextureFormat.Stencil8 => (false, true),
-        _ => (false, false)
-    };
+            RenderGraphTextureFormat.Depth24PlusStencil8 or RenderGraphTextureFormat.Depth32FloatStencil8 =>
+                (aspect != RenderGraphTextureAspect.StencilOnly, aspect != RenderGraphTextureAspect.DepthOnly),
+            RenderGraphTextureFormat.Depth16Unorm or RenderGraphTextureFormat.Depth24Plus or
+                RenderGraphTextureFormat.Depth32Float => (true, false),
+            RenderGraphTextureFormat.Stencil8 => (false, true),
+            _ => (false, false)
+        };
 
     private bool DeclaresView(RenderGraphTextureHandle texture, RenderGraphTextureSubresourceRange range,
         RenderGraphTextureFormat format)

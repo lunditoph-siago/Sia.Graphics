@@ -40,7 +40,7 @@ public sealed unsafe class ComPtr<T> : SafeHandle where T : unmanaged, IComObjec
         private readonly ComPtr<T>? _owner;
         public T* Pointer { get; }
 
-        internal Lease(ComPtr<T> owner)
+        public Lease(ComPtr<T> owner)
         {
             var acquired = false;
             // Keep the handle alive if another thread calls Dispose during the native call.

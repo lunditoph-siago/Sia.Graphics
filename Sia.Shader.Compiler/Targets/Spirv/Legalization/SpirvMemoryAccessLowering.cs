@@ -148,15 +148,14 @@ internal sealed partial class SpirvMemoryAccessLowering(Module input)
         if (!keepScope) _scopes.Pop();
         return output.Statements.Where((s, i) => !ReferenceEquals(s, input.Statements[i])).Any() ? output : input;
     }
-    internal static Module Run(Module module) => new SpirvMemoryAccessLowering(module).Run();
-    internal static Module Run(Module module, IReadOnlySet<string> functions) => new SpirvMemoryAccessLowering(module).Run(functions);
-    private Module Run(IReadOnlySet<string>? selected = null)
+    public static Module Run(Module module, IReadOnlySet<string> functions) => new SpirvMemoryAccessLowering(module).Run(functions);
+    private Module Run(IReadOnlySet<string> selected)
     {
         var output = new Module { VulkanMemoryModel = input.VulkanMemoryModel, WorkgroupInitializationRequired = input.WorkgroupInitializationRequired };
         output.Structures.AddRange(input.Structures); output.Constants.AddRange(input.Constants); output.Globals.AddRange(input.Globals);
         output.Enables.UnionWith(input.Enables); output.DiagnosticFilters.AddRange(input.DiagnosticFilters);
         foreach (var f in input.Functions) {
-            if (selected is not null && !selected.Contains(f.Name)) { output.Functions.Add(f); continue; }
+            if (!selected.Contains(f.Name)) { output.Functions.Add(f); continue; }
             _scopes.Push(f.Arguments.ToDictionary(a => a.Name, _ => new Symbol(false, AddressSpace.Function), StringComparer.Ordinal));
             var body = Body(f.Body); _scopes.Pop();
             if (ReferenceEquals(body, f.Body)) { output.Functions.Add(f); continue; }

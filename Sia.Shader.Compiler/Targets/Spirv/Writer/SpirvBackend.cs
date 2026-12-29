@@ -15,7 +15,7 @@ internal sealed class SpirvBackend(SpirvWriteOptions options) : IShaderBackend<S
         ValidateOptions(target);
     }
 
-    internal void ValidateInput(CanonicalModule module, ShaderTarget target)
+    public void ValidateInput(CanonicalModule module, ShaderTarget target)
     {
         SpirvTargetValidator.Instance.ValidateModule(module, target, resources: false);
         ValidateOptions(target);

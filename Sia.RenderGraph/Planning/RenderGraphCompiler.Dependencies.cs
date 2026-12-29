@@ -223,7 +223,7 @@ public static partial class RenderGraphCompiler
             (_writers ??= []).Add(new(passIndex, use.Range));
         }
 
-        internal static bool IsBufferCovered(
+        public static bool IsBufferCovered(
             List<RenderGraphBufferRange> initialized,
             RenderGraphBufferRange requested)
         {
@@ -246,7 +246,7 @@ public static partial class RenderGraphCompiler
             return low;
         }
 
-        internal static void AddInitializedBufferRange(
+        public static void AddInitializedBufferRange(
             List<RenderGraphBufferRange> initialized,
             RenderGraphBufferRange range)
         {

@@ -93,7 +93,7 @@ internal sealed class InlineShaders
                 if (invocation.FirstAncestorOrSelf<StatementSyntax>() is { } statement
                     && model.AnalyzeControlFlow(statement)?.StartPointIsReachable == false) return;
                 var method = $"{MetadataName(caller.ContainingType)}.{caller.MetadataName}";
-                var key = AtomicElementRule.CallerKey(method, caller.Arity, caller.Parameters.Select(static p =>
+                var key = AtomicCallerKey(method, caller.Arity, caller.Parameters.Select(static p =>
                     TypeKey(p.Type) + (p.RefKind == RefKind.None ? "" : "&")));
                 var type = element is ITypeParameterSymbol ? null : TypeKey(element);
                 _atomicSites.TryAdd((key, (IntrinsicKind)kind, type), invocation.GetLocation().GetMappedLineSpan());
@@ -223,14 +223,18 @@ internal sealed class InlineShaders
         _ => MetadataName(type)
     };
 
+    private static string AtomicCallerKey(string method, int arity, IEnumerable<string> parameters)
+        => $"{method}`{arity}({string.Join(",", parameters)})";
+
     public string Describe(ShaderCompilationException error)
     {
         static string At(FileLinePositionSpan span, CompilationDiagnostic diagnostic) =>
             $"{span.Path}({span.StartLinePosition.Line + 1},{span.StartLinePosition.Character + 1}): error {diagnostic.Id}: {diagnostic.Message}";
 
-        if (error.Atomic is { } atomic && error.Diagnostics is [var diagnostic]) {
-            return _atomicSites.TryGetValue((atomic.CallerKey, atomic.Operation, atomic.Element), out var site)
-                || _atomicSites.TryGetValue((atomic.CallerKey, atomic.Operation, null), out site)
+        if (error.Diagnostics is [var diagnostic] && diagnostic.Atomic is { } atomic) {
+            var key = AtomicCallerKey(diagnostic.Method, atomic.CallerArity, atomic.ParameterTypes);
+            return _atomicSites.TryGetValue((key, atomic.Operation, atomic.Element), out var site)
+                || _atomicSites.TryGetValue((key, atomic.Operation, null), out site)
                 ? At(site, diagnostic) : error.Message;
         }
         return string.Join(Environment.NewLine, error.Diagnostics.Select(d =>

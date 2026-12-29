@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using Sia.Shader.Compiler.Model;
 using Target = Sia.Shader.Artifacts.ShaderTarget;
@@ -6,7 +7,7 @@ namespace Sia.Shader.Compiler.Tool;
 
 internal static class ShaderCompilation
 {
-    internal static async Task RunAsync(BuildRequest request, CancellationToken cancellation)
+    public static async Task RunAsync(BuildRequest request, CancellationToken cancellation)
     {
         var adjacent = request.Assembly is { } path ? Path.Combine(Path.GetDirectoryName(path)!, "Sia.Shader.dll") : null;
         var intrinsics = await File.ReadAllBytesAsync(request.Intrinsics ??
@@ -32,15 +33,17 @@ internal static class ShaderCompilation
     private static async Task CompileAsync(BuildRequest request, byte[] assembly, byte[] intrinsics,
         ShaderCache cache, InlineInputs? inputs, CancellationToken cancellation)
     {
-        using var session = new CompilationSession(assembly, intrinsics);
-        var frontend = CilFrontend.Analyze(session.Reader, session.Intrinsics, "<memory>");
+        // Both arrays are private to this build and never written after emission.
+        using var session = new CompilationSession(
+            ImmutableCollectionsMarshal.AsImmutableArray(assembly),
+            ImmutableCollectionsMarshal.AsImmutableArray(intrinsics));
+        var frontend = session.Analyze();
         frontend.ThrowIfFailed();
         var programs = Select(frontend.Kernels, request).ToArray();
         if (programs.Length == 0) throw new InvalidDataException("No shader entries found in the implementation assembly.");
         Directory.CreateDirectory(request.Output);
         var temp = Directory.CreateDirectory(Path.Combine(request.Output, ".generate-" + Guid.NewGuid().ToString("N"))).FullName;
         try {
-            var dependencies = new ShaderDependencies(session.Reader, session.Intrinsics);
             var writer = new ShaderCatalogWriter(request.Graph);
             var linker = new ProgramLinker(session);
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -49,7 +52,7 @@ internal static class ShaderCompilation
                 if (!names.Add(name)) throw new InvalidDataException($"Ambiguous program '{name}'. Select a qualified entry.");
                 if (name == "Shaders") throw new InvalidDataException("Program 'Shaders' conflicts with the generated catalog class.");
                 ArgumentWriter.Identifier(name);
-                var fingerprint = request.Targets.Length == 0 ? null : dependencies.Fingerprint(entry, fragment);
+                var fingerprint = request.Targets.Length == 0 ? null : session.GetIlDependencyFingerprint(entry, fragment);
                 if (fingerprint != null && cache.TryReuse(name, fingerprint, fragment != null, out var source)) {
                     writer.Add(name, source);
                     continue;

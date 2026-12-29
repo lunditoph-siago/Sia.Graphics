@@ -157,7 +157,7 @@ public sealed partial class RenderGraphRegistry
         (TextureUsage.CopyDst, RenderGraphTextureUsage.CopyDestination)
     ];
 
-    internal static RenderGraphTextureUsage GraphUsage(TextureUsage usage)
+    public static RenderGraphTextureUsage GraphUsage(TextureUsage usage)
     {
         var result = RenderGraphTextureUsage.None;
         foreach (var (device, graph) in s_TextureUsages) {

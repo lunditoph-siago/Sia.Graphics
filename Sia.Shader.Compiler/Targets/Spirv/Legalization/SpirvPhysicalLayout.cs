@@ -15,18 +15,18 @@ internal sealed record SpirvPhysicalLayout(Module Module,
     IReadOnlyDictionary<ShaderType.Structure, IReadOnlyList<int>> UniformFields,
     IReadOnlySet<ShaderType.Matrix> FlattenedUniformMatrices)
 {
-    internal SpirvEntryAbi? EntryAbi { get; init; }
-    internal IReadOnlyDictionary<string, SpirvFunctionControlFlow> ControlFlow { get; init; }
+    public SpirvEntryAbi? EntryAbi { get; init; }
+    public IReadOnlyDictionary<string, SpirvFunctionControlFlow> ControlFlow { get; init; }
         = FrozenDictionary<string, SpirvFunctionControlFlow>.Empty;
-    internal IReadOnlyDictionary<string, string> DeferredControlFlow { get; init; }
+    public IReadOnlyDictionary<string, string> DeferredControlFlow { get; init; }
         = FrozenDictionary<string, string>.Empty;
-    internal IReadOnlyDictionary<string, SpirvEntryWrapper> EntryWrappers { get; init; }
+    public IReadOnlyDictionary<string, SpirvEntryWrapper> EntryWrappers { get; init; }
         = FrozenDictionary<string, SpirvEntryWrapper>.Empty;
-    internal IReadOnlyDictionary<(ShaderType From, ShaderType To), ShaderFunction> ValueConversions { get; init; }
+    public IReadOnlyDictionary<(ShaderType From, ShaderType To), ShaderFunction> ValueConversions { get; init; }
         = FrozenDictionary<(ShaderType, ShaderType), ShaderFunction>.Empty;
-    internal IReadOnlyDictionary<ShaderType, ShaderType> BufferTypes { get; init; }
+    public IReadOnlyDictionary<ShaderType, ShaderType> BufferTypes { get; init; }
         = FrozenDictionary<ShaderType, ShaderType>.Empty;
-    internal CanonicalModule Canonical => new(Module, ControlFlow.ToDictionary(p => p.Key, p => p.Value.Graph, StringComparer.Ordinal),
+    public CanonicalModule Canonical => new(Module, ControlFlow.ToDictionary(p => p.Key, p => p.Value.Graph, StringComparer.Ordinal),
         DeferredControlFlow, Module.Functions.Where(f => f.Stage is not null).Select(f => f.Name).ToHashSet(StringComparer.Ordinal));
 }
 
@@ -36,10 +36,7 @@ internal sealed record SpirvBufferMemberLayout(uint Offset, uint? MatrixStride);
 
 internal static class SpirvPhysicalLayoutLowering
 {
-    internal static SpirvPhysicalLayout Prepare(Module module, bool useLocalSizeId = false, uint? version = null)
-        => Prepare(SpirvControlFlowLowering.Capture(module), useLocalSizeId, version);
-
-    internal static SpirvPhysicalLayout Prepare(CanonicalModule canonical, bool useLocalSizeId = false, uint? version = null)
+    public static SpirvPhysicalLayout Prepare(CanonicalModule canonical, bool useLocalSizeId = false, uint? version = null)
     {
         ControlFlowVerifier.Validate(canonical);
         var module = canonical.Declarations;

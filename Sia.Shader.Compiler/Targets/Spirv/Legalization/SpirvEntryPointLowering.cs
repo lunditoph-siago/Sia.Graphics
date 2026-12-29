@@ -11,14 +11,14 @@ namespace Sia.Shader.Compiler.Spirv;
 
 internal static class SpirvEntryPointLowering
 {
-    internal sealed record Result(Module Module, IReadOnlyDictionary<(string Entry, string? Member), ShaderFunction> OutputFunctions,
+    public sealed record Result(Module Module, IReadOnlyDictionary<(string Entry, string? Member), ShaderFunction> OutputFunctions,
         IReadOnlyDictionary<string, ShaderFunction> WorkgroupInitializers, SpirvPhysicalLayout PhysicalLayout,
         IReadOnlyDictionary<string, SpirvMeshPublication> MeshPublications);
 
     public static Result Run(Module input, bool adjustCoordinateSpace, bool clampFragmentDepth, bool zeroInitializeWorkgroupMemory = true, bool useLocalSizeId = false, uint? version = null)
         => Run(SpirvRayQueryLowering.Run(SpirvControlFlowLowering.Capture(input)), adjustCoordinateSpace, clampFragmentDepth, zeroInitializeWorkgroupMemory, useLocalSizeId, version);
 
-    internal static Result Run(CanonicalModule canonical, bool adjustCoordinateSpace, bool clampFragmentDepth, bool zeroInitializeWorkgroupMemory = true, bool useLocalSizeId = false, uint? version = null)
+    public static Result Run(CanonicalModule canonical, bool adjustCoordinateSpace, bool clampFragmentDepth, bool zeroInitializeWorkgroupMemory = true, bool useLocalSizeId = false, uint? version = null)
     {
         var input = canonical.Declarations;
         ControlFlowVerifier.Validate(canonical);

@@ -11,7 +11,7 @@ public static class TargetHelperLowering
 {
     public static CanonicalModule Run(CanonicalModule canonical) => Run(canonical, taskDispatch: false);
 
-    internal static CanonicalModule Run(CanonicalModule canonical, bool taskDispatch = false,
+    public static CanonicalModule Run(CanonicalModule canonical, bool taskDispatch = false,
         IReadOnlySet<string>? additionalHelpers = null)
     {
         ModuleValidator.Validate(canonical, native: true);

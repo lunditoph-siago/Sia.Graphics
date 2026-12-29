@@ -1,11 +1,20 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Sia.Shader.Layout;
 
 namespace Sia.Shader.Compiler.Tool;
 
 internal static class DxcCompiler
 {
-    internal static string LocalPath => Path.Combine(AppContext.BaseDirectory, "dxc.exe");
+    internal static string LocalPath { get; } = FindExecutable();
+
+    private static string FindExecutable()
+    {
+        var host = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
+        var bundled = Path.Combine(AppContext.BaseDirectory, "dxc", host, "dxc.exe");
+        return OperatingSystem.IsWindows() && File.Exists(bundled)
+            ? bundled : Path.Combine(AppContext.BaseDirectory, "dxc.exe");
+    }
 
     internal static async Task<byte[]> CompileAsync(string source, ShaderEntry entry, string directory,
         string? executable, CancellationToken cancellation)

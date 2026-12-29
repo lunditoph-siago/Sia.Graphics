@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <PackageId>Sia.Shader.Compiler.Workload.Manifest-$(SdkAnalysisLevel)</PackageId>
+    <PackageDescription>Workload manifest for the Sia portable shader compiler.</PackageDescription>
+    <_Manifest>$(BaseIntermediateOutputPath)$(Configuration)/WorkloadManifest.json</_Manifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="$(_Manifest)" Link="WorkloadManifest.json" CopyToOutputDirectory="PreserveNewest" PackagePath="data/" />
+    <Content Include="WorkloadManifest.targets" CopyToOutputDirectory="PreserveNewest" PackagePath="data/" />
+  </ItemGroup>
+
+  <Target Name="GenerateShaderManifest" BeforeTargets="AssignTargetPaths">
+    <PropertyGroup>
+      <_Json><![CDATA[{
+  "version": "$(PackageVersion)",
+  "workloads": {
+    "shader-tools": {
+      "description": "Sia portable shader compiler and binding generator",
+      "packs": [ "Sia.Shader.Compiler.Sdk" ]
+    }
+  },
+  "packs": {
+    "Sia.Shader.Compiler.Sdk": { "kind": "sdk", "version": "$(PackageVersion)" }
+  }
+}]]></_Json>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_Manifest)" Lines="$(_Json)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+</Project>

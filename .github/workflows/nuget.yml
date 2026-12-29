@@ -457,6 +457,9 @@ jobs:
             'Sia.RenderGraph/Sia.RenderGraph.csproj',
             'Sia.Shader/Sia.Shader.csproj',
             'Sia.Shader.Compiler/Sia.Shader.Compiler.csproj',
+            'Sia.Shader.Compiler.Sdk/Sia.Shader.Compiler.Sdk.csproj',
+            'Sia.Shader.Compiler.Workload.Manifest/Sia.Shader.Compiler.Workload.Manifest.csproj',
+            'Sia.Shader.Compiler.Bootstrap/Sia.Shader.Compiler.Bootstrap.csproj',
             'Sia.D3D12.Generators/Sia.D3D12.Generators.csproj',
             'Sia.D3D12.Native/Sia.D3D12.Native.csproj',
             'Sia.D3D12/Sia.D3D12.csproj',
@@ -522,6 +525,18 @@ jobs:
           pattern: packages-*
           merge-multiple: true
           path: artifacts/packages
+
+      - name: Install portable shader workload
+        shell: pwsh
+        run: |
+          $feed = (Resolve-Path artifacts/packages).Path
+          $tools = Join-Path $env:RUNNER_TEMP 'sia-shader-bootstrap'
+          dotnet tool install Sia.Shader.Compiler.Bootstrap `
+            --tool-path $tools --source $feed --version '${{ needs.prepare.outputs.version }}'
+          if ($LASTEXITCODE -ne 0) { throw 'Shader bootstrap install failed.' }
+          $shim = Join-Path $tools $(if ($IsWindows) { 'dotnet-shader.exe' } else { 'dotnet-shader' })
+          & $shim install --dotnet (Get-Command dotnet).Source --source $feed
+          if ($LASTEXITCODE -ne 0) { throw 'Shader workload install failed.' }
 
       - name: Verify and install packages
         shell: pwsh
@@ -633,6 +648,9 @@ jobs:
             'Sia.RenderGraph',
             'Sia.Shader',
             'Sia.Shader.Compiler',
+            'Sia.Shader.Compiler.Sdk',
+            "Sia.Shader.Compiler.Workload.Manifest-$featureBand",
+            'Sia.Shader.Compiler.Bootstrap',
             'Sia.D3D12.Generators',
             'Sia.D3D12.Native',
             'Sia.D3D12',

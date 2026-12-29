@@ -1,0 +1,6 @@
+<Project>
+  <Import Project="$(MSBuildToolsPath)/Microsoft.NETCoreSdk.BundledVersions.props" />
+  <PropertyGroup Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(NETCoreAppMaximumVersion)', '11.0'))">
+    <ManifestRoot>$([MSBuild]::NormalizePath('$(NetCoreRoot)', 'sdk-manifests', '$(SdkAnalysisLevel)'))</ManifestRoot>
+  </PropertyGroup>
+</Project>

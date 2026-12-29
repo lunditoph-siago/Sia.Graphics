@@ -10,9 +10,30 @@ internal static class ShaderCompilation
 {
     internal static async Task RunAsync(BuildRequest request, CancellationToken cancellation)
     {
-        var assembly = await File.ReadAllBytesAsync(request.Assembly, cancellation);
+        var adjacent = request.Assembly is { } path ? Path.Combine(Path.GetDirectoryName(path)!, "Sia.Shader.dll") : null;
         var intrinsics = await File.ReadAllBytesAsync(request.Intrinsics ??
-            Path.Combine(Path.GetDirectoryName(request.Assembly)!, "Sia.Shader.dll"), cancellation);
+            (File.Exists(adjacent) ? adjacent : typeof(Gpu).Assembly.Location), cancellation);
+        var cache = new ShaderCache(request, intrinsics);
+        var inline = request.Sources == null ? null : new InlineShaders(request);
+        if (inline != null && cache.TryReuse(inline, cancellation)) return;
+
+        var image = inline == null ? await File.ReadAllBytesAsync(request.Assembly!, cancellation) : inline.Emit(cancellation);
+        if (image == null && request.Entry == null && request.Renders.Count == 0) {
+            ShaderCache.Clear(request);
+            return;
+        }
+        try {
+            await CompileAsync(request, image ?? throw new InvalidDataException("No inline shader entries found."),
+                intrinsics, cache, inline?.Inputs, cancellation);
+        }
+        catch (ShaderCompilationException error) when (inline != null && error.Diagnostics.Count != 0) {
+            throw new InvalidDataException(inline.Describe(error), error);
+        }
+    }
+
+    private static async Task CompileAsync(BuildRequest request, byte[] assembly, byte[] intrinsics,
+        ShaderCache cache, InlineInputs? inputs, CancellationToken cancellation)
+    {
         var frontend = new CilFrontend().Analyze(assembly, intrinsics);
         frontend.ThrowIfFailed();
         var programs = Select(frontend.Kernels, request).ToArray();
@@ -23,7 +44,6 @@ internal static class ShaderCompilation
             using var pe = new PEReader(new MemoryStream(assembly, writable: false));
             using var catalog = IntrinsicCatalog.Open(intrinsics);
             var dependencies = new ShaderDependencies(pe, catalog);
-            var cache = new ShaderCache(request, intrinsics);
             var writer = new ShaderCatalogWriter(request.Graph);
             var linker = new ProgramLinker(assembly, intrinsics);
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -31,7 +51,7 @@ internal static class ShaderCompilation
                 cancellation.ThrowIfCancellationRequested();
                 if (!names.Add(name)) throw new InvalidDataException($"Ambiguous program '{name}'. Select a qualified entry.");
                 ArgumentWriter.Identifier(name);
-                var fingerprint = dependencies.Fingerprint(entry, fragment);
+                var fingerprint = request.Targets.Length == 0 ? null : dependencies.Fingerprint(entry, fragment);
                 if (fingerprint != null && cache.TryReuse(name, fingerprint, fragment != null, out var source)) {
                     writer.Add(source);
                     continue;
@@ -57,14 +77,20 @@ internal static class ShaderCompilation
                         }
                         artifacts.Add(ShaderCatalogWriter.Artifact(name, stage.Entry, target, code, program.GetBindings(target)));
                     }
-                    stages.Add("new ShaderSet(" + string.Join(",\n            ", artifacts) + ")");
+                    if (artifacts.Count != 0)
+                        stages.Add("new ShaderSet(" + string.Join(",\n            ", artifacts) + ")");
                 }
                 source = writer.Write(name, program, stages);
                 writer.Add(source);
                 if (fingerprint != null) cache.Record(name, source);
             }
-            cache.Save(temp);
-            await File.WriteAllTextAsync(Path.Combine(temp, "Shaders.g.cs"), writer.ToString(), cancellation);
+            var catalogPath = Path.Combine(request.Output, "Shaders.g.cs");
+            var text = writer.ToString();
+            cache.Save(temp, inputs, text, programs.Length);
+            if (!File.Exists(catalogPath) || await File.ReadAllTextAsync(catalogPath, cancellation) != text)
+                await File.WriteAllTextAsync(Path.Combine(temp, "Shaders.g.cs"), text, cancellation);
+            cache.RemoveObsolete();
+            File.Delete(Path.Combine(request.Output, "NoShaders.cache"));
             foreach (var file in Directory.EnumerateFiles(temp).OrderBy(static f => f.EndsWith(".cs", StringComparison.Ordinal))) {
                 var destination = Path.Combine(request.Output, Path.GetFileName(file));
                 File.Move(file, destination, overwrite: true);

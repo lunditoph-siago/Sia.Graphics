@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj' And '$(_SiaShaderTargetsImported)' != 'true' And '$(IsCrossTargetingBuild)' != 'true'">
+    <_SiaShaderUseWorkload Condition="'$(_SiaShaderSdkTargets)' != ''">true</_SiaShaderUseWorkload>
+  </PropertyGroup>
+  <Import Project="$(_SiaShaderSdkTargets)" Condition="'$(_SiaShaderUseWorkload)' == 'true'" />
+  <!-- A registered manifest must not require shader-tools for unrelated projects. -->
+  <ItemGroup Condition="'$(_SiaShaderTargetsImported)' != 'true' And '$(MSBuildProjectExtension)' == '.csproj' And '$(IsCrossTargetingBuild)' != 'true'">
+    <MissingWorkloadPack Include="Sia.Shader.Compiler.Sdk"
+                         Condition="'@(ProjectReference->WithMetadataValue('OutputItemType','SiaShader'))' != '' Or
+                                    ('$(SkipResolvePackageAssets)' == 'true' And '@(PackageReference->WithMetadataValue('Identity','Sia.Graphics'))' != '')" />
+  </ItemGroup>
+</Project>

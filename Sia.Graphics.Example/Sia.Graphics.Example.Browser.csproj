@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <BaseIntermediateOutputPath>obj/Browser/</BaseIntermediateOutputPath>
+    <BaseIntermediateOutputPath Condition="'$(ArtifactsPath)' == ''">obj/Browser/</BaseIntermediateOutputPath>
   </PropertyGroup>
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk.WebAssembly" />
 
@@ -12,18 +12,17 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsPackable>false</IsPackable>
-    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;CornellBox/**;Kernels/**</DefaultItemExcludes>
-    <SiaShaderProject>Kernels/Kernels.csproj</SiaShaderProject>
+    <DefaultItemExcludes>$(DefaultItemExcludes);**/obj/**;CornellBox/**</DefaultItemExcludes>
     <SiaShaderGraph>true</SiaShaderGraph>
-    <SiaShaderTargets>wgsl</SiaShaderTargets>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="../Sia.RenderGraph/Sia.RenderGraph.csproj" />
     <ProjectReference Include="../Sia.WebGPU/Sia.WebGPU.csproj" />
+    <PackageReference Include="Sia.Math" Version="0.0.4" />
   </ItemGroup>
 
-  <Import Project="../Sia.Shader.Compiler/Tool/build/Sia.Shader.Compiler.targets" />
+  <Import Project="../Sia.Shader.Compiler.Tool/build/Sia.Shader.Compiler.targets" />
   <Import Project="../Sia.WebGPU/buildTransitive/Sia.WebGPU.targets" />
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk.WebAssembly" />
 </Project>

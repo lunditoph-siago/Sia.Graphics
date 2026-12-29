@@ -21,9 +21,11 @@ internal sealed class ShaderCatalogWriter(bool graph)
 
     public Fragment Write(string name, PortableProgram program, List<string> stages)
     {
-        var kind = stages.Count == 1 ? "Compute" : "Render";
-        var declaration = $"    public static {kind}Program<{name}Args> @{name} {{ get; }} = new(" + Environment.NewLine
-            + "        " + string.Join(",\n        ", stages) + ");" + Environment.NewLine;
+        var kind = program.Stages.Count == 1 ? "Compute" : "Render";
+        var declaration = $"    public static {kind}Program<{name}Args> @{name} {{ get; }}";
+        if (stages.Count != 0)
+            declaration += " = new(" + Environment.NewLine + "        " + string.Join(",\n        ", stages) + ");";
+        declaration += Environment.NewLine;
         var arguments = new StringBuilder();
         ArgumentWriter.Write(arguments, name, program, graph);
         return new(declaration, arguments.ToString());

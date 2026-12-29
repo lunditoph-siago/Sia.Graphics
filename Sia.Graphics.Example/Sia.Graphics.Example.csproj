@@ -5,8 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <DefaultItemExcludes>$(DefaultItemExcludes);CornellBox/**;Kernels/**;wwwroot/**</DefaultItemExcludes>
-    <SiaShaderProject>Kernels/Kernels.csproj</SiaShaderProject>
+    <DefaultItemExcludes>$(DefaultItemExcludes);**/obj/**;CornellBox/**;wwwroot/**</DefaultItemExcludes>
     <SiaShaderGraph>true</SiaShaderGraph>
   </PropertyGroup>
 
@@ -16,9 +15,10 @@
     <ProjectReference Include="../Sia.WebGPU.Native/Sia.WebGPU.Native.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../Sia.Vulkan/Sia.Vulkan.csproj" />
     <ProjectReference Include="../Sia.D3D12/Sia.D3D12.csproj" />
+    <PackageReference Include="Sia.Math" Version="0.0.4" />
     <PackageReference Include="Sia.GLFW" Version="0.0.8" />
     <PackageReference Include="Sia.GLFW.Native" Version="0.0.8" />
   </ItemGroup>
 
-  <Import Project="../Sia.Shader.Compiler/Tool/build/Sia.Shader.Compiler.targets" />
+  <Import Project="../Sia.Shader.Compiler.Tool/build/Sia.Shader.Compiler.targets" />
 </Project>

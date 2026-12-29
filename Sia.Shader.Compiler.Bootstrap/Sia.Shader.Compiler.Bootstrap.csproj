@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>dotnet-shader</ToolCommandName>
+    <PackageDescription>Install the Sia shader-tools workload into a selected .NET SDK.</PackageDescription>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sia.Shader.Compiler.Workload.Manifest/Sia.Shader.Compiler.Workload.Manifest.csproj"
+                      ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <Content Include="SdkLocation.targets" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

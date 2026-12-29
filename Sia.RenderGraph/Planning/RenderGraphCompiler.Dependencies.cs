@@ -8,7 +8,7 @@ public static partial class RenderGraphCompiler
     private static HashSet<int>[] BuildDependencies(
         RenderGraphDefinition definition)
     {
-        if (definition.PassCount == 0) {
+        if (definition.PassCount == 0 && definition.TextureCount == 0) {
             return [];
         }
 
@@ -60,12 +60,11 @@ public static partial class RenderGraphCompiler
 
         for (var index = 0; index < definition.TextureCount; index++) {
             var texture = definition.Textures[index];
-            if (texture.IsExported && textureWriters[index] is { } history &&
-                history.Exists(static write => write.Store == StoreOp.Discard) &&
-                !ContentsAvailable(texture.Descriptor.Format, history,
-                    RenderGraphTextureSubresourceRange.Whole.Normalize(texture.Descriptor), allowUnwritten: true)) {
+            if (texture.IsExported &&
+                !ContentsAvailable(texture.Descriptor.Format, textureWriters[index],
+                    RenderGraphTextureSubresourceRange.Whole.Normalize(texture.Descriptor), allowUnwritten: texture.IsImported)) {
                 throw new RenderGraphCompilationException(
-                    $"Cannot export discarded subresources of texture '{texture.Descriptor.Name}'.");
+                    $"Cannot export uninitialized or discarded subresources of texture '{texture.Descriptor.Name}'.");
             }
         }
 

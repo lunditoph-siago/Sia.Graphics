@@ -53,12 +53,22 @@ public readonly ref struct RenderGraphPassContext
             RenderGraphCompiler.BufferHistory.AddInitializedBufferRange(initialized, new(to.First, to.Length));
     }
 
+    /// <summary>Storage writes preserve existing initialization but do not establish new coverage.</summary>
     public void Dispatch<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Grid groups)
+        where TArgs : struct, IBindings<BufferId, TextureId>
+        => Dispatch(pipeline, in args, groups, []);
+
+    /// <summary>
+    /// Each named buffer must have one write-only binding. The caller guarantees that a nonempty
+    /// dispatch writes every byte of that slice. Other storage writes may be partial.
+    /// </summary>
+    public void Dispatch<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Grid groups,
+        params ReadOnlySpan<RenderGraphBufferKey> fullyWritten)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
         if (Pass.Kind != RenderGraphPassKind.Compute || !_batch.TryCompute(out var compute, _bindings))
             throw new InvalidOperationException("Dispatch requires a compute pass.");
-        _bindings.BeginCommand();
+        _bindings.BeginCommand(fullyWritten);
         compute.Dispatch(pipeline, in args, groups);
         _bindings.CommitWrites();
     }
@@ -82,43 +92,62 @@ public readonly ref struct RenderGraphPassContext
             throw new InvalidOperationException("Draw requires a render pass.");
         _bindings.BeginCommand();
         render.Draw(target, pipeline, in args, draw);
-        _bindings.CommitWrites();
+        _bindings.CommitAttachment(target);
     }
 }
 
 internal sealed class PassBindings(RenderGraphRegistry registry, CompiledRenderGraphPass pass,
     RenderGraphPassHandler handler) : IBindingValidation
 {
-    private List<(List<RenderGraphBufferRange> Initialized, RenderGraphBufferRange Range)>? _writes;
+    private List<(RenderGraphBufferHandle Buffer, RenderGraphBufferRange Range)>? _writes;
+    private TextureCoverage? _attachment;
 
     public CompiledRenderGraphPass Pass => pass;
     public RenderGraphPassHandler Handler => handler;
 
-    public void BeginCommand() => _writes?.Clear();
+    public void BeginCommand(ReadOnlySpan<RenderGraphBufferKey> fullyWritten = default)
+    {
+        _attachment = null;
+        _writes?.Clear();
+        for (var i = 0; i < fullyWritten.Length; i++) {
+            var key = fullyWritten[i];
+            if (fullyWritten[..i].Contains(key))
+                throw new ArgumentException($"Duplicate full write for '{key}'.", nameof(fullyWritten));
+            (_writes ??= []).Add((registry.GetBufferHandle(key), default));
+        }
+    }
+
+    public void CommitAttachment(in RenderTarget target)
+        => _attachment?.Record(target.Color.Range, target.Store);
 
     public void CommitWrites()
     {
         if (_writes == null) return;
-        foreach (var (initialized, range) in _writes)
-            RenderGraphCompiler.BufferHistory.AddInitializedBufferRange(initialized, range);
+        foreach (var (buffer, range) in _writes) {
+            // A zero grid skips the binding visit and leaves the range empty.
+            if (range.Size != 0 && registry.Buffer(buffer).Initialized is { } initialized)
+                RenderGraphCompiler.BufferHistory.AddInitializedBufferRange(initialized, range);
+        }
     }
 
     public void Storage<T>(int slot, in Slice<BufferId, T> view, Access access)
         where T : unmanaged
-    {
-        var bytes = view.AsBytes();
-        var initialized = CheckBuffer(bytes, access, RenderGraphBufferUsage.Storage);
-        if (initialized != null && access == Access.Write)
-            (_writes ??= []).Add((initialized, new(bytes.First, bytes.Length)));
-    }
+        => CheckBuffer(view.AsBytes(), access, RenderGraphBufferUsage.Storage);
 
     public void Texture(int slot, in TextureView<TextureId> view, Access access)
         => CheckTexture(view, access, RenderGraphTextureUsage.TextureBinding);
 
     public void Complete(ShaderLayout layout, RenderTarget? target, int resourceCount)
     {
+        // Validate the promise before native recording, then commit only after Dispatch succeeds.
+        if (_writes != null) {
+            foreach (var (_, range) in _writes) {
+                if (range.Size == 0)
+                    throw new InvalidOperationException($"Pass '{Pass.Name}' promised a full write without a write-only binding.");
+            }
+        }
         if (target is { } draw)
-            CheckTexture(draw.Color, draw.Load == LoadOp.Load ? Access.ReadWrite : Access.Write,
+            _attachment = CheckTexture(draw.Color, draw.Load == LoadOp.Load ? Access.ReadWrite : Access.Write,
                 RenderGraphTextureUsage.RenderAttachment, draw.Store);
     }
 
@@ -132,19 +161,31 @@ internal sealed class PassBindings(RenderGraphRegistry registry, CompiledRenderG
             if (view.First > end || view.Length > end - view.First) continue;
             if (initialized != null && access != Access.Write &&
                 !RenderGraphCompiler.BufferHistory.IsBufferCovered(initialized, new(view.First, view.Length)))
-                throw new InvalidOperationException($"Pass '{Pass.Name}' reads uninitialized storage in this execution.");
+                throw new InvalidOperationException($"Pass '{Pass.Name}' reads uninitialized buffer data in this execution.");
+            if (usage == RenderGraphBufferUsage.Storage && access == Access.Write && _writes != null) {
+                for (var i = 0; i < _writes.Count; i++) {
+                    if (_writes[i].Buffer != use.Buffer) continue;
+                    if (_writes[i].Range.Size != 0)
+                        throw new InvalidOperationException($"Pass '{Pass.Name}' requires a single binding for a full write.");
+                    _writes[i] = (use.Buffer, new(view.First, view.Length));
+                    break;
+                }
+            }
             return initialized;
         }
         throw new InvalidOperationException($"Pass '{Pass.Name}' did not declare this {usage} buffer access.");
     }
 
-    private void CheckTexture(TextureView<TextureId> view, Access access, RenderGraphTextureUsage usage,
+    private TextureCoverage? CheckTexture(TextureView<TextureId> view, Access access, RenderGraphTextureUsage usage,
         StoreOp? store = null)
     {
         foreach (var use in Pass.Textures) {
             if (!use.Usage.HasFlag(usage) || !Allows(use.Access, access) || store != null && use.Store != store) continue;
             var owner = registry.Texture(use.Texture);
-            if (owner.Id == view.Id && Contains(use.Subresources, view.Range)) return;
+            if (owner.Id != view.Id || !Contains(use.Subresources, view.Range)) continue;
+            if (access != Access.Write && owner.Coverage is { } coverage && !coverage.Contains(view.Range))
+                throw new InvalidOperationException($"Pass '{Pass.Name}' reads uninitialized texture data in this execution.");
+            return owner.Coverage;
         }
         throw new InvalidOperationException($"Pass '{Pass.Name}' did not declare this {usage} texture access.");
     }

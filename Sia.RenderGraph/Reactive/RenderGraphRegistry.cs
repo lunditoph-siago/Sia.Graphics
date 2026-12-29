@@ -14,11 +14,13 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
         (IBufferOwner Owner, List<RenderGraphBufferRange>? Initialized)> _boundBuffers = [];
     private readonly List<(List<RenderGraphBufferRange> Initialized,
         RenderGraphBufferRange Required, string Name)> _bufferExports = [];
-    private readonly Dictionary<RenderGraphTextureHandle, (TextureId Id, TextureDesc Desc)> _boundTextures = [];
+    private readonly Dictionary<RenderGraphTextureHandle, BoundTexture> _boundTextures = [];
     private RenderGraphTextureHandle _frameHandle;
     private PassBindings[]? _orderedHandlers;
     private IGraphicsDevice? _device;
     private bool _executing;
+
+    internal readonly record struct BoundTexture(TextureId Id, TextureDesc Desc, TextureCoverage? Coverage);
 
     public IGraphicsDevice Device => _device ?? throw new InvalidOperationException("Configure the render graph first.");
     public Ticket? LastSubmission { get; private set; }
@@ -80,12 +82,13 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
         _executing = true;
         try {
             _frameHandle = handle;
-            if (handle.IsValid) _boundTextures[handle] = (frame.Color.Id, frame.Desc);
+            if (handle.IsValid) _boundTextures[handle] = new(frame.Color.Id, frame.Desc, null);
             var handlers = _orderedHandlers ??= PrepareBindings(graph);
             using var batch = device.Queue.Begin();
             LastSubmission = null;
             // A cached allocation carries no initialization across executions.
             foreach (var buffer in _boundBuffers.Values) buffer.Initialized?.Clear();
+            foreach (var texture in _boundTextures.Values) texture.Coverage?.Reset();
             foreach (var pass in handlers) {
                 var context = new RenderGraphPassContext(this, pass, batch);
                 pass.Handler(context);
@@ -93,6 +96,11 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
             foreach (var (initialized, required, name) in _bufferExports) {
                 if (!RenderGraphCompiler.BufferHistory.IsBufferCovered(initialized, required))
                     throw new InvalidOperationException($"Cannot export uninitialized storage in '{name}'.");
+            }
+            foreach (var exported in _exportedTextures.Keys) {
+                var texture = Texture(exported);
+                if (texture.Coverage is { } coverage && !coverage.IsComplete(texture.Desc))
+                    throw new InvalidOperationException($"Cannot export uninitialized or discarded subresources of texture '{exported}'.");
             }
             var ticket = batch.Submit(waits);
             LastSubmission = ticket;
@@ -122,12 +130,12 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
 
     internal (IBufferOwner Owner, List<RenderGraphBufferRange>? Initialized) Buffer(RenderGraphBufferHandle handle)
         => _boundBuffers[handle];
-    internal (TextureId Id, TextureDesc Desc) Texture(RenderGraphTextureHandle handle) => _boundTextures[handle];
+    internal BoundTexture Texture(RenderGraphTextureHandle handle) => _boundTextures[handle];
 
     internal IBufferOwner Buffer(RenderGraphBufferKey key)
         => _buffersIn.TryGetValue(key, out var owner) ? owner.Value : _ownedBuffers[key];
 
-    internal (TextureId Id, TextureDesc Desc) Texture(RenderGraphTextureKey key)
+    internal BoundTexture Texture(RenderGraphTextureKey key)
         => _boundTextures[_textureHandles[key]];
 
     protected override void CheckMutable()

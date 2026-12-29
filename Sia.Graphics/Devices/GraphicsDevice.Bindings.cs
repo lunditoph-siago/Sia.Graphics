@@ -68,8 +68,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             if (Unsafe.SizeOf<T>() != layout.Stride || bytes.First % (uint)layout.Alignment != 0
                 || bytes.First % device.Limits.StorageAlignment != 0)
                 throw new ArgumentException($"Storage stride or alignment mismatch at slot {slot}.");
-            expected?.Storage(slot, in view, access);
-
             if (!_values.IsEmpty) _values[index] = new(_bindings[index], bytes, default, default, default);
             var read = access == Access.Read;
             var end = bytes.First + bytes.Length;
@@ -86,6 +84,8 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                     source = source with { ReadAliasesWrite = true };
                 }
             }
+            // A custom visitor can retry a rejected slot. Only report an accepted slice to the graph.
+            expected?.Storage(slot, in view, access);
             _uses[index] = new(true, bytes.Id.Slot, bytes.First, end);
             _resources++;
         }

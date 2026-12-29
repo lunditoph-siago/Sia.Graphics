@@ -38,8 +38,7 @@ public sealed partial class RenderGraphRegistry
                 else if (!_ownedBuffers.ContainsKey(key)) {
                     _ownedBuffers.Add(key, Device.CreateBuffer(desc));
                 }
-                var track = !resource.IsImported && (resource.IsExported || (desc.Usage & (BufferUsage.Storage | BufferUsage.Indirect)) != 0);
-                List<RenderGraphBufferRange>? initialized = track ? [] : null;
+                List<RenderGraphBufferRange>? initialized = resource.IsImported ? null : [];
                 _boundBuffers[handle] = (Buffer(key), initialized);
                 // GetExportedBuffer exposes the whole allocation, regardless of which commands wrote it.
                 if (resource.IsExported && initialized != null)
@@ -60,7 +59,9 @@ public sealed partial class RenderGraphRegistry
                     _ownedTextures.Add(key, Device.CreateTexture(desc));
                 }
                 var owner = resource.IsImported ? _texturesIn[key].Value : _ownedTextures[key];
-                _boundTextures[handle] = (owner.Id, owner.Desc);
+                var coverage = resource.IsImported && !resource.IsExported
+                    ? null : new TextureCoverage(resource.IsImported);
+                _boundTextures[handle] = new(owner.Id, owner.Desc, coverage);
             }
             // Recount live users after culling and format resolution. Resizing preserves matching pipelines.
             _passPipelines.Clear();
@@ -135,4 +136,34 @@ public sealed partial class RenderGraphRegistry
         };
         return new(desc.Width, desc.Height, desc.DepthOrArrayLayers, desc.MipLevelCount, format, usage);
     }
+}
+
+// Graph-owned textures start empty. Imports start valid, so only discarded views need tracking.
+internal sealed class TextureCoverage(bool imported)
+{
+    private readonly HashSet<Subresources> _changes = [];
+
+    public void Reset() => _changes.Clear();
+
+    public void Record(Subresources view, StoreOp store)
+    {
+        var tracked = imported ? StoreOp.Discard : StoreOp.Store;
+        if (store == tracked) _changes.Add(view);
+        else _changes.Remove(view);
+    }
+
+    public bool Contains(Subresources view)
+    {
+        // A sampled view may span several individually stored mips of one layer.
+        for (uint mip = 0; mip < view.MipCount; mip++) {
+            var single = view with { FirstMip = view.FirstMip + mip, MipCount = 1 };
+            var valid = imported ? !_changes.Contains(single) : _changes.Contains(single);
+            if (!valid) return false;
+        }
+        return true;
+    }
+
+    // Portable attachments address one aspect, mip and layer per store.
+    public bool IsComplete(TextureDesc desc)
+        => imported ? _changes.Count == 0 : (ulong)_changes.Count == (ulong)desc.Mips * desc.Layers;
 }

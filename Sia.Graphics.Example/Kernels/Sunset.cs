@@ -37,16 +37,29 @@ public static class Sunset
             0.19f + light * (0.32f + 0.18f * v + 0.25f * sun), 1f);
     }
 
+    // Count is the total number of pixels. For large images use Pack2D to stay within the X group limit.
     [ComputeShader(64)]
     public static void Pack(Texture2D color, StorageBuffer<uint> pixels, uint width, uint count)
     {
         var i = Gpu.GlobalInvocationId.X;
         if (i >= count) return;
-        var x = (int)(i % width);
-        var y = (int)(i / width);
+        pixels[i] = LoadPixel(color, (int)(i % width), (int)(i / width));
+    }
+
+    [ComputeShader(8, 8, 1)]
+    public static void Pack2D(Texture2D color, StorageBuffer<uint> pixels, uint width, uint height)
+    {
+        var x = Gpu.GlobalInvocationId.X;
+        var y = Gpu.GlobalInvocationId.Y;
+        if (x >= width || y >= height) return;
+        pixels[y * width + x] = LoadPixel(color, (int)x, (int)y);
+    }
+
+    private static uint LoadPixel(Texture2D color, int x, int y)
+    {
         var r = (uint)(color.Load(x, y, 0u) * 255f + 0.5f);
         var g = (uint)(color.Load(x, y, 1u) * 255f + 0.5f);
         var b = (uint)(color.Load(x, y, 2u) * 255f + 0.5f);
-        pixels[i] = r | (g << 8) | (b << 16) | 0xff000000u;
+        return r | (g << 8) | (b << 16) | 0xff000000u;
     }
 }

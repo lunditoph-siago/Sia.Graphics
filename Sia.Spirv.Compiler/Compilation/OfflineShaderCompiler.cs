@@ -17,8 +17,6 @@ internal static class OfflineShaderCompiler
         if (request.EmitWgsl) request.Target.ValidateForWgsl();
     }
 
-    // Both the LLVM emitter and the offline manifest require one word per
-    // value parameter and a flat list of scalar or vector buffer fields.
     internal static void ValidateSignature(ShaderKernel kernel)
     {
         foreach (var parameter in kernel.Parameters) {

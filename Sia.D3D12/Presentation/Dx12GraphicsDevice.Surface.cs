@@ -59,7 +59,6 @@ public sealed partial class Dx12GraphicsDevice
         protected override SwapChainBase CreateSwapChainCore(Format format, PresentMode mode, TextureUsage usage)
             => new Dx12SwapChain(this, window, format, mode, usage);
 
-        // The window belongs to the host. DXGI owns resources only while a chain exists.
         protected override void DisposeCore() { }
     }
 }

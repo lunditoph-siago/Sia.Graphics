@@ -9,7 +9,6 @@ namespace Sia.WebGPU;
 
 public sealed partial class WgpuGraphicsDevice
 {
-    /// <summary>Present from a managed Worker through a 2D canvas when direct transfer is unavailable.</summary>
     public ValueTask<ISurface> CreateReadbackSurfaceAsync(SurfaceSource.Canvas source, CancellationToken cancellation = default)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -126,7 +125,6 @@ public sealed partial class WgpuGraphicsDevice
         }
     }
 
-    // Only the explicit Worker readback path allocates a staging buffer or copies pixels.
     private sealed class ReadbackSurface(WgpuGraphicsDevice device, CanvasBinding canvas) : Surface(device)
     {
         protected override SurfaceCapabilities QueryCapabilitiesCore()
@@ -216,7 +214,7 @@ public sealed partial class WgpuGraphicsDevice
         protected override async ValueTask DisposeCoreAsync()
         {
             try {
-                // The host may have stopped pumping messages. Only mapping borrows the GPU buffer.
+                // Only mapping borrows the GPU buffer. Presentation can stall after the host stops pumping messages.
                 while (canvas.PixelsPending(includePresentation: false) && !Device.IsLost) await NextBrowserTurn();
             }
             finally {

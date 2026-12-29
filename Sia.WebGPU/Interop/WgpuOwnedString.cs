@@ -32,8 +32,7 @@ internal sealed unsafe class WgpuOwnedString : IDisposable
             return new WgpuOwnedString(null, value is null ? WgpuConstants.StrLen : 0);
         }
 
-        // Emscripten's canvas-selector bridge reads a C string. Terminate
-        // storage while preserving the explicit byte length for other readers.
+        // Emscripten needs a trailing NUL outside the explicit byte count.
         var length = Encoding.UTF8.GetByteCount(value);
         var bytes = new byte[checked(length + 1)];
         Encoding.UTF8.GetBytes(value.AsSpan(), bytes.AsSpan(0, length));

@@ -7,10 +7,6 @@ using static Sia.D3D12.Native.DXGI_FORMAT;
 
 namespace Sia.D3D12;
 
-/// <summary>
-/// Single direct queue. Each draw borrows its attachment in COMMON (PRESENT for
-/// swap-chain buffers) and restores that state before the next command or flip.
-/// </summary>
 public sealed partial class Dx12GraphicsDevice
     : GraphicsDevice<ComPtr<ID3D12Resource>, ComPtr<ID3D12GraphicsCommandList>, ComPtr<ID3D12Resource>>
 {
@@ -19,7 +15,6 @@ public sealed partial class Dx12GraphicsDevice
     private ComPtr<ID3D12CommandSignature>? _dispatchSignature;
     private volatile bool _lost;
 
-    /// <summary>Borrowed for creating pipelines and other native resources.</summary>
     public ComPtr<ID3D12Device> Device { get; }
     public override Limits Limits => new(128UL << 20, 16, 256, 65535, 65535, 65535);
     public override ShaderLimits ShaderLimits { get; } = new() {
@@ -31,7 +26,7 @@ public sealed partial class Dx12GraphicsDevice
 
     private bool DeviceRemoved(Exception error)
     {
-        // DXGI may report removal/reset before GetDeviceRemovedReason is updated.
+        // DXGI can report device loss before GetDeviceRemovedReason is updated.
         if (error is DeviceLostException ||
             unchecked((uint)error.HResult) is 0x887A0005 or 0x887A0006 or 0x887A0007 or 0x887A0020)
             _lost = true;
@@ -150,8 +145,7 @@ public sealed partial class Dx12GraphicsDevice
         ulong destinationByteOffset,
         BufferUsage destinationUsage)
     {
-        // READBACK heaps are permanently in COPY_DEST. Default heaps can be
-        // reused by subsequent copies or pipeline bindings in the same list.
+        // Readback heaps must stay in COPY_DEST.
         var readback = (destinationUsage & BufferUsage.Readback) != 0;
         using var from = source.Borrow();
         using var to = destination.Borrow();

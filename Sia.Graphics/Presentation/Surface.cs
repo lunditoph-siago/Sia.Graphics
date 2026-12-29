@@ -1,6 +1,5 @@
 namespace Sia.Graphics;
 
-/// <summary>Negotiates a single swap chain for a borrowed window or canvas.</summary>
 public abstract class Surface : ISurface
 {
     private readonly ISurfaceDevice? _owner;
@@ -22,8 +21,6 @@ public abstract class Surface : ISurface
     protected abstract SwapChain CreateSwapChainCore(Format format, PresentMode mode, TextureUsage usage);
     protected abstract void DisposeCore();
 
-    // A derived constructor can still throw after the base constructor.
-    // Device factories attach on return, external surfaces on first use.
     internal void Attach()
     {
         if (_attached) return;
@@ -74,8 +71,7 @@ public abstract class Surface : ISurface
             _owner?.CheckIdle();
         }
         catch (DeviceLostException) when (Device.IsLost) {
-            // Retrying a submission can discover loss here. Presentation reports
-            // it through FrameStatus and disposal can still release the handles.
+            // Presentation reports device loss. Disposal can still release the handles.
         }
     }
 

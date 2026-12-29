@@ -4,7 +4,6 @@ namespace Sia.WebGPU;
 
 public static class WgpuWorldExtensions
 {
-    /// <summary>Transfer ownership to a new entity. The source is cleared on transfer.</summary>
     public static Entity OwnWgpu<T>(
         this World world,
         ref WgpuHandle<T> handle)
@@ -31,7 +30,6 @@ public static class WgpuWorldExtensions
         where T : unmanaged =>
         entity.Get<WgpuResource<T>>().Handle;
 
-    /// <summary>Transfer ownership to an existing entity after validating the target.</summary>
     public static void AttachWgpu<T>(
         this World world,
         Entity entity,

@@ -40,7 +40,6 @@ public sealed partial class RenderGraphRegistry
                 }
                 List<RenderGraphBufferRange>? initialized = resource.IsImported ? null : [];
                 _boundBuffers[handle] = (Buffer(key), initialized);
-                // GetExportedBuffer exposes the whole allocation, regardless of which commands wrote it.
                 if (resource.IsExported && initialized != null)
                     _bufferExports.Add((initialized, new(0, desc.ByteLength), resource.Descriptor.Name));
             }
@@ -64,7 +63,7 @@ public sealed partial class RenderGraphRegistry
                 _boundTextures[handle] = new(owner.Id, owner.Desc, coverage);
             }
             ValidateImportAliases(graph);
-            // Recount live users after culling and format resolution. Resizing preserves matching pipelines.
+            // Resizing can change pass liveness while leaving pipelines reusable.
             _passPipelines.Clear();
             foreach (var pipeline in _pipelines.Values) pipeline.Users = 0;
             var handlers = new PassBindings[prepare.Length];
@@ -85,10 +84,9 @@ public sealed partial class RenderGraphRegistry
         }
     }
 
-    // Dependencies are tracked by handle. An export reads the entire allocation,
-    // even when that handle has no live pass of its own.
     private void ValidateImportAliases(CompiledRenderGraph graph)
     {
+        // An export reads the entire allocation even when its handle has no live pass.
         if (_buffersIn.Count > 1) {
             var imports = graph.Buffers.Where(static b => b.IsImported && b.Lifetime.IsUsed)
                 .ToLookup(b => Buffer(b.Handle).Owner.Id, static b => b.Handle);
@@ -190,7 +188,6 @@ public sealed partial class RenderGraphRegistry
     }
 }
 
-// Graph-owned textures start empty. Imports start valid, so only discarded views need tracking.
 internal sealed class TextureCoverage(bool imported)
 {
     private readonly HashSet<Subresources> _changes = [];
@@ -199,6 +196,7 @@ internal sealed class TextureCoverage(bool imported)
 
     public void Record(Subresources view, StoreOp store)
     {
+        // Imports start valid. Graph-owned textures start empty.
         var tracked = imported ? StoreOp.Discard : StoreOp.Store;
         if (store == tracked) _changes.Add(view);
         else _changes.Remove(view);
@@ -215,7 +213,6 @@ internal sealed class TextureCoverage(bool imported)
         return true;
     }
 
-    // Portable attachments address one aspect, mip and layer per store.
     public bool IsComplete(TextureDesc desc)
         => imported ? _changes.Count == 0 : (ulong)_changes.Count == (ulong)desc.Mips * desc.Layers;
 }

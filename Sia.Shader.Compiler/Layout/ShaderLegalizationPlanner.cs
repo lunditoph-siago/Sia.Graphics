@@ -4,7 +4,6 @@ using Sia.Shader.Layout;
 
 namespace Sia.Shader.Compiler.Legalization;
 
-/// <summary>Supply byte sizes only for valid representations. A writable or runtime-sized buffer has no uniform form.</summary>
 public readonly record struct ShaderBufferRequirement(
     string Name, ShaderVisibility Visibility, ulong? StorageBytes, ulong? UniformBytes);
 
@@ -70,7 +69,6 @@ public sealed class ShaderLegalizationPlanner
                 * (ulong)(parameter.BufferLength ?? 1));
     }
 
-    /// <summary>Plan a compute or linked vertex/fragment layout once, preserving input order.</summary>
     public static BindingKind[] ResolveBuffers(ReadOnlySpan<ShaderBufferRequirement> buffers, ShaderResourceLimits target)
     {
         ArgumentNullException.ThrowIfNull(target);
@@ -80,7 +78,6 @@ public sealed class ShaderLegalizationPlanner
         var shared = new List<int>();
         var single = new List<int>();
 
-        // Reserve fixed ABI slots and all mandatory fallbacks before flexible resources.
         for (var i = 0; i < buffers.Length; ++i) {
             ref readonly var buffer = ref buffers[i];
             var stages = buffer.Visibility;
@@ -102,8 +99,7 @@ public sealed class ShaderLegalizationPlanner
             else throw Unsupported(buffer);
         }
 
-        // A shared binding needs the same representation in both stages. Fill those
-        // first so independent bindings cannot consume incompatible halves of a pair.
+        // Allocate shared bindings first so both stages get the same representation.
         foreach (var index in shared.Concat(single)) {
             ref readonly var buffer = ref buffers[index];
             var first = target.PreferUniformForBoundedReadOnlyBuffers ? BindingKind.UniformBuffer : BindingKind.StorageBuffer;

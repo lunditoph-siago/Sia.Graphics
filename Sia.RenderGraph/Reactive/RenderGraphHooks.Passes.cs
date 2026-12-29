@@ -68,7 +68,6 @@ public static partial class RenderGraphHooks
         return order.Value;
     }
 
-    // Keep pipeline ownership across changes to the pass arguments and target size.
     private static long UsePipelineOrder(ref Hooks hooks, RenderGraphRegistry graph)
     {
         graph.CheckPassUpdate();
@@ -81,8 +80,6 @@ public static partial class RenderGraphHooks
 
     private readonly record struct PipelinePass(RenderGraphRegistry Graph, long Order);
 
-    // Keep frame values behind a stable reference. Only a change to the actual
-    // resource declarations replaces the dependency tracked by UseEffect.
     private sealed class PassState<T> where T : struct
     {
         private RenderGraphPassDeclarationBuilder? _layout;
@@ -97,6 +94,7 @@ public static partial class RenderGraphHooks
 
         public RenderGraphPassDeclarationBuilder Update(in T value)
         {
+            // Keep the effect dependency stable when only frame values change.
             if (_layout == null || !_layout.Matches(_draft)) {
                 _layout = _draft;
                 _draft = new();

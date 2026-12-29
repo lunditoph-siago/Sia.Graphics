@@ -4,7 +4,6 @@ namespace Sia.Vulkan;
 
 public sealed partial class VkGraphicsDevice
 {
-    /// <summary>Select one graphics, compute and presentation queue for this window system.</summary>
     public static (VkGraphicsDevice Device, ISurface Surface) CreateForSurface(SurfaceSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -17,7 +16,6 @@ public sealed partial class VkGraphicsDevice
         }
     }
 
-    /// <summary>Open another surface of the same kind on a presentation-enabled device.</summary>
     public ISurface CreateSurface(SurfaceSource source)
     {
         ArgumentNullException.ThrowIfNull(source);

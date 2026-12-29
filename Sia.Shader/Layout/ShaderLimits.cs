@@ -2,7 +2,6 @@ using Sia.Shader.Artifacts;
 
 namespace Sia.Shader.Layout;
 
-/// <summary>Device buffer limits shared by offline planning and runtime pipeline validation.</summary>
 public record ShaderLimits
 {
     public bool SupportsStorageBuffers { get; init; } = true;
@@ -31,7 +30,6 @@ public record ShaderLimits
         return SupportsStorageBuffers ? Math.Min(MaxStorageBuffersPerShaderStage, stageLimit) : 0;
     }
 
-    /// <summary>Check a linked map without changing its logical or physical layout.</summary>
     public void ValidateBindings(ShaderArtifact shader)
     {
         ArgumentNullException.ThrowIfNull(shader);
@@ -56,7 +54,6 @@ public record ShaderLimits
         return new(this);
     }
 
-    /// <summary>A reservation consumes one slot in every visible stage or leaves all counts intact.</summary>
     public struct BufferBudget
     {
         private readonly ulong _storageSize;

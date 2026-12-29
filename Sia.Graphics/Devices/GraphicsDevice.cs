@@ -2,13 +2,8 @@ using System.Runtime.InteropServices;
 
 namespace Sia.Graphics;
 
-/// <summary>The portable buffer and submission capabilities of a graphics device.</summary>
 public interface IGraphicsDevice : IBufferDevice, ITransferDevice, ITextureDevice, IPipelineDevice;
 
-/// <summary>
-/// A single recording stream. Serialize device operations and finish reads before disposal.
-/// Backends own native allocation and encoding. One submitted batch produces one ticket.
-/// </summary>
 public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGraphicsDevice, IQueue
 {
     private readonly Dictionary<int, BufferOwner> _buffers = [];
@@ -33,9 +28,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
     protected abstract ValueTask ReadCoreAsync<T>(TBuffer buffer, ulong byteOffset, Memory<T> data, CancellationToken cancellation) where T : unmanaged;
     protected abstract void DisposeCore();
 
-    /// <summary>Track the last submission. A synchronous failure is retried before reusing the queue.</summary>
     protected virtual Task CompletionCore() => Task.CompletedTask;
-    /// <summary>Poll earlier submissions without disturbing a batch currently being recorded.</summary>
     protected virtual void PollCore() { }
     protected virtual Task WaitCoreAsync(Task completion, CancellationToken cancellation)
         => completion.WaitAsync(cancellation);
@@ -64,7 +57,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         }
     }
 
-    /// <summary>Borrows the native buffer for pipeline binding. Its owner retains lifetime responsibility.</summary>
     public TBuffer GetBuffer(BufferId id) => Resolve(id).Buffer;
 
     private BufferOwner Resolve(BufferId id)
@@ -132,11 +124,10 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
 
     private Ticket NextTicket() => new(Id, 0, checked(_submitted + 1));
 
-    // The queue has already accepted the work. If notification registration
-    // fails, keep every lease until the same queue point can be tracked.
     private void TrackSubmission(Ticket ticket)
     {
         _submitted = ticket.Value;
+        // The queue has accepted the work even if callback registration fails.
         _needsCompletion = true;
         var state = _state;
         _state = StreamState.Busy;
@@ -231,8 +222,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
                 _needsCompletion = true;
 
             if (_needsCompletion) {
-                // A failed notification cannot be awaited again. A new marker on the
-                // same ordered queue covers every earlier submission.
+                // A new queue marker covers all work preceding the failed notification.
                 var marker = CompletionCore();
                 _pending.Clear();
                 _pending.Add(_submitted, marker);
@@ -245,8 +235,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
                     await WaitCoreAsync(pending, default).ConfigureAwait(OperatingSystem.IsBrowser());
             }
             finally {
-                // A failed wait can leave submissions in flight. Keep the stream sealed
-                // and all leases intact until a later DisposeAsync can finish the wait.
+                // A failed wait leaves the device sealed and its leases live for a disposal retry.
                 release = pending.IsCompletedSuccessfully
                     || (IsLost && _pending.Values.All(static task => task.IsCompleted));
                 if (release) ReleaseResources();

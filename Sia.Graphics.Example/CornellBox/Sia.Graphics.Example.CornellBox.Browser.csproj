@@ -13,7 +13,6 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsPackable>false</IsPackable>
-    <!-- The UI package was built against the published graphics assemblies. -->
     <SiaUseWorkspaceProjects>false</SiaUseWorkspaceProjects>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj\**;obj_desktop\**;obj_browser\**;publish\**</DefaultItemExcludes>
     <OverrideHtmlAssetPlaceholders>true</OverrideHtmlAssetPlaceholders>

@@ -1,6 +1,5 @@
 namespace Sia.Graphics;
 
-/// <summary>Attachment is always requested. Other usages must be supported by the surface.</summary>
 public readonly record struct SwapChainDesc(
     Format? Format = null,
     PresentMode PresentMode = PresentMode.Auto,
@@ -24,6 +23,5 @@ public interface ISwapChain : IAsyncDisposable
     public Format Format { get; }
     public PresentMode PresentMode { get; }
 
-    /// <summary>Only Success returns a frame. Dispose it before acquiring another.</summary>
     public FrameStatus Acquire(PixelSize size, out SurfaceFrame frame);
 }

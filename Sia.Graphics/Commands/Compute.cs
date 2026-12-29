@@ -47,11 +47,6 @@ public static class ComputeExtensions
         where TArgs : struct, IBindings<BufferId, TextureId>
         => batch.Compute(new DispatchJob<TArgs>(pipeline, args, groups));
 
-    /// <summary>
-    /// Read exactly three workgroup counts (X, Y, Z) at execution. The producer
-    /// must keep each count within the device limits. A zero axis skips all work.
-    /// The indirect buffer cannot also be bound as storage in this dispatch.
-    /// </summary>
     public static void DispatchIndirect<TArgs>(this IComputeBatch batch, ComputePipeline<TArgs> pipeline,
         in TArgs args, Slice<BufferId, uint> groups)
         where TArgs : struct, IBindings<BufferId, TextureId>

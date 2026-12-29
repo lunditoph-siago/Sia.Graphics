@@ -27,7 +27,6 @@ public static unsafe partial class Dx12
         Check(point.Pointer->Signal(value));
     }
 
-    /// <summary>Enqueues a wait on the GPU timeline. The calling thread continues immediately.</summary>
     public static void EnqueueWait(ComPtr<ID3D12CommandQueue> queue, ComPtr<ID3D12Fence> fence, ulong value)
     {
         using var target = queue.Borrow();
@@ -35,7 +34,6 @@ public static unsafe partial class Dx12
         Check(target.Pointer->Wait(point.Pointer, value));
     }
 
-    /// <summary>Blocks the calling thread until completion. A null event requests a synchronous wait.</summary>
     public static void Wait(ComPtr<ID3D12Fence> fence, ulong value)
     {
         using var point = fence.Borrow();

@@ -4,8 +4,7 @@ public sealed partial class VkGraphicsDevice
 {
     protected override void UploadCore(VkBufferAllocation buffer, ulong byteOffset, scoped ReadOnlySpan<byte> data)
     {
-        // An idle queue permits a direct host write. Otherwise order the copy after
-        // outstanding reads without waiting for every frame on the CPU.
+        // Order uploads after pending reads without stalling the CPU.
         if (_inFlight.Count != 0) PollCore();
         if (_inFlight.Count == 0) {
             var mapped = Vk.MapMemory<byte>(Device, buffer.Memory, data.Length, byteOffset);
@@ -61,8 +60,7 @@ public sealed partial class VkGraphicsDevice
 
         private unsafe void AllocatePage(int length)
         {
-            // Replace an undersized page only at an unused cursor. Earlier pages
-            // may still be referenced by commands in this recording.
+            // Earlier pages may still be referenced by this recording.
             if (_page < _uploads.Count) ReleasePage(_page);
             _uploads.EnsureCapacity(_uploads.Count + 1);
             const int quantum = 16 * 1024;
@@ -89,7 +87,6 @@ public sealed partial class VkGraphicsDevice
             _uploads.RemoveAt(index);
         }
 
-        // Called only after retirement or when abandoning an unsubmitted recording.
         public void ResetUploads(int budget = k_UploadBudget)
         {
             while (_uploadBytes > budget) ReleasePage(_uploads.Count - 1);

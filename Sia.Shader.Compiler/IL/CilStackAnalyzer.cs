@@ -51,10 +51,9 @@ internal sealed class CilStackAnalyzer(
         }
     }
 
-    // Trace a call operand back to its argument load. Buffer addresses cannot
-    // cross stack edges in the lowering, so an unknown producer stays unknown.
     internal int? ArgumentSource(ShaderCilView view, CilBasicBlock block, int callIndex, int depth)
     {
+        // Buffer addresses cannot cross block boundaries during lowering.
         for (var index = callIndex - 1; index >= 0; index--) {
             var instruction = block.Instructions[index];
             var (pop, push) = GetStackChange(view, block, index, instruction);

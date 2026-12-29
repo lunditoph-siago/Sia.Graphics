@@ -25,8 +25,7 @@ public sealed partial class WgpuGraphicsDevice
 #if BROWSER
                 _surface.Canvas?.CheckError();
 #endif
-                // Leave the surface free for a newer camera sample while the
-                // oldest frame is pending. Never block a browser animation callback.
+                // Leave the surface available for a newer frame while the oldest submission is pending.
                 if (_frames[_nextFrame] is { } oldest) {
                     var ready = graphics.IsComplete(oldest);
                     if (graphics.IsLost) return FrameStatus.DeviceLost;
@@ -91,7 +90,6 @@ public sealed partial class WgpuGraphicsDevice
         protected override void ReleaseCore(FrameDisposition disposition)
         {
             Wgpu.Release(ref _image);
-            // Discard the acquired image before it can be handed out on another frame.
             if (disposition != FrameDisposition.Presented) Unconfigure();
         }
 
@@ -106,8 +104,7 @@ public sealed partial class WgpuGraphicsDevice
         {
             Unconfigure();
             if (!OperatingSystem.IsWindows() || Device.IsLost) return ValueTask.CompletedTask;
-            // Dawn defers DXGI releases past the last render ticket. Advance
-            // the queue before another surface can reuse the same HWND.
+            // Dawn defers DXGI releases past the render ticket. Advance the queue before reusing this HWND.
             var graphics = (WgpuGraphicsDevice)Device;
             Wgpu.Submit(graphics._queue, []);
             return new(graphics.WaitCoreAsync(graphics.CompletionCore(), default));

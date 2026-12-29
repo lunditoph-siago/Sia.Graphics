@@ -14,7 +14,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     protected abstract void DispatchCore(TCommands commands, Grid groups);
     protected abstract void DispatchIndirectCore(TCommands commands, TBuffer groups, ulong byteOffset);
     protected abstract void DrawCore(TCommands commands, DrawRange draw);
-    /// <summary>Apply attachment operations without a draw, including a final discard.</summary>
     protected virtual IDisposable? RenderEmptyCore(TCommands commands, in RenderTarget target)
         => target.Load == LoadOp.Load ? null : throw new NotSupportedException("Clear-only passes are unavailable.");
     protected virtual void FinishPassCore(TCommands commands) { }
@@ -63,7 +62,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             }
         }
 
-        // Copy only on the first change. An abandoned batch leaves the texture untouched.
         private void RecordStore(TextureOwner texture, in RenderTarget target)
         {
             if (texture.Chain != null) return;
@@ -71,6 +69,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             var discard = target.Store == StoreOp.Discard;
             var current = Discarded(texture);
             if (discard == (current?.Contains(range) == true)) return;
+            // Stage discards locally so abandoning the batch leaves the texture unchanged.
             _discarded ??= [];
             if (!_discarded.TryGetValue(texture, out var changes)) {
                 changes = current == null ? [] : new(current);
@@ -179,7 +178,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 var encoder = new Encoder(this, device, commands, default, expected);
                 job.Record(ref encoder);
             }
-            // Validation before the first dispatch leaves prior jobs intact.
             // A job that already emitted commands cannot be rolled back.
             catch when (JobHasCommands) {
                 IsFaulted = true;
@@ -208,8 +206,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 job.Record(ref encoder);
                 if (IsFaulted) return;
 
-                // Draws may need separate native passes for barriers and buffer snapshots.
-                // Keep bind callbacks synchronous and discard only after the last draw.
+                // Native passes may split between draws. Discard only after the last one.
                 if (!JobHasCommands || target.Store == StoreOp.Discard) {
                     if (!JobHasCommands) expected?.Complete(s_EmptyLayout, target, 0);
                     var final = JobHasCommands ? target with { Load = LoadOp.Load } : target;

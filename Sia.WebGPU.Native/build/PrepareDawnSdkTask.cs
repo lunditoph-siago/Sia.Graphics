@@ -50,7 +50,6 @@ public sealed class PrepareDawnSdkTask : Microsoft.Build.Utilities.Task
             Run(SourceDirectory, "git", "init", "--quiet");
         var current = Run(SourceDirectory, "git", new[] { "rev-parse", "--verify", "HEAD" }, true).Trim();
         if (current == Revision) return;
-        // A prebuilt Windows SDK needs only the loader bridge and its headers.
         if (BridgeOnly)
             Run(SourceDirectory, "git", "sparse-checkout", "set", "--cone",
                 "src/dawn/common", "src/dawn/partition_alloc", "src/utils");

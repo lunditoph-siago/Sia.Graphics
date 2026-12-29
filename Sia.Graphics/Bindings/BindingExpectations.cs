@@ -11,7 +11,6 @@ public sealed record ExpectedBuffer(int Slot, Access Access, Slice<BufferId, byt
 public sealed record ExpectedTexture(int Slot, Access Access, TextureView<TextureId> View)
     : ExpectedBinding(Slot, Access);
 
-/// <summary>Additional pass constraints applied during the device's single visit to the bindings.</summary>
 public interface IBindingValidation
 {
     public void Storage<T>(int slot, in Slice<BufferId, T> view, Access access) where T : unmanaged;

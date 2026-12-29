@@ -8,7 +8,6 @@ namespace Sia.Graphics.Example;
 
 internal static partial class Program
 {
-    // The managed entry thread owns both the scene and its animation callback.
     private static Action? s_DrawFrame;
 
     public static async Task Main()
@@ -104,7 +103,6 @@ internal static partial class Program
         }
     }
 
-    // A single value avoids synchronous property reads from the page during a resize.
     private static PixelSize? DecodeSize(long pixels)
         => pixels == -1 ? null : new((uint)(pixels >> 32), unchecked((uint)pixels));
 

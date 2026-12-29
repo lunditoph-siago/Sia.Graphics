@@ -3,12 +3,6 @@ using Sia.Shader;
 
 namespace Sia.Graphics.Example.CornellBox;
 
-// Faithful, hand-inlined port of the WGSL path tracer (see
-// CornellBoxShaders.Source at git 7f1ba28). Additive on purpose —
-// CornellBoxShaders still owns the placeholder wiring; swapping it in is
-// a separate example-migration pass. The compiler has no user-function
-// calls, so every WGSL helper is inlined; intersect_scene appears twice
-// (primary + shadow rays) because it can't be factored out.
 internal static class CornellBoxPathTracerShaders
 {
     private const float k_Pi = 3.14159265358979f;
@@ -55,7 +49,6 @@ internal static class CornellBoxPathTracerShaders
 
             var state = (pixelX * 1973u + pixelY * 9277u + frameIndex * 26699u + sample * 17431u) | 1u;
 
-            // ---- make_camera_ray ----
             state = (state ^ 61u) ^ (state >> 16);
             state = state * 9u;
             state = state ^ (state >> 4);
@@ -101,7 +94,6 @@ internal static class CornellBoxPathTracerShaders
             var rayOrigin = cameraPosition + lensOffset;
             rayDirection = math.normalize(focusPoint - rayOrigin);
 
-            // ---- trace_path ----
             var throughput = new float3(1.0f, 1.0f, 1.0f);
             var radianceX = 0.0f;
             var radianceY = 0.0f;
@@ -113,7 +105,6 @@ internal static class CornellBoxPathTracerShaders
                     break;
                 }
 
-                // ---- intersect_scene(ray) ----
                 var hitT = 1e30f;
                 var hitPosition = new float3(0.0f, 0.0f, 0.0f);
                 var hitNormal = new float3(0.0f, 0.0f, 0.0f);
@@ -191,7 +182,6 @@ internal static class CornellBoxPathTracerShaders
                     }
                 }
 
-                // intersect_box #1: center (-0.38, 0.34, 0.15), half-extent (0.38, 0.34, 0.38), angle -0.24
                 {
                     var angle = -0.24f;
                     var cosine = math.cos(angle);
@@ -242,7 +232,6 @@ internal static class CornellBoxPathTracerShaders
                     }
                 }
 
-                // intersect_box #2: center (0.39, 0.69, -0.29), half-extent (0.31, 0.69, 0.31), angle 0.30
                 {
                     var angle = 0.30f;
                     var cosine = math.cos(angle);
@@ -293,7 +282,6 @@ internal static class CornellBoxPathTracerShaders
                     }
                 }
 
-                // intersect_sphere: center (-0.38, 0.88, 0.15), radius 0.22, mirror
                 {
                     var center = new float3(-0.38f, 0.88f, 0.15f);
                     var radius = 0.22f;
@@ -314,22 +302,15 @@ internal static class CornellBoxPathTracerShaders
                         }
                     }
                 }
-                // ---- end intersect_scene ----
 
-                // The structured-control-flow lowering can't handle deeply
-                // nested/scattered break/continue; an exclusive if/else-if
-                // chain works far better than independently guarded ifs.
-                // shouldBreak still covers the single end-of-loop break;
-                // the WGSL "mirror bounce" continue becomes its own branch.
+                // A single loop exit keeps the shader's control flow structured.
                 var shouldBreak = false;
 
                 if (hitT >= 1e29f) {
                     shouldBreak = true;
                 }
                 else if (math.dot(hitEmission, hitEmission) > 0.0f) {
-                    // previousWasSpecular is always 0u/1u: multiplying by it
-                    // as a mask is exactly the original `if` guard, without
-                    // a nested branch the structurizer chokes on here.
+                    // The 0/1 mask avoids an extra branch on specular paths.
                     var specularMask = (float)previousWasSpecular;
                     radianceX += throughput.x * hitEmission.x * specularMask;
                     radianceY += throughput.y * hitEmission.y * specularMask;
@@ -343,7 +324,6 @@ internal static class CornellBoxPathTracerShaders
                     previousWasSpecular = 1u;
                 }
                 else {
-                    // ---- sample_direct_light(hit, state) ----
                     {
                         state = (state ^ 61u) ^ (state >> 16);
                         state = state * 9u;
@@ -373,11 +353,9 @@ internal static class CornellBoxPathTracerShaders
                             var shadowOrigin = hitPosition + hitNormal * (k_Epsilon * 2.0f);
                             var shadowDirection = lightDirection;
 
-                            // ---- intersect_scene(shadow_ray) ----
                             var blockerT = 1e30f;
                             {
-                                // A shadow ray only needs the occlusion distance,
-                                // not albedo/normal/material — never reads `white`.
+                                // Shadow rays need only the occlusion distance.
                                 var t = (-1.0f - shadowOrigin.x) / shadowDirection.x;
                                 var point = shadowOrigin + shadowDirection * t;
                                 if (point.y >= 0.0f && point.y <= 2.0f && point.z >= -1.0f && point.z <= 1.0f &&
@@ -413,7 +391,6 @@ internal static class CornellBoxPathTracerShaders
                                     blockerT = t;
                                 }
 
-                                // Shadow-ray box test #1 (same box as the primary-ray test above).
                                 {
                                     var angle = -0.24f;
                                     var center = new float3(-0.38f, 0.34f, 0.15f);
@@ -441,7 +418,6 @@ internal static class CornellBoxPathTracerShaders
                                     }
                                 }
 
-                                // Shadow-ray box test #2.
                                 {
                                     var angle = 0.30f;
                                     var center = new float3(0.39f, 0.69f, -0.29f);
@@ -482,7 +458,6 @@ internal static class CornellBoxPathTracerShaders
                                     }
                                 }
                             }
-                            // ---- end intersect_scene(shadow_ray) ----
 
                             if (blockerT >= distance - 0.01f) {
                                 var lightArea = 0.72f * 0.66f;
@@ -496,7 +471,6 @@ internal static class CornellBoxPathTracerShaders
                             }
                         }
                     }
-                    // ---- end sample_direct_light ----
 
                     throughput = throughput * hitAlbedo;
                     previousWasSpecular = 0u;
@@ -518,7 +492,6 @@ internal static class CornellBoxPathTracerShaders
                     }
 
                     if (!shouldBreak) {
-                        // ---- cosine_hemisphere(hit.normal, state) ----
                         state = (state ^ 61u) ^ (state >> 16);
                         state = state * 9u;
                         state = state ^ (state >> 4);
@@ -549,7 +522,7 @@ internal static class CornellBoxPathTracerShaders
                         rayOrigin = hitPosition + hitNormal * (k_Epsilon * 2.0f);
                         rayDirection = bounceDirection;
                     }
-                } // end diffuse-surface else branch
+                }
 
                 if (shouldBreak) {
                     break;
@@ -612,7 +585,7 @@ internal static class CornellBoxPathTracerShaders
         green *= exposure;
         blue *= exposure;
 
-        // aces_filmic
+        // ACES filmic tone mapping.
         var numeratorR = red * (2.51f * red + 0.03f);
         var numeratorG = green * (2.51f * green + 0.03f);
         var numeratorB = blue * (2.51f * blue + 0.03f);

@@ -49,7 +49,7 @@ public sealed class TargetHelperLoweringTests
                 ordinary(&value);
             }
             """);
-        // A native cooperative matrix local is valid structured IR but is not imported by this reader.
+        // The reader defers functions with cooperative matrix locals.
         var deferred = module.Functions.Single(f => f.Name == "deferred");
         deferred.Body.Statements.Insert(0, new Statement.Declare("matrix",
             new ShaderType.CooperativeMatrix(8, 8, ShaderType.F32, CooperativeRole.C), null) { Initialize = false });

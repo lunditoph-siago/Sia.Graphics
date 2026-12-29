@@ -10,7 +10,6 @@ internal static class ClangWgpuHeaderParser
 {
     public static WgpuHeader Parse(string path, string source, CancellationToken token)
     {
-        // Keep compiler-host headers out of the C ABI, including when targeting the browser.
         var root = Path.Combine(Path.GetDirectoryName(path)!, "__sia_clang");
         var headers = new Dictionary<string, string> {
             [Path.Combine(root, "stddef.h")] = "typedef __SIZE_TYPE__ size_t;\n#define NULL ((void*)0)\n",
@@ -113,7 +112,7 @@ internal static class ClangWgpuHeaderParser
     private static string ReadMacro(CXSourceRange range, byte[] source)
     {
         // Field names for default initializers are stored in macro comments.
-        // Read only active definitions, using Clang's UTF-8 byte ranges.
+        // Clang reports UTF-8 byte ranges for active definitions.
         range.Start.GetFileLocation(out _, out _, out _, out var start);
         range.End.GetFileLocation(out _, out _, out _, out var end);
         return Encoding.UTF8.GetString(source, (int)start, (int)(end - start));

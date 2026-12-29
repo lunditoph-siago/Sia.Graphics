@@ -29,10 +29,9 @@ internal sealed partial class RuntimeShaderLowering
         BindOutputIntrinsics();
     }
 
-    // Cache parameter positions, not bindings: two calls to the same helper
-    // may use different counters or pass the same buffer more than once.
     private HashSet<int>? AtomicParameters(ShaderKernel kernel)
     {
+        // Cache parameter indices because each caller can supply different buffers.
         var cache = new Dictionary<int, HashSet<int>?>();
         return Visit(kernel.MetadataToken, kernel.ControlFlowGraph);
 

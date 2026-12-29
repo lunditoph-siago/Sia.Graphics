@@ -6,10 +6,6 @@ namespace Sia.Graphics.Reactive;
 
 public static partial class RenderGraphHooks
 {
-    /// <summary>
-    /// Schedule a one-dimensional dispatch. Initialize graph-owned outputs before partial updates,
-    /// or use the fullyWritten overload to guarantee complete writes.
-    /// </summary>
     [OverloadResolutionPriority(-1)]
     public static void UseComputePass<TArgs, TBindings>(this ref Hooks hooks,
         RenderGraphRegistry graph, RenderGraphPassKey key, in ComputeProgram<TArgs> program,
@@ -18,10 +14,6 @@ public static partial class RenderGraphHooks
         where TBindings : struct, IGraphBindings<TArgs>
         => UseComputePassCore(ref hooks, graph, key, in program, in args, invocations, default, []);
 
-    /// <summary>
-    /// Schedule a one-dimensional dispatch. Each named output promises to overwrite its entire
-    /// write-only slice on this execution when the invocation count is nonzero.
-    /// </summary>
     [OverloadResolutionPriority(-1)]
     public static void UseComputePass<TArgs, TBindings>(this ref Hooks hooks,
         RenderGraphRegistry graph, RenderGraphPassKey key, in ComputeProgram<TArgs> program,
@@ -30,10 +22,6 @@ public static partial class RenderGraphHooks
         where TBindings : struct, IGraphBindings<TArgs>
         => UseComputePassCore(ref hooks, graph, key, in program, in args, invocations, default, fullyWritten);
 
-    /// <summary>
-    /// Schedule explicit workgroup counts. For a nonempty grid the caller guarantees that each
-    /// named output's single write-only binding is overwritten in full.
-    /// </summary>
     public static void UseComputePass<TArgs, TBindings>(this ref Hooks hooks,
         RenderGraphRegistry graph, RenderGraphPassKey key, in ComputeProgram<TArgs> program,
         in TBindings args, Grid groups, params ReadOnlySpan<RenderGraphBufferKey> fullyWritten)

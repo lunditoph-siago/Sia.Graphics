@@ -13,7 +13,6 @@ public sealed class ComputeKernel
     public ShaderLayout? Layout { get; private init; }
     public WorkgroupSize? Workgroup { get; private init; }
 
-    /// <summary>Bind graph buffers in ascending logical slot order, including sparse layouts.</summary>
     public static ComputeKernel FromShader(in ShaderEntry entry, ShaderLayout layout)
     {
         ArgumentNullException.ThrowIfNull(layout);

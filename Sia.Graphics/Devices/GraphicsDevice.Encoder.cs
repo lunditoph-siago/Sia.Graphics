@@ -54,7 +54,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             }
             var resources = Prepare(entry, in args, null, indirect?.Id ?? default);
             if (batch.IsFaulted) throw new InvalidOperationException("The batch already failed.");
-            // A job may catch a binder exception. Never submit the partially recorded commands.
+            // The job can catch a binder exception after recording has started.
             batch.JobHasCommands = true;
             batch.IsFaulted = true;
             device.PrepareCore(commands);
@@ -85,7 +85,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 throw new ArgumentException("Unknown or incompatible render pipeline.", nameof(pipeline));
             var resources = Prepare(entry, in args, target);
             if (batch.IsFaulted) throw new InvalidOperationException("The batch already failed.");
-            // A job may catch a binder exception. Never submit the partially recorded commands.
+            // The job can catch a binder exception after recording has started.
             batch.IsFaulted = true;
             var attachment = target with { Load = batch.JobHasCommands ? LoadOp.Load : target.Load, Store = StoreOp.Store };
             batch.JobHasCommands = true;

@@ -13,7 +13,6 @@ public sealed partial class VkGraphicsDevice
     private Task _completion = Task.CompletedTask;
     private VulkanSwapChain? _pendingFrame;
 
-    // Everything written during recording remains private to this slot until its fence signals.
     private sealed partial class Frame(VkGraphicsDevice device) : IDisposable
     {
         public VkCommandBuffer Commands;
@@ -28,7 +27,7 @@ public sealed partial class VkGraphicsDevice
             if (Commands == default) Commands = Vk.AllocateCommandBuffer(device.Device, device._pool);
             if (Fence == default) Fence = Vk.CreateFence(device.Device);
             else Vk.ResetFences(device.Device, [Fence]);
-            // The pool supports implicit per-buffer reset, including an abandoned recording.
+            // The pool permits implicit reset after an abandoned recording.
             Vk.BeginCommandBuffer(Commands, VkCommandBufferUsageFlags.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
         }
 
@@ -112,8 +111,6 @@ public sealed partial class VkGraphicsDevice
     {
         if (!completion.IsCompleted) PollCore();
         if (completion.IsCompleted) return completion;
-        // The base device serializes the whole explicit wait. Normal submissions
-        // never start a worker or depend on a timer to recycle their resources.
         return Task.Run(() => {
             while (_inFlight.Count != 0 && !completion.IsCompleted)
                 RetireFrame(wait: true, cancellation);

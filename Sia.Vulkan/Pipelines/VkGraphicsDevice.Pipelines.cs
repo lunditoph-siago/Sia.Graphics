@@ -149,8 +149,6 @@ public sealed partial class VkGraphicsDevice
             return Vk.CreateDescriptorSetLayout(_device.Device, CollectionsMarshal.AsSpan(bindings));
         }
 
-        // Interleave descriptor snapshots by frame slot so a new recording never
-        // updates a set still referenced by another command buffer.
         private ReadOnlySpan<VkDescriptorSet> NextSets()
         {
             if (_serial != _device._serial) {
@@ -172,6 +170,7 @@ public sealed partial class VkGraphicsDevice
                 }
             }
             var offset = _snapshot % k_SnapshotsPerPool * _sets.Length;
+            // Interleave slots so pending command buffers keep their descriptor sets.
             _snapshot += k_FrameCount;
             return _pools[index].Sets.AsSpan(offset, _sets.Length);
         }

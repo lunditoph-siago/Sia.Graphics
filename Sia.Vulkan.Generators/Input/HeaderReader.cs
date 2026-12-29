@@ -23,8 +23,7 @@ internal static class HeaderReader
             token.ThrowIfCancellationRequested();
             switch (cursor.Kind) {
                 case CXCursor_MacroExpansion:
-                    // On 64-bit platforms both handle macros expand to pointers. Retain the
-                    // macro identity so non-dispatchable handles stay 64-bit on 32-bit hosts.
+                    // The handle macros look identical on 64-bit hosts but differ on 32-bit hosts.
                     var macro = cursor.GetSpelling();
                     if (macro is "VK_DEFINE_HANDLE" or "VK_DEFINE_NON_DISPATCHABLE_HANDLE")
                         handles.Add(Offset(cursor), macro == "VK_DEFINE_HANDLE" ? "nint" : "ulong");

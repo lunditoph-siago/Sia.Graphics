@@ -81,7 +81,7 @@ public sealed partial class WgpuGraphicsDevice
 
     private void PrepareGroup(WgpuHandle<WGPUCommandEncoder> encoder, ref Group group, ReadOnlySpan<BoundResource> resources)
     {
-        // All dynamic uniforms in a group share one page. Only the offsets change between draws.
+        // Dynamic uniforms in a group share one page and vary only by offset.
         var start = 0;
         var page = group.UniformBytes == 0 ? null
             : _uniforms.Reserve(_device, group.UniformBytes, UniformAlignment, out start);
@@ -111,7 +111,6 @@ public sealed partial class WgpuGraphicsDevice
                     group.Offsets[uniform++] = (uint)offset;
                     break;
                 default:
-                    // A non-dynamic uniform owns a fresh mapped buffer for this draw.
                     transient = true;
                     break;
             }

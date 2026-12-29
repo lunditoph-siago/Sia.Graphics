@@ -16,7 +16,7 @@ internal sealed class ShaderCatalogWriter(bool graph)
 
     public void Add(string name, Fragment fragment)
     {
-        // Cached and newly generated programs share the same C# namespace.
+        // Reused and newly generated programs share a namespace.
         foreach (var type in fragment.TypeNames) {
             if (!_typeOwners.TryAdd(type, name))
                 throw new InvalidDataException($"Programs '{_typeOwners[type]}' and '{name}' both generate C# type '{type}'.");

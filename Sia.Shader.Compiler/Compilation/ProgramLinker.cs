@@ -9,7 +9,6 @@ using Scalar = Sia.Shader.Layout.ScalarKind;
 
 namespace Sia.Shader.Compiler;
 
-/// <summary>Links programs from one assembly, lowering each shared shader entry only once.</summary>
 public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<byte> intrinsics)
 {
     private readonly Dictionary<ShaderKernel, LoweredStage> _stages = [];
@@ -24,7 +23,6 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
     {
         if (_stages.TryGetValue(kernel, out var stage)) return stage;
         var request = new ShaderCompilationRequest(assembly, kernel.MetadataToken, intrinsics);
-        // Pick the physical entry name before lowering so every artifact and its descriptor agree.
         var entry = ShaderIdentifiers.IsWgslReserved(kernel.Name)
             ? kernel with { Name = ShaderIdentifiers.FromExternalName(kernel.Name) }
             : kernel;
@@ -65,7 +63,6 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
             var parameters = abi.GetParameters(kernel).ToArray();
             var access = kernel.Stage == ShaderStage.Compute
                 ? KernelAccess.Analyze(module, allowUnused: false, includeSampledResources: true) : null;
-            // Preserve parameter order independently from physical slots and the packed scalar block.
             foreach (var (parameter, slot) in parameters) {
                 if (slot.Binding == null && slot.Scalar == null) continue;
                 var previous = arguments.Find(p => p.Name == parameter.Name);
@@ -95,7 +92,6 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
                     };
                 }
                 else resources.Add(new(name, info, visibility, minSize, scalars));
-                // Rebase the linked descriptor once. Writers consume this same module independently.
                 var position = module.Globals.IndexOf(global);
                 module.Globals[position] = global with { Binding = new(0, (uint)slot.Index) };
             }

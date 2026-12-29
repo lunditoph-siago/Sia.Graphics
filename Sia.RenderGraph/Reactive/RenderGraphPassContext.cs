@@ -5,7 +5,6 @@ namespace Sia.Graphics.Reactive;
 
 public delegate void RenderGraphPassHandler(RenderGraphPassContext context);
 
-/// <summary>Scoped access to just the resources and commands declared by a live pass.</summary>
 public readonly ref struct RenderGraphPassContext
 {
     private readonly RenderGraphRegistry _registry;
@@ -56,49 +55,35 @@ public readonly ref struct RenderGraphPassContext
             RenderGraphCompiler.BufferHistory.AddInitializedBufferRange(initialized, new(to.First, to.Length));
     }
 
-    /// <summary>
-    /// Storage writes may be partial. For a new graph-owned output, use the fullyWritten
-    /// overload or initialize the required range with Copy before reading or exporting it.
-    /// </summary>
     public void Dispatch<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Grid groups)
         where TArgs : struct, IBindings<BufferId, TextureId>
         => Dispatch(pipeline, in args, groups, []);
 
-    /// <summary>
-    /// Each named buffer must have one write-only binding. The caller guarantees that a nonempty
-    /// dispatch writes every byte of that slice. Other storage writes may be partial.
-    /// </summary>
     public void Dispatch<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Grid groups,
         params ReadOnlySpan<RenderGraphBufferKey> fullyWritten)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
         var compute = _bindings.BeginCompute(_batch, fullyWritten);
         compute.Dispatch(pipeline, in args, groups);
+        // Only a nonempty dispatch can satisfy the caller's full-slice write guarantee.
         if (groups.X != 0 && groups.Y != 0 && groups.Z != 0) _bindings.CommitWrites();
     }
 
-    /// <summary>
-    /// The indirect grid may be empty. Initialize storage separately before reading or exporting it.
-    /// </summary>
     public void DispatchIndirect<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Slice<BufferId, uint> groups)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
         var compute = _bindings.BeginCompute(_batch);
         _bindings.CheckBuffer(groups.AsBytes(), Access.Read, RenderGraphBufferUsage.Indirect);
         compute.DispatchIndirect(pipeline, in args, groups);
-        // A zero grid is legal. An indirect write cannot establish initialization
-        // of a previously unwritten range for a subsequent read.
+        // An indirect grid can be empty, so it cannot establish storage coverage.
     }
 
-    /// <summary>
-    /// The store operation updates the attachment. A draw can leave storage unwritten even with
-    /// nonzero vertex and instance counts. Initialize storage with Copy or a full dispatch first.
-    /// </summary>
     public void Draw<TArgs>(in RenderTarget target, RenderPipeline<TArgs> pipeline, in TArgs args, DrawRange draw)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
         var render = _bindings.BeginRender(_batch);
         render.Draw(target, pipeline, in args, draw);
+        // Even a nonempty draw may leave storage untouched.
         _bindings.CommitAttachment(target);
     }
 }
@@ -162,7 +147,6 @@ internal sealed class PassBindings(RenderGraphRegistry registry, CompiledRenderG
     {
         if (_writes == null) return;
         foreach (var (buffer, range) in _writes) {
-            // A zero grid skips the binding visit and leaves the range empty.
             if (range.Size != 0 && registry.Buffer(buffer).Initialized is { } initialized)
                 RenderGraphCompiler.BufferHistory.AddInitializedBufferRange(initialized, range);
         }
@@ -177,7 +161,7 @@ internal sealed class PassBindings(RenderGraphRegistry registry, CompiledRenderG
 
     public void Complete(ShaderLayout layout, RenderTarget? target, int resourceCount)
     {
-        // Validate the promise before native recording, then commit only after Dispatch succeeds.
+        // Validate before recording. Commit coverage only after a successful dispatch.
         if (_writes != null) {
             foreach (var (_, range) in _writes) {
                 if (range.Size == 0)

@@ -24,12 +24,11 @@ public sealed partial class VkGraphicsDevice
         private bool _outOfDate;
         private bool _queuePending;
 
-        // The acquired semaphore follows its wait into the frame slot until the fence
-        // signals. The presentation semaphore stays with its image until reacquisition.
         public VkSemaphore Available { get; private set; }
         public VkSemaphore Finished => _finished[_index];
         public void ConsumeAcquire(ref VkSemaphore retired)
         {
+            // The frame fence retires the acquire semaphore. The present semaphore stays with its image.
             (retired, Available) = (Available, retired);
             _acquired = false;
         }
@@ -45,8 +44,7 @@ public sealed partial class VkGraphicsDevice
                     if (status != FrameStatus.Success) return status;
                 }
 
-                // An unsubmitted frame may be handed back using a fresh logical generation.
-                // Its acquire semaphore has not been consumed and the layout has not changed.
+                // An unsubmitted frame still owns its acquire semaphore and original layout.
                 if (!_acquired) {
                     if (Available == default) Available = Vk.CreateSemaphore(device.Device);
                     var result = Vk.AcquireNextImage(device.Device, _chain, 0, Available, default, out var index);
@@ -134,8 +132,7 @@ public sealed partial class VkGraphicsDevice
 
         protected override void ReleaseCore(FrameDisposition disposition)
         {
-            // After submission the finished semaphore cannot be signaled again without a wait.
-            // Retire this swap chain instead of displaying a frame the caller discarded.
+            // Retire discarded submissions before their signaled semaphore can be reused.
             if (disposition != FrameDisposition.Presented && !_acquired) _refresh = Refresh.Rebuild;
         }
 
@@ -159,8 +156,7 @@ public sealed partial class VkGraphicsDevice
             if (alpha == 0) throw new NotSupportedException("No Vulkan composite alpha mode is available.");
             var configuration = new Configuration(new(extent.Width, extent.Height), count, native.CurrentTransform,
                 (VkCompositeAlphaFlagBitsKHR)(alpha & (~alpha + 1)));
-            // SUBOPTIMAL still presents successfully. A driver may report it every frame
-            // even when rebuilding would produce exactly the same swap chain.
+            // SUBOPTIMAL can persist across rebuilds even when presentation succeeds.
             if (_refresh != Refresh.Rebuild && _chain != default && configuration == _configuration) {
                 _requested = size;
                 _refresh = Refresh.None;
@@ -210,8 +206,7 @@ public sealed partial class VkGraphicsDevice
             _refresh = Refresh.Rebuild;
             if (!device.IsLost) {
                 try {
-                    // A discarded acquisition still needs a wait. Drain it together
-                    // with prior presents, keeping all handles intact if the wait fails.
+                    // Wait for discarded acquisitions before releasing the swap chain.
                     device.Drain();
                     if (_acquired) {
                         device.Submit(default, this, default);
@@ -224,7 +219,6 @@ public sealed partial class VkGraphicsDevice
                     device.LoseDevice(ex);
                 }
                 catch (DeviceLostException) when (device.IsLost) {
-                    // Drain already retired the lost device's pending frames.
                 }
             }
 

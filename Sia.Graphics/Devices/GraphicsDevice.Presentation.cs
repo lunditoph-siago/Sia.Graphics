@@ -15,7 +15,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : ISu
     void ISurfaceDevice.AttachSurface() => ++_surfaceCount;
     void ISurfaceDevice.DetachSurface() => --_surfaceCount;
 
-    /// <summary>Register a fully constructed surface before returning it to the caller.</summary>
     protected static TSurface AttachSurface<TSurface>(TSurface surface)
         where TSurface : Surface
     {
@@ -23,7 +22,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : ISu
         return surface;
     }
 
-    /// <summary>Bind the borrowed image to the device's texture table for this generation only.</summary>
     protected abstract class SwapChainBase : SwapChain
     {
         private readonly GraphicsDevice<TBuffer, TCommands, TTexture> _device;

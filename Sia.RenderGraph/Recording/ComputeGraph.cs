@@ -65,8 +65,6 @@ public sealed class ComputeGraph
         _current = null;
     }
 
-    // A coroutine appends several commands as one operation. Defer cache invalidation
-    // until they all succeed and only pay to reconstruct resource history on failure.
     internal readonly struct CoroutineRecording
     {
         private readonly ComputeGraph _graph;
@@ -114,6 +112,7 @@ public sealed class ComputeGraph
                 _graph._buffers[Frame.Buffer.Index] = _previous;
             }
             if (_graph.Count == _start) return;
+            // Rebuild resource history only when a coroutine fails partway through recording.
             var prefix = _graph._nodes.GetRange(0, _start);
             _graph.Reset();
             foreach (var node in prefix)

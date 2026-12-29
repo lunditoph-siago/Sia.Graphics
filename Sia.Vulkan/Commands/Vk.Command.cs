@@ -94,7 +94,6 @@ public static unsafe partial class Vk
         }
     }
 
-    /// <summary>The bytes of T must match the shader ABI and a range declared in layout.</summary>
     public static void PushConstants<T>(
         VkCommandBuffer commands, VkPipelineLayout layout, VkShaderStageFlags stages, in T value, uint byteOffset = 0)
         where T : unmanaged
@@ -105,7 +104,6 @@ public static unsafe partial class Vk
         }
     }
 
-    /// <summary>Writes at the start of the supplied pipeline layout range.</summary>
     public static void PushConstants<T>(
         VkCommandBuffer commands, VkPipelineLayout layout, in VkPushConstantRange range, in T value)
         where T : unmanaged

@@ -2,7 +2,6 @@ namespace Sia.Vulkan;
 
 public static unsafe partial class Vk
 {
-    /// <summary>Enable VK_EXT_debug_utils when creating the instance and keep the callback alive until destruction.</summary>
     public static VkResult CreateDebugUtilsMessenger(
         VkInstance instance, in VkDebugUtilsMessengerCreateInfoEXT info, out VkDebugUtilsMessengerEXT messenger)
     {

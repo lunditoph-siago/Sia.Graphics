@@ -19,7 +19,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 
     protected abstract class NativePipeline : IDisposable
     {
-        /// <summary>Return any temporary native allocations that must outlive the submission.</summary>
         public abstract IDisposable? Bind(TCommands commands, ReadOnlySpan<BoundResource> resources, RenderTarget? target);
         public virtual void End(TCommands commands) { }
         public abstract void Dispose();
@@ -87,7 +86,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         }
     }
 
-    /// <summary>Bind native state before each dispatch. Native resources remain owned by the caller.</summary>
     public IPipelineOwner<ComputePipeline<TArgs>> BindCompute<TArgs>(WorkgroupSize group,
         ComputeBinding<TCommands, TArgs> bind, ComputeBinding<TCommands, TArgs>? end = null)
         where TArgs : struct, IBindings<BufferId, TextureId>
@@ -102,7 +100,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         return Register(id, pipeline, layout, bind, end);
     }
 
-    /// <summary>Bind the native attachment and pipeline for one draw. End the pass in the matching callback.</summary>
     public IPipelineOwner<RenderPipeline<TArgs>> BindRender<TArgs>(Format color,
         RenderBinding<TCommands, TArgs> bind, RenderBinding<TCommands, TArgs>? end = null)
         where TArgs : struct, IBindings<BufferId, TextureId>
@@ -142,7 +139,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         public NativePipeline? Native => native;
         public ShaderLayout Layout => layout;
         public ReadOnlyMemory<PhysicalBinding> Bindings { get; } = bindings;
-        // The device serializes recording. Native encoders copy all borrowed data before Bind returns.
         public BoundResource[] Resources { get; } = bindings.IsEmpty ? [] : new BoundResource[bindings.Length];
 
         public void Release() => native?.Dispose();

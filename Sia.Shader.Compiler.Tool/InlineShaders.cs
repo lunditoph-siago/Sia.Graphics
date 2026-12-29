@@ -5,8 +5,6 @@ using Sia.Shader.Compiler.Diagnostics;
 
 namespace Sia.Shader.Compiler.Tool;
 
-// Host methods can already refer to the bindings we are about to generate.
-// Bind against the whole application, but emit only the shader declarations.
 internal sealed class InlineShaders
 {
     private readonly Dictionary<string, FileLinePositionSpan> _locations = [];
@@ -48,6 +46,7 @@ internal sealed class InlineShaders
 
     public byte[]? Emit(CancellationToken cancellation)
     {
+        // Bind the whole host to resolve symbols, then emit only the shader dependencies.
         var trees = _texts.Index().Select(pair => Parse(pair.Index, cancellation)).ToArray();
         var candidates = trees.SelectMany(tree => tree.GetRoot(cancellation).DescendantNodes(
                 node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax))
@@ -80,10 +79,9 @@ internal sealed class InlineShaders
             }
         }
 
-        // Keep the original call location, but diagnose only when the selected entry actually
-        // reaches this operation. An open helper's element type is known only after instantiation.
         void RecordAtomic(SemanticModel model, IMethodSymbol operation, InvocationExpressionSyntax invocation)
         {
+            // Keep the call site until the selected entry determines the concrete element type.
             if (!SymbolEqualityComparer.Default.Equals(operation.ContainingType.OriginalDefinition, storage)
                 || operation.ContainingType.TypeArguments is not [var element]
                 || element.SpecialType is SpecialType.System_Int32 or SpecialType.System_UInt32
@@ -118,7 +116,6 @@ internal sealed class InlineShaders
                 && model.GetDeclaredSymbol(implementation, cancellation) is { } propertySymbol) {
                 foreach (var contract in propertySymbol.ExplicitInterfaceImplementations) Reference(contract);
             }
-            // Look at a type's header independently of its CPU-only members.
             foreach (var node in declaration.DescendantNodes(n =>
                 n == declaration || n is not MemberDeclarationSyntax && !StructBases(n))) {
                 if (node is not (SimpleNameSyntax or BaseObjectCreationExpressionSyntax or ElementAccessExpressionSyntax
@@ -132,8 +129,7 @@ internal sealed class InlineShaders
                 if (symbol is not (IMethodSymbol or IFieldSymbol or IPropertySymbol or INamedTypeSymbol)) continue;
                 Reference(symbol);
             }
-            // A constraint can be discovered after the struct. Include its required implementations
-            // before pruning so a retained interface never loses an implicit or explicit member.
+            // Late constraints can require interface implementations on an earlier struct.
             if (_pending.Count != 0 || _interfaces.Count == 0) continue;
             foreach (var value in structs) {
                 foreach (var direct in value.Interfaces) {
@@ -158,7 +154,6 @@ internal sealed class InlineShaders
         using var image = new MemoryStream();
         var result = projected.Emit(image, cancellationToken: cancellation);
         if (!result.Success) {
-            // Prefer the original span to positions in a pruned tree.
             foreach (var member in _members.Where(m => m is not BaseTypeDeclarationSyntax))
                 Check(models[member.SyntaxTree].GetDiagnostics(member.Span, cancellation));
             Check(result.Diagnostics);
@@ -187,10 +182,9 @@ internal sealed class InlineShaders
             || !_interfaces.Contains(type.OriginalDefinition);
         bool Drop(SyntaxNode node)
         {
-            // Only static members of a host class participate. Its CPU interfaces
-            // would require the instance methods removed from the projection.
+            // Host interfaces may require instance methods omitted from the shader projection.
             if (node is BaseListSyntax { Parent: ClassDeclarationSyntax }) return true;
-            // Keep interfaces used by shader code (e.g. generic constraints), not CPU-only contracts.
+            // Structs retain interfaces required by shader constraints.
             if (node is BaseListSyntax bases && StructBases(bases)) return bases.Types.All(Unused);
             if (node is BaseTypeSyntax entry) return Unused(entry);
             if (node is UsingDirectiveSyntax { Name: { } name }) {
@@ -221,7 +215,6 @@ internal sealed class InlineShaders
             : type.ContainingNamespace.IsGlobalNamespace ? type.MetadataName
             : $"{type.ContainingNamespace}.{type.MetadataName}";
 
-    // Match KernelType.Key in an open metadata signature.
     private static string TypeKey(ITypeSymbol type) => type switch {
         ITypeParameterSymbol p => (p.TypeParameterKind == TypeParameterKind.Method ? "!!" : "!") + p.Ordinal,
         IArrayTypeSymbol array => $"System.Array<{TypeKey(array.ElementType)}>",

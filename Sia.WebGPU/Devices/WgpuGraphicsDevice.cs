@@ -15,7 +15,6 @@ public sealed partial class WgpuGraphicsDevice
     private readonly WGPULimits _limits;
     private readonly Task _lost;
 
-    /// <summary>Borrowed for native pipeline creation. The graphics device owns this reference.</summary>
     public WgpuHandle<WGPUDevice> Device => _device;
 
     public override Limits Limits { get; }
@@ -51,8 +50,7 @@ public sealed partial class WgpuGraphicsDevice
         WgpuHandle<WGPUSurface> surface = default;
         WgpuGraphicsDevice? graphics = null;
         try {
-            // Native adapters must be selected for the actual window. A browser binds its canvas
-            // on the render thread after the device exists.
+            // Native adapters depend on the window. Browser canvases bind later on the render thread.
             if (source != null && !OperatingSystem.IsBrowser())
                 surface = CreateNativeSurface(instance, source);
             adapter = await Wgpu.RequestDefaultAdapterAsync(instance, surface, cancellation)
@@ -82,7 +80,7 @@ public sealed partial class WgpuGraphicsDevice
         WgpuHandle<WGPUAdapter> adapter, CancellationToken cancellation, out Task lost)
     {
         var descriptor = WGPUDeviceDescriptor.Default;
-        // The one-shot native callback owns its state even if the caller cancels the device request.
+        // The native callback owns its state even if the request is cancelled.
         var state = Wgpu.AsyncRequestState<bool>.Create();
         lost = state.Task;
         descriptor.DeviceLostCallbackInfo = new() {
@@ -123,7 +121,7 @@ public sealed partial class WgpuGraphicsDevice
 
     protected override void DestroyBufferCore(WgpuHandle<WGPUBuffer> buffer)
     {
-        // The owner has retired after its last submission. A cached group may still reference it.
+        // Cached groups can keep a retired buffer alive.
         Wgpu.DestroyBuffer(buffer);
         Wgpu.Release(ref buffer);
     }
@@ -162,7 +160,7 @@ public sealed partial class WgpuGraphicsDevice
 
     protected override void DestroyTextureCore(WgpuHandle<WGPUTexture> texture)
     {
-        // A cached bind group can retain the view after the texture owner retires.
+        // Cached groups can keep a retired texture view alive.
         Wgpu.DestroyTexture(texture);
         Wgpu.Release(ref texture);
     }
@@ -196,7 +194,7 @@ public sealed partial class WgpuGraphicsDevice
     protected override void UploadCore(WgpuGraphicsCommands commands, WgpuHandle<WGPUBuffer> destination,
         ulong byteOffset, scoped ReadOnlySpan<byte> data)
     {
-        // WriteBuffer runs before the batch. Record the destination copy at its exact position.
+        // WriteBuffer runs before the batch. The copy preserves command order.
         if (data.Length < k_StagingSize) {
             var page = _copies.Reserve(_device, data.Length, 4, out var offset);
             data.CopyTo(page.Data.AsSpan(offset));
@@ -238,7 +236,6 @@ public sealed partial class WgpuGraphicsDevice
     {
         var buffer = Wgpu.FinishCommandEncoder(commands.Encoder);
         try {
-            // Queue order protects earlier submissions using these same pages.
             _copies.Flush(_queue);
             _uniforms.Flush(_queue);
             Wgpu.Submit(_queue, buffer);
@@ -262,10 +259,9 @@ public sealed partial class WgpuGraphicsDevice
         return completion;
     }
 
-    // Keep Dawn event processing on the serialized device stream. A background pump
-    // can race swap-chain presentation or reconfiguration on the window thread.
     protected override void PollCore()
     {
+        // Pumping Dawn on a background thread can race presentation and resize.
         if (!OperatingSystem.IsBrowser()) Wgpu.ProcessEvents(_instance);
     }
 

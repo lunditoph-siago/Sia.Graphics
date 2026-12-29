@@ -10,7 +10,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         Span<BoundResource> resources, Batch batch, BufferId indirect)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
-        // Validate every visit against the layout that owns the reusable resource slots.
+        // Reused slots belong to the pipeline's original layout.
         var bindings = layout.GetBindings();
         BindingUse[]? rented = null;
         var uses = bindings.Length <= 32
@@ -18,7 +18,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             : (rented = ArrayPool<BindingUse>.Shared.Rent(bindings.Length)).AsSpan(0, bindings.Length);
         try {
             uses.Clear();
-            // A handwritten visitor may copy or replace the sink. Keep the visit state here.
+            // Keep state outside the sink because visitors can copy or replace it.
             BindingState state = default;
             var sink = new BindingValidator(this, bindings, uses, ref state, expected, target, resources, batch, indirect);
             args.Visit(ref sink);
@@ -37,7 +37,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         => view.FirstLayer == attachment.FirstLayer && attachment.FirstMip >= view.FirstMip
             && attachment.FirstMip - view.FirstMip < view.MipCount;
 
-    // Indexed by the compact layout, independent of logical slot numbers and visit order.
     private readonly record struct BindingUse(bool Seen, int BufferSlot = 0, ulong Start = 0, ulong End = 0);
 
     private struct BindingState
@@ -90,7 +89,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             var bit = 1UL << (bytes.Id.Slot & 63);
             var read = access == Access.Read;
             var snapshot = (_state.SeenBuffers & bit) != 0 && CheckAliases(slot, bytes, end, read);
-            // A custom visitor can retry a rejected slot. Only report an accepted slice to the graph.
+            // A rejected binding can be retried. Report only accepted slices to the graph.
             expected?.Storage(slot, in view, access);
             if (!_values.IsEmpty) {
                 _values[index] = new(_bindings[index], bytes, default, default, default) {
@@ -120,7 +119,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 
         private void MarkAliasedReads(int bufferSlot)
         {
-            // Only an accepted write can require snapshots of earlier disjoint reads.
             for (var i = 0; i < _uses.Length; i++) {
                 if (_uses[i].BufferSlot == bufferSlot && _bindings[i].Access == BindingAccess.Read)
                     _values[i] = _values[i] with { ReadAliasesWrite = true };

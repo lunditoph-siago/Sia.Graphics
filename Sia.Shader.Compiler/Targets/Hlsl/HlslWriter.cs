@@ -4,7 +4,6 @@ using Sia.Shader.Compiler.Translation.IR;
 
 namespace Sia.Shader.Compiler.Hlsl;
 
-/// <summary>Writes a structured shader module using its existing descriptor groups and binding numbers.</summary>
 public static class HlslWriter
 {
     public static string Write(Module module)
@@ -28,7 +27,7 @@ public static class HlslWriter
         ShaderType.Scalar { Kind: ScalarKind.Uint, Width: 4 } => "uint",
         ShaderType.Scalar { Kind: ScalarKind.Float or ScalarKind.AbstractFloat, Width: 4 } => "float",
         ShaderType.Vector v => TypeName(v.Component) + v.Size,
-        // A logical column is a row of the HLSL matrix. Multiplication reverses operands accordingly.
+        // HLSL maps a logical column to a row, reversing matrix multiplication order.
         ShaderType.Matrix m => $"{TypeName(m.Component)}{m.Columns}x{m.Rows}",
         ShaderType.Structure s => Id(s.Name),
         ShaderType.Atomic a => TypeName(a.Component),
@@ -149,9 +148,7 @@ public static class HlslWriter
             var name = TypeName(structure);
             Open($"struct {name} ");
             uint cursor = 0;
-            // DXIL links registers as well as semantics. Keep the fragment's input
-            // prefix intact, leaving unused vertex outputs after it. Constructors
-            // still assign by name in the original, shared IR order.
+            // DXIL links by register and semantic. Put unused vertex outputs after the fragment inputs.
             IEnumerable<StructMember> members = structure.Members;
             if (fragmentInputs != null && module.Functions.Any(f => f.Stage == ShaderStage.Vertex && f.ReturnType == structure))
                 members = members.OrderBy(m => {
@@ -166,8 +163,7 @@ public static class HlslWriter
                 }
                 Line(Interpolation(member.Binding) + Declare(member.Type, Id(member.Name)) + Semantic(member.Binding, color) + ";");
             }
-            // DXC packs nested structs to their last field. Preserve the rounded
-            // GPU size used to place the next member and to stride an array.
+            // Pad nested structs to the GPU stride because DXC stops at the last field.
             if (cursor != 0 && structure.Members.All(m => m.Offset.HasValue)) {
                 var layout = TypeLayout.Of(structure);
                 if (!layout.IsRuntimeSized)

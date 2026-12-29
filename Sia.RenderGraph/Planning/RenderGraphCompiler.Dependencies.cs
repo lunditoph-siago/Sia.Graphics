@@ -86,7 +86,7 @@ public static partial class RenderGraphCompiler
             }
 
             foreach (var use in pass.Textures) {
-                // Repeated reads can reuse coverage until the next write. Still record every dependency.
+                // Reads can reuse coverage, but each still contributes a dependency.
                 if (!Reads(use.Access) || validated[use.TextureIndex] == use.Subresources) {
                     continue;
                 }
@@ -100,8 +100,7 @@ public static partial class RenderGraphCompiler
             }
         }
 
-        // The latest write determines validity for each aspect. Advance by layer intervals
-        // so a large array texture needs no per-layer storage or iteration.
+        // Advance by layer intervals so large arrays need no per-layer history.
         static bool ContentsAvailable(RenderGraphTextureFormat format, List<TextureHistory>? writes,
             RenderGraphTextureSubresourceRange requested, bool allowUnwritten)
         {

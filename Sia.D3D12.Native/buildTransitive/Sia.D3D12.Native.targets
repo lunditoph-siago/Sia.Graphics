@@ -1,5 +1,4 @@
 <Project>
-  <!-- The process host remains responsible for activating the Agility SDK. -->
   <PropertyGroup>
     <_D3D12Rid>$(RuntimeIdentifier)</_D3D12Rid>
     <_D3D12Rid Condition="'$(_D3D12Rid)' == '' and $(NETCoreSdkRuntimeIdentifier.StartsWith('win-'))
@@ -7,7 +6,6 @@
     <_D3D12Rid Condition="'$(_D3D12Rid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_D3D12Rid>
   </PropertyGroup>
 
-  <!-- Agility must stay in the host's SDK subdirectory, even for RID-specific publishes. -->
   <Target Name="SelectD3D12Runtime" AfterTargets="ResolvePackageAssets" BeforeTargets="AssignTargetPaths">
     <PropertyGroup Condition="'$(D3D12RuntimeRoot)' == ''">
       <D3D12RuntimeRoot Condition="'@(AgilityRuntime)' != ''">$(BaseOutputPath)runtimes</D3D12RuntimeRoot>

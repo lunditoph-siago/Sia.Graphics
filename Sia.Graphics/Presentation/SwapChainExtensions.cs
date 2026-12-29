@@ -1,6 +1,5 @@
 namespace Sia.Graphics;
 
-/// <summary>Submit the work that writes the borrowed frame and return its ticket.</summary>
 public delegate Ticket SubmitFrame<TState>(TState state, scoped in SurfaceFrame frame)
     where TState : allows ref struct;
 

@@ -76,7 +76,7 @@ internal sealed partial class RuntimeShaderLowering
             var inputs = incoming[id];
             if (inputs.Length != 0 && id != start && outgoing != null) {
                 // Later arguments can branch while a literal IO location remains on the stack.
-                // Wait at most one queue pass for all parents. Cycles retain their stack parameters.
+                // Limit the wait for incoming values to one queue pass so cycles can progress.
                 predecessors ??= graph.Blocks.SelectMany(b => b.Successors.Select(target => (target, b.Id)))
                     .ToLookup(edge => edge.target, edge => edge.Id);
                 var parents = predecessors[id];
@@ -107,8 +107,7 @@ internal sealed partial class RuntimeShaderLowering
                         outgoing ??= new Value[graph.Blocks.Count][];
                         outgoing[id] = values;
                     }
-                    // A conditional argument may leave the receiver on the stack. Preserve the
-                    // original place only when every incoming edge refers to that same place.
+                    // Preserve a receiver across a branch only if every edge carries the same address.
                     edgeValues = values.Select(v => v.Place ? v : Snapshot(Read(v, output), output)).ToArray();
                 }
                 if (!incoming.TryGetValue(target, out var parameters)) {

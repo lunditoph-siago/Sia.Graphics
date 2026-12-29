@@ -2,7 +2,6 @@ using System.Numerics;
 
 namespace Sia.Graphics;
 
-/// <summary>One borrowed color attachment. All copies expire together on presentation or disposal.</summary>
 public readonly ref struct SurfaceFrame
 {
     private readonly SwapChain? _chain;
@@ -42,7 +41,6 @@ public readonly ref struct SurfaceFrame
     public RenderTarget Load()
         => new(Color, LoadOp.Load, StoreOp.Store, default);
 
-    /// <summary>Consume the frame with its own submission. GPU completion is tracked by the ticket.</summary>
     public FrameStatus Present(Ticket rendered) => Chain.Present(_id, rendered);
 
     public void Dispose() => _chain?.Discard(_id);

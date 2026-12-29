@@ -1,4 +1,3 @@
-# Verifies package boundaries and RID-specific native payloads.
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]

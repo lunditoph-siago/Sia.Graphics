@@ -11,7 +11,6 @@ using Target = Sia.Shader.Artifacts.ShaderTarget;
 
 namespace Sia.Shader.Compiler;
 
-/// <summary>A linked program. All targets use the same packed uniform ABI and logical parameter order.</summary>
 public sealed class PortableProgram
 {
     public sealed record Resource(string Name, BindingInfo Binding, ShaderVisibility Visibility,

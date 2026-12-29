@@ -1,6 +1,5 @@
 namespace Sia.Shader.Layout;
 
-/// <summary>A process-local lookup hint. Compare complete layouts before reuse.</summary>
 public readonly record struct LayoutId(ulong Value);
 
 public sealed class ShaderLayout

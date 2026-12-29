@@ -64,10 +64,9 @@ internal sealed partial class RuntimeShaderLowering
         return null;
     }
 
-    // Only collapse an exact sequence of stores. A constructor can reorder arguments,
-    // compute fields or have effects, in which case lower its CIL as an ordinary function.
     private bool DirectConstructor(ResolvedCall call, ShaderType.Structure structure)
     {
+        // Only direct field stores can skip constructor lowering without losing side effects.
         if (call.ParameterCount != structure.Members.Count) return false;
         var il = ValueBody(call);
         if (il.Count != call.ParameterCount * 3 + 1 || il[^1].OpCode != OpCodes.Ret) return false;

@@ -1,4 +1,3 @@
-# Installs a packed baseline manifest into a specific portable .NET SDK.
 [CmdletBinding()]
 param(
   [string]$DotNetRoot = "",

@@ -22,7 +22,6 @@ public sealed class SpirvCompilerTests
             Assert.Equal(artifact.Kernel.QualifiedName, manifest.SourceMethod);
             Assert.Equal(artifact.Kernel.Stage.ToString().ToLowerInvariant(), manifest.ShaderStage);
             Assert.Equal("webgpu", manifest.KernelAbi);
-            // CompileAssembly already validates each binary with SPIRV-Tools.
             string wgsl = File.ReadAllText(Assert.IsType<string>(artifact.WgslPath));
             var entry = Assert.Single(WgslReader.Parse(wgsl).Functions, f => f.Stage is not null);
             Assert.Equal(manifest.ShaderStage, entry.Stage.ToString()!.ToLowerInvariant());

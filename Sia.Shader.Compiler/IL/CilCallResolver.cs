@@ -69,9 +69,9 @@ public sealed class CilCallResolver(MetadataReader reader, IntrinsicCatalog intr
         };
     }
 
-    // Two overloads can have the same closed argument types. Match their open signatures.
     private MethodDefinitionHandle ResolveMember(KernelType owner, string name, MethodSignature<KernelType> signature)
     {
+        // Overloads can have identical parameter types after generic substitution.
         foreach (var handle in reader.GetTypeDefinition(owner.Definition).GetMethods()) {
             var method = reader.GetMethodDefinition(handle);
             if (!reader.StringComparer.Equals(method.Name, name)) continue;

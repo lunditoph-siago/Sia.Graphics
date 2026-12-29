@@ -25,8 +25,7 @@ internal static class StructurePromotion
             FoldProjections(graph);
             DeadValueElimination.Run(graph);
         }
-        // A structure whose address escaped may still be needed by another
-        // local structure. Only drop the declarations when all values are gone.
+        // An escaped address can keep a local structure alive through another structure.
         if (module.DeferredFunctions.Count == 0 && !module.Functions.Values.Any(UsesLocal))
             module.Declarations.Structures.RemoveAll(t => t.IsLocal);
     }
@@ -43,8 +42,6 @@ internal static class StructurePromotion
             || graph.Blocks.Any(b => b.Parameters.Any(p => Contains(p.Type)) || b.Instructions.Any(i => Contains(i.Result?.Type)));
     }
 
-    // Merge fields independently, including at loop backedges. Rebuilding the
-    // original value keeps whole-structure consumers valid until dead code removal.
     private static void SplitParameters(ControlFlowFunction graph)
     {
         var predecessors = ControlFlowAnalysis.Predecessors(graph);
@@ -80,8 +77,6 @@ internal static class StructurePromotion
         }
     }
 
-    // Only redirect a projection to its already evaluated SSA input. Never
-    // duplicate loads or replay expression trees at the point of use.
     private static void FoldProjections(ControlFlowFunction graph)
     {
         var definitions = graph.Blocks.SelectMany(b => b.Instructions).Where(i => i.Result is not null)
@@ -94,6 +89,7 @@ internal static class StructurePromotion
         }
         ValueOperation? Project(ValueOperation operation, SsaValue result)
         {
+            // Reuse the evaluated SSA input so folding cannot repeat a load.
             if (operation is ValueOperation.Member member && member.Base.Type is ShaderType.Structure { IsLocal: true } type
                 && Source(member.Base) is ValueOperation.Construct ctor) {
                 if (ctor.Components.Count == 0) return new ValueOperation.Construct([]);

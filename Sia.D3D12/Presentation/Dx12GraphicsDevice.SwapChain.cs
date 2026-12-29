@@ -108,8 +108,6 @@ public sealed partial class Dx12GraphicsDevice
             return status != FrameStatus.Success;
         }
 
-        // The lease borrows a chain-owned buffer. An abandoned frame leaves DXGI's
-        // current index unchanged and all submitted draws restore PRESENT.
         protected override void ReleaseCore(FrameDisposition disposition) { }
 
         private void ReleaseBuffers()

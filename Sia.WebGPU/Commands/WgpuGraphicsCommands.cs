@@ -2,7 +2,6 @@ using Sia.Graphics;
 
 namespace Sia.WebGPU;
 
-/// <summary>Open one pass per dispatch or draw. The device ends and releases the borrowed pass.</summary>
 public sealed class WgpuGraphicsCommands
 {
     private readonly WgpuGraphicsDevice _device;

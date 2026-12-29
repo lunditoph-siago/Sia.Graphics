@@ -37,7 +37,6 @@ public static class Sunset
             0.19f + light * (0.32f + 0.18f * v + 0.25f * sun), 1f);
     }
 
-    // Count is the total number of pixels. For large images use Pack2D to stay within the X group limit.
     [ComputeShader(64)]
     public static void Pack(Texture2D color, StorageBuffer<uint> pixels, uint width, uint count)
     {

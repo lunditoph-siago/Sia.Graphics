@@ -3,13 +3,10 @@ using Sia.Shader.Layout;
 
 namespace Sia.Vulkan;
 
-/// <summary>Borrowed handles. The graphics buffer owner controls both lifetimes.</summary>
 public readonly record struct VkBufferAllocation(VkBuffer Buffer, VkDeviceMemory Memory);
 
-/// <summary>Borrowed optimal-tiled image. Automatic bindings use the general layout.</summary>
 public readonly record struct VkTextureAllocation(VkImage Image, VkDeviceMemory Memory, VkFormat Format);
 
-/// <summary>A single ordered graphics and compute queue with fenced submissions and coherent mapped transfers.</summary>
 public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation, VkCommandBuffer, VkTextureAllocation>
 {
     private readonly VkInstance _instance;
@@ -25,10 +22,8 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
     private readonly HashSet<VkImage> _pendingImages = [];
     private bool _lost;
 
-    /// <summary>Borrowed for capability queries while this device is alive.</summary>
     public VkPhysicalDevice PhysicalDevice { get; }
 
-    /// <summary>Borrowed for pipeline creation. Destroy native dependents before disposing this device.</summary>
     public VkDevice Device { get; }
 
     public override Limits Limits { get; }
@@ -244,8 +239,6 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
         return ValueTask.CompletedTask;
     }
 
-    // The binder may begin a render pass. Synchronize before entering it.
-    // ALL_COMMANDS and MEMORY_READ also cover indirect reads of shader-written grids.
     protected override void PrepareCore(VkCommandBuffer commands)
         => Synchronize(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
             VkAccessFlags.VK_ACCESS_MEMORY_READ_BIT | VkAccessFlags.VK_ACCESS_MEMORY_WRITE_BIT);

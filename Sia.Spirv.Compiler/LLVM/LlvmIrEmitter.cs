@@ -35,7 +35,6 @@ public sealed class LlvmIrEmitter
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(assemblyPath);
         ArgumentNullException.ThrowIfNull(kernel);
-        // The assembly compiler validates signatures before planning layouts.
         if (layout is null) OfflineShaderCompiler.ValidateSignature(kernel);
 
         using var stream = File.OpenRead(assemblyPath);

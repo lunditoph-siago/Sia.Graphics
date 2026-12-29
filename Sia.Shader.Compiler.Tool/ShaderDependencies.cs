@@ -9,8 +9,6 @@ using Sia.Shader.Compiler.Model;
 
 namespace Sia.Shader.Compiler.Tool;
 
-// Follow the same closed calls as the lowerer. A token alone is not a stable
-// identity across assemblies, and module IDs change even for unrelated edits.
 internal sealed class ShaderDependencies(PEReader pe, IntrinsicCatalog intrinsics)
 {
     private readonly MetadataReader _reader = pe.GetMetadataReader();
@@ -51,7 +49,7 @@ internal sealed class ShaderDependencies(PEReader pe, IntrinsicCatalog intrinsic
             foreach (var type in arguments) Type(type);
             var handle = MetadataTokens.EntityHandle(call.MetadataToken);
             if (handle.Kind != HandleKind.MethodDefinition || (!root && call.Intrinsic != null)) return;
-            // Check the open method too: F<T> calling F<Pair<T>> never repeats a closed key.
+            // Check the open method too. F<T> calling F<Pair<T>> never repeats a closed key.
             if (active.Contains(call.MetadataToken)) throw new InvalidDataException("Recursive shader helper.");
             var id = (call.MetadataToken, call.Owner.Key, string.Join(",", arguments.Select(t => t.Key)));
             if (!methods.Add(id)) return;

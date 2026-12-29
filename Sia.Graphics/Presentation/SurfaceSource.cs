@@ -1,6 +1,5 @@
 namespace Sia.Graphics;
 
-/// <summary>Borrowed window handles. Keep the host alive until the surface has been released.</summary>
 public abstract record SurfaceSource
 {
     public sealed record Win32(nint Instance, nint Window) : SurfaceSource;

@@ -27,7 +27,6 @@
     <TargetsForTfmSpecificContentInPackage Condition="'$(NativeRuntimeIdentifiers)' != ''">$(TargetsForTfmSpecificContentInPackage);CollectNativeBinaries</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
 
-  <!-- BaseOutputPath is set by the SDK after project evaluation. -->
   <Target Name="ResolveDawnRuntime">
     <PropertyGroup>
       <NativeRuntimeDirectory Condition="'$(NativeRuntimeDirectory)' == ''">$(BaseOutputPath)runtimes</NativeRuntimeDirectory>
@@ -120,7 +119,6 @@
     <ItemGroup>
       <_NativeSdkRequiredFile Include="include/dawn/webgpu.h;include/dawn/dawn_version.h" />
       <_NativeSdkRequiredFile Include="lib/webgpu_dawn.lib" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
-      <!-- Let the extraction task match lib* inside the SDK, after unpacking. -->
       <_NativeSdkRequiredFile Include="lib%2A/libwebgpu_dawn.a" Condition="!$([MSBuild]::IsOSPlatform('Windows'))" />
     </ItemGroup>
     <ExtractNativeArchiveTask ArchiveFile="$(_NativeSdkArchive)" DestinationDirectory="$(NativeSdkRoot)"

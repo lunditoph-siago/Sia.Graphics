@@ -48,7 +48,6 @@ public static unsafe partial class Dx12
         list.Pointer->SetComputeRootSignature(root.Pointer);
     }
 
-    /// <summary>Writes whole DWORDs. The selected root parameter must cover this range.</summary>
     public static void PushConstants<T>(
         ComPtr<ID3D12GraphicsCommandList> commands,
         uint index,

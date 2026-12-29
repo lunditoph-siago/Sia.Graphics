@@ -90,7 +90,6 @@ public static unsafe partial class Dx12
         }
     }
 
-    /// <summary>Wait for GPU writes to complete before reading a readback buffer.</summary>
     public static void ReadBuffer<T>(
         ComPtr<ID3D12Resource> source,
         scoped Span<T> data,

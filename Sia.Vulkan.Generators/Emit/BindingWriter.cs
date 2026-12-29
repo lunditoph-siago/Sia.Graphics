@@ -90,7 +90,6 @@ internal static class BindingWriter
                 }
             """);
 
-        // Let the platform loader dispatch core and WSI commands by their native handle.
         // Separate imports leave the host's assembly-wide DllImportResolver untouched.
         var exports = data.Functions.Values.Where(f => f.Section.StartsWith("VK_VERSION_", StringComparison.Ordinal)
             || f.Section is "VK_KHR_surface" or "VK_KHR_swapchain" or "VK_KHR_win32_surface").ToArray();

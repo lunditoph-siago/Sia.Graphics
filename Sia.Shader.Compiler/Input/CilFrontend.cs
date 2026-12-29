@@ -608,7 +608,6 @@ public sealed class CilFrontend
             }
             if (offset is int start) {
                 // Sia.Math vectors occupy a full Vector128 on the host, even for two or three lanes.
-                // Only validate host ranges here. GPU layout follows declaration order.
                 var size = scalarType is ShaderScalarType.Int32 or ShaderScalarType.UInt32 or ShaderScalarType.Float32
                     ? sizeof(uint) : Vector128<byte>.Count;
                 if (start < 0 || start > int.MaxValue - size)

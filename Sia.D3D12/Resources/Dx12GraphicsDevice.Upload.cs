@@ -39,7 +39,6 @@ public sealed partial class Dx12GraphicsDevice
             }
         }
 
-        // Only CBVs need a 256-byte aligned start and size. Copies use the portable four-byte range.
         private (UploadPage Page, uint Offset, uint Size) WritePage(ReadOnlySpan<byte> data, uint alignment)
         {
             ArgumentOutOfRangeException.ThrowIfGreaterThan((uint)data.Length, k_UploadSize);
@@ -63,7 +62,6 @@ public sealed partial class Dx12GraphicsDevice
                 var (page, offset, _) = WritePage(data, 4);
                 return (page.Buffer, offset);
             }
-            // Release large one-off uploads when this submission retires.
             var upload = Own(Dx12.CreateBuffer(_device.Device, (ulong)data.Length, D3D12_HEAP_TYPE.D3D12_HEAP_TYPE_UPLOAD));
             Dx12.WriteBuffer(upload, data);
             return (upload, 0);

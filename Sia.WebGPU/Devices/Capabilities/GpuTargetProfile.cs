@@ -18,7 +18,6 @@ public sealed record GpuTargetProfile(
         MaxUniformBufferBindingSize = limits.MaxUniformBufferBindingSize
     };
 
-    // An unspecified stage limit (UINT32_MAX) is constrained by the global per-stage limit.
     private static int Count(uint value) => (int)System.Math.Min(value, int.MaxValue);
 
     public static GpuTargetProfile Query(WgpuHandle<WGPUDevice> device)

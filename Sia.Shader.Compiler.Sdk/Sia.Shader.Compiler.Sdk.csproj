@@ -12,7 +12,6 @@
                       ReferenceOutputAssembly="false" Private="false" OutputItemType="_ShaderCompiler" />
     <Content Include="../Sia.Shader.Compiler.Tool/build/Sia.Shader.Compiler.targets" PackagePath="Sdk/Sdk.targets" />
     <Content Include="AutoImport.props" PackagePath="Sdk/" />
-    <!-- The SDK is packed once for all build hosts, including when built on Linux. -->
     <PackageReference Include="Microsoft.Direct3D.DXC" Version="[1.9.2602.17]"
                       GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all" />
     <Content Include="$(PkgMicrosoft_Direct3D_DXC)/build/native/bin/**/dxc.exe;

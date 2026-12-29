@@ -146,7 +146,7 @@ internal sealed partial class RuntimeShaderLowering
 
     private static Expression LowerBinary(string op, string symbol, Expression left, Expression right, int offset)
     {
-        // CIL has a single 32-bit integer stack type. A same-width cast can leave no instruction.
+        // A same-width signedness change can leave no cast in CIL.
         if (op is "shl" or "shr" or "shr.un") {
             if (op != "shl") left = Convert(left, op == "shr" ? ShaderType.I32 : ShaderType.U32, bitcast: true);
             var shift = new Expression.Binary("&", Convert(right, ShaderType.U32, bitcast: true),

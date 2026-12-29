@@ -16,8 +16,6 @@ public sealed record KernelType(
     internal string Key => ElementType is not null ? $"{Name}<{ElementType.Key}>" :
         Arguments.IsEmpty ? Name : $"{Name}<{string.Join(",", Arguments.Select(a => a.Key))}>";
 
-    // Definition handles are reader-local. Intrinsic signatures compare a reference
-    // in the kernel with the corresponding definition in Sia.Shader.
     public bool Equals(KernelType? other) =>
         other is not null && Name == other.Name && IsByReference == other.IsByReference &&
         ElementType == other.ElementType && Arguments.SequenceEqual(other.Arguments);

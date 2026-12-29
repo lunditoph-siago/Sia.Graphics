@@ -122,7 +122,6 @@ public sealed partial class WgpuGraphicsDevice
                 ? stackalloc WGPUBindGroupLayoutEntry[bindings.Length]
                 : new WGPUBindGroupLayoutEntry[bindings.Length];
             var dynamicSlots = _device._limits.MaxDynamicUniformBuffersPerPipelineLayout;
-            // Explicit layouts keep unused slots and sparse group numbers stable across shader stages.
             for (var group = 0; group < _groups.Length; group++) {
                 var map = new List<GroupEntry>();
                 var uniforms = 0;
@@ -229,7 +228,6 @@ public sealed partial class WgpuGraphicsDevice
                 return null;
             }
             finally {
-                // Encoding retains each group, which in turn retains its resources.
                 foreach (ref var group in _groups.AsSpan())
                     Wgpu.Release(ref group.Transient);
             }

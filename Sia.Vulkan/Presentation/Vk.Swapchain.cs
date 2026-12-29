@@ -25,7 +25,6 @@ public static unsafe partial class Vk
         }
     }
 
-    /// <summary>Use the returned index only on success or VK_SUBOPTIMAL_KHR.</summary>
     public static VkResult AcquireNextImage(
         VkDevice device, VkSwapchainKHR swapchain, ulong timeout, VkSemaphore semaphore, VkFence fence, out uint imageIndex)
     {

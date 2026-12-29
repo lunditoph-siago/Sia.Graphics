@@ -23,7 +23,6 @@ public sealed partial class Dx12GraphicsDevice
         private Dictionary<TextureView<TextureId>, Resource>? _layers;
         private Dictionary<Slice<BufferId, byte>, Resource>? _slices;
 
-        // Only linked render pipelines reserve root parameter zero for the portable draw origin.
         public bool PortableDraw { get; private set; }
 
         private Resource Own(Resource value)
@@ -106,7 +105,7 @@ public sealed partial class Dx12GraphicsDevice
         private void RequireState(Resource resource, uint subresource, D3D12_RESOURCE_STATES state)
         {
             if (!_states.Add((resource, subresource))) return;
-            // Hold one SafeHandle lease per transition until both native barrier calls are done.
+            // Both barriers need the same live resource handle.
             var held = false;
             try {
                 resource.DangerousAddRef(ref held);
@@ -134,7 +133,7 @@ public sealed partial class Dx12GraphicsDevice
             foreach (var key in _states) key.Resource.DangerousRelease();
             _states.Clear();
             _transitions.Clear();
-            // An intervening command can modify the source. Keep ownership, never reuse the contents.
+            // Intervening commands can change the source between snapshots.
             _layers?.Clear();
             _slices?.Clear();
         }
@@ -282,7 +281,6 @@ public sealed partial class Dx12GraphicsDevice
             source->CreateConstantBufferView(&view, handle);
         }
 
-        // D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING encodes RGBA with a mandatory nonzero bit.
         private const uint k_DefaultMapping = (1 << 12) | (3 << 9) | (2 << 6) | (1 << 3);
 
         private static void WriteTexture(ID3D12Device* source, D3D12_CPU_DESCRIPTOR_HANDLE handle,

@@ -13,7 +13,6 @@ addToLibrary({
     $siaGraphicsCanvasBridge: {
         devices: new Map(), observers: new WeakMap(), hosts: new Map(), nextToken: 0, initialized: false,
 #if PTHREADS
-        // Transferring a DOM canvas is irreversible. Only the active surface owns the GL selector.
         transfers: new WeakMap(), canvases: new Map(), nextCanvas: 0,
 #endif
         release(id, token) {
@@ -121,6 +120,7 @@ addToLibrary({
             } else {
                 if (!canvas.transferControlToOffscreen) throw new Error('OffscreenCanvas is unavailable');
                 const bridge = siaGraphicsCanvasBridge;
+                // A canvas can transfer only once. Reuse its original worker on rebind.
                 let transfer = bridge.transfers.get(canvas);
                 if (!transfer) {
                     transfer = { worker, key: ++bridge.nextCanvas, canvas: canvas.transferControlToOffscreen() };
@@ -164,8 +164,7 @@ addToLibrary({
         const device = WebGPU.getJsObject(handle);
         let observer = siaGraphicsCanvasBridge.observers.get(device);
         if (!observer) {
-            // Device loss has a separate, persistent native callback. Report a transient
-            // diagnostic once per device even when several canvases share that device.
+            // Canvases share one error listener per device. Device loss has a native callback.
             observer = { users: 0, error: '' };
             observer.listener = (event) => { observer.error ||= event.error.message; };
             device.addEventListener('uncapturederror', observer.listener);

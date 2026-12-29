@@ -42,18 +42,17 @@ internal sealed class ShaderCache
             var path = Path.Combine(_output, file);
             if (!File.Exists(path) || Hash(path) != artifact.Hash) return false;
         }
-        // Acknowledge the host edit to MSBuild without rewriting any compiler inputs.
+        // Advance the MSBuild timestamp without rewriting shader inputs.
         File.SetLastWriteTimeUtc(Path.Combine(_output, k_Index), DateTime.UtcNow);
         return true;
     }
 
-    // Check both stages before skipping the link. Layout and interpolation
-    // are determined by the pair, even when only one shader body changes.
     public bool TryReuse(string name, string dependency, bool render, out ShaderCatalogWriter.Fragment fragment)
     {
         if (!_previous.Programs.TryGetValue(name, out fragment)
             || fragment is { Declaration: null } or { Arguments: null } or { TypeNames: null }
             || _previous.Graph != _current.Graph || !_previous.Targets.SequenceEqual(_current.Targets)) return false;
+        // The linked interface depends on both stages.
         foreach (var target in _current.Targets) {
             if (render ? !Match(ShaderStage.Vertex, target) || !Match(ShaderStage.Fragment, target)
                 : !Match(ShaderStage.Compute, target)) return false;
@@ -154,7 +153,6 @@ internal sealed class ShaderCache
 
     public void Save(string directory, InlineInputs? inputs, string catalog, int programCount)
     {
-        // Untracked programs still need the linker on the next invocation.
         var index = inputs != null && _current.Programs.Count == programCount
             ? _current with { Inputs = inputs, Catalog = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(catalog))), Dxc = _dxc }
             : _current;

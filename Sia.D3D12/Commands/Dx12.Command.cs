@@ -35,7 +35,6 @@ public static unsafe partial class Dx12
         Check(list.Pointer->Close());
     }
 
-    /// <summary>Reset only after the GPU has completed all uses of this allocator.</summary>
     public static void Reset(ComPtr<ID3D12CommandAllocator> allocator)
     {
         using var memory = allocator.Borrow();

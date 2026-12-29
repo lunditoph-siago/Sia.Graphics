@@ -195,10 +195,9 @@ public abstract partial class RenderGraphDeclarations
         entries.Remove(key);
     }
 
-    // Releasing the old plan can fail while a device is busy. Keep registrations
-    // and their removal tokens intact until invalidation succeeds.
     private void InvalidateStructure()
     {
+        // A busy device can reject invalidation. Keep registrations intact until it succeeds.
         Invalidate();
         StructureVersion++;
         _graph = null;

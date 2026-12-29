@@ -61,7 +61,6 @@ public sealed class IntrinsicCatalog : IDisposable
             return null;
         }
 
-        // A session sees multiple closed signatures. Use the same comparison on hits and misses.
         var key = (declaringType, name);
         if (!_cache.TryGetValue(key, out var overloads)) {
             _cache.Add(key, overloads = []);

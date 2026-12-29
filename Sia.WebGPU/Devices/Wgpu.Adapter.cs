@@ -5,7 +5,6 @@ namespace Sia.WebGPU;
 
 public static partial class Wgpu
 {
-    /// <summary>Prefer Core. Retry once with Compatibility if no Core adapter is available.</summary>
     public static WgpuHandle<WGPUAdapter> RequestAdapter(
         WgpuHandle<WGPUInstance> instance,
         CancellationToken cancellationToken = default)
@@ -15,7 +14,6 @@ public static partial class Wgpu
         return RequestAdapterAsync(instance, cancellationToken).GetAwaiter().GetResult();
     }
 
-    /// <summary>Submit the supplied options exactly once.</summary>
     public static WgpuHandle<WGPUAdapter> RequestAdapter(
         WgpuHandle<WGPUInstance> instance,
         in WGPURequestAdapterOptions options,
@@ -26,7 +24,6 @@ public static partial class Wgpu
         return RequestAdapterAsync(instance, in options, cancellationToken).GetAwaiter().GetResult();
     }
 
-    /// <summary>Prefer Core. Retry once with Compatibility if no Core adapter is available.</summary>
     public static Task<WgpuHandle<WGPUAdapter>> RequestAdapterAsync(
         WgpuHandle<WGPUInstance> instance,
         CancellationToken cancellationToken = default)
@@ -56,7 +53,6 @@ public static partial class Wgpu
         }
     }
 
-    /// <summary>Submit the supplied options exactly once, including any native extension chain.</summary>
     public static Task<WgpuHandle<WGPUAdapter>> RequestAdapterAsync(
         WgpuHandle<WGPUInstance> instance,
         in WGPURequestAdapterOptions options,

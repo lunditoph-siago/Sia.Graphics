@@ -2,7 +2,6 @@ using Sia.Shader.Layout;
 
 namespace Sia.Shader.Artifacts;
 
-/// <summary>One target and stage. Bindings are ordered by logical slot, independently of native indices.</summary>
 public sealed class ShaderArtifact
 {
     public ShaderTarget Target { get; }

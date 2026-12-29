@@ -53,7 +53,6 @@ public static unsafe partial class Dx12
         return ComPtr<ID3D12Resource>.Attach((ID3D12Resource*)resource);
     }
 
-    /// <summary>Release all references to the previous buffers before resizing.</summary>
     public static void ResizeBuffers(
         ComPtr<IDXGISwapChain3> swapChain,
         uint width,
@@ -66,7 +65,6 @@ public static unsafe partial class Dx12
         Check(chain.Pointer->ResizeBuffers(count, width, height, format, flags));
     }
 
-    /// <summary>Returns the DXGI status including occlusion and nonblocking retry results.</summary>
     public static int Present(ComPtr<IDXGISwapChain3> swapChain, uint syncInterval = 1, uint flags = 0)
     {
         using var chain = swapChain.Borrow();

@@ -60,7 +60,6 @@ internal static class Program
         }
     }
 
-    // GLFW dispatch and native presentation stay on the main thread.
     private static FrameStatus DrawWindow(GlfwWindow window, ISurface surface, bool reactive, ref int retries)
     {
         var chain = surface.CreateSwapChain();

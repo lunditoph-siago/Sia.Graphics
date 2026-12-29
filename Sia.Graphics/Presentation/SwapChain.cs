@@ -1,6 +1,5 @@
 namespace Sia.Graphics;
 
-/// <summary>One borrowed image per chain. Each acquisition gets a fresh generation in the reserved slot.</summary>
 public abstract class SwapChain : ISwapChain
 {
     private enum Lifetime { Open, Closed, Retry }
@@ -33,7 +32,6 @@ public abstract class SwapChain : ISwapChain
     protected internal bool Submitted { get; private set; }
     protected Ticket? LastSubmission { get; private set; }
 
-    /// <summary>On success bind the native image to id until ReleaseImage. Leave no binding on failure.</summary>
     protected abstract FrameStatus AcquireImage(PixelSize size, TextureId id, out PixelSize actual);
     protected abstract FrameStatus PresentCore();
     protected abstract void ReleaseImage(FrameDisposition disposition);
@@ -69,7 +67,6 @@ public abstract class SwapChain : ISwapChain
 
     protected TextureDesc Describe(PixelSize size) => new(size.Width, size.Height, 1, 1, Format, Usage);
 
-    /// <summary>Record the submission that wrote the active image before returning its ticket to the caller.</summary>
     protected internal void OnSubmitted(Ticket ticket)
     {
         if (!_active || Submitted || ticket.Device != Device.Id || ticket.Value == 0)

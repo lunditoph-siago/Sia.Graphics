@@ -13,7 +13,6 @@ public sealed partial class Dx12GraphicsDevice
     private ulong _value;
     private volatile bool _quarantined;
 
-    // The allocator, upload pages and descriptor heaps share one fence point.
     private sealed partial class Submission : IDisposable
     {
         private readonly Dx12GraphicsDevice _device;
@@ -69,10 +68,9 @@ public sealed partial class Dx12GraphicsDevice
         }
     }
 
-    // Only the serialized recording stream waits here. Ticket callbacks have
-    // separate events and cannot consume the signal that releases this slot.
     private void WaitForSlot(ulong point)
     {
+        // Ticket callbacks must not consume the signal that releases this slot.
         var signal = _capacity ??= new EventWaitHandle(false, EventResetMode.AutoReset);
         Dx12.SetEventOnCompletion(_fence, point, signal);
         do {
@@ -86,8 +84,7 @@ public sealed partial class Dx12GraphicsDevice
             Dx12.Close(commands);
             var point = checked(++_value);
             Dx12.ExecuteCommandList(_queue, commands);
-            // Execute is irreversible. EndCore must no longer treat this list as
-            // abandoned, even if enqueuing the completion signal fails.
+            // Once Execute succeeds, a failed Signal cannot undo the submission.
             _recording!.Point = point;
             _inFlight.Enqueue(_recording);
             _recording = null;
@@ -100,8 +97,7 @@ public sealed partial class Dx12GraphicsDevice
 
     protected override void EndCore(Commands commands)
     {
-        // Successful submissions transfer ownership to the queue. An abandoned or
-        // unclosable list must be destroyed before its allocator can be released.
+        // Destroy abandoned command lists before releasing their allocator.
         _recording?.Dispose();
         _recording = null;
     }
@@ -114,8 +110,7 @@ public sealed partial class Dx12GraphicsDevice
             Dx12.EnqueueSignal(_queue, _fence, point);
         }
         catch (Exception error) when (!DeviceRemoved(error)) {
-            // Signal may fail after Execute. Retry on the ordered queue and
-            // establish completion before allowing this allocator to be reused.
+            // Signal can fail after Execute. Fence the queue before reusing the allocator.
             try {
                 Dx12.EnqueueSignal(_queue, _fence, point);
                 Dx12.Wait(_fence, point);
@@ -128,10 +123,9 @@ public sealed partial class Dx12GraphicsDevice
         return ObserveAsync(point);
     }
 
-    // Keep the ticket pending so the base device retains descriptors, pipelines,
-    // buffers and frame owners. Only native removal or a real fence proves safety.
     private async Task QuarantineAsync(ulong point, Exception cause, bool signalPending)
     {
+        // Keep leases pending until the fence signals or the device is removed.
         _quarantined = true;
         var delay = 100;
         while (!NativeDeviceLost) {
@@ -174,8 +168,7 @@ public sealed partial class Dx12GraphicsDevice
             throw new DeviceLostException("D3D12 device lost while waiting for a submission.", error);
         }
         catch {
-            // If event registration failed, do not report completion and retire
-            // descriptors while the command list is still using them.
+            // Event registration can fail while descriptors are still in use.
             try {
                 Dx12.Wait(_fence, point);
             }
@@ -191,8 +184,7 @@ public sealed partial class Dx12GraphicsDevice
     private void DrainPresentation()
     {
         if (IsLost) return;
-        // Present is queued after its render ticket. Include the flip itself
-        // before releasing indirect references on resize or chain destruction.
+        // The render ticket precedes the flip. Drain both before releasing the back buffers.
         var point = checked(++_value);
         Dx12.EnqueueSignal(_queue, _fence, point);
         Dx12.Wait(_fence, point);

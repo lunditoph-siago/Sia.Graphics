@@ -1,5 +1,4 @@
 <Project>
-  <!-- Source imports take precedence over the installed workload. -->
   <PropertyGroup>
     <_SiaShaderTargetsImported>true</_SiaShaderTargetsImported>
     <_SiaShaderHost Condition="'$(DotNetHostPath)' != ''">$(DotNetHostPath)</_SiaShaderHost>
@@ -46,7 +45,6 @@
                                        @(_SiaShaderTool->'%(RootDir)%(Directory)$(_SiaShaderDxcDir)dxil.dll')"
                               Condition="'$(DesignTimeBuild)' != 'true' And $([MSBuild]::IsOSPlatform('Windows')) And $(SiaShaderTargets.ToLowerInvariant().Contains('dxil'))" />
     </ItemGroup>
-    <!-- Snapshot the evaluated sources before adding the generated catalog. -->
     <ItemGroup Condition="'@(_SiaShaderReference)' == '' And ('$(DesignTimeBuild)' != 'true' Or '$(_SiaShaderDeclarations)' != '')">
       <_SiaShaderOptions Include="-target:library;-nostdlib;-optimize+;-deterministic" />
       <_SiaShaderOptions Include="-langversion:$(LangVersion)" Condition="'$(LangVersion)' != ''" />

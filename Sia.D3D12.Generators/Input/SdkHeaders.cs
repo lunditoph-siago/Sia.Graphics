@@ -5,7 +5,6 @@ internal static class SdkHeaders
     internal static HeaderSet Parse(Selection selection, string directory, Dictionary<string, string> headers)
     {
         // Use the Windows x86 ABI so Clang keeps __stdcall distinct from cdecl.
-        // Generated pointers stay native-sized and COM slots are indices, never byte offsets.
         foreach (var name in new[] { "rpc.h", "rpcndr.h", "oaidl.h", "ocidl.h", "wtypes.h", "winapifamily.h" })
             headers.Add(Path.Combine(directory, name), "\n");
         return ClangParser.Parse(Path.Combine(directory, "Bindings.c"), k_Source,
@@ -13,8 +12,6 @@ internal static class SdkHeaders
             unit => new HeaderReader(selection, unit.Cursor).Read(), headers);
     }
 
-    // Supply the Win32 primitives needed by the SDK headers without relying on a host Windows installation.
-    // Keep GUID arguments in the AST and let the preprocessor select the C vtables.
     private const string k_Source = """
         #define CINTERFACE
         #define COM_NO_WINDOWS_H

@@ -94,8 +94,6 @@ internal static class AggregateReadPromotion
         }
     }
 
-    // The local is initialized and its address never escapes. A field write
-    // therefore updates the current SSA value without re-evaluating the RHS.
     private static SsaValue UpdateField(ControlFlowFunction graph, ControlFlowBlock block, ControlFlowInstruction site,
         SsaValue root, string name, SsaValue value)
     {

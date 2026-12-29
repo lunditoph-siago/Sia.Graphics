@@ -4,7 +4,6 @@ namespace Sia.WebGPU;
 
 public sealed partial class WgpuGraphicsDevice
 {
-    /// <summary>Select a compatible adapter and open the requested window or canvas.</summary>
     public static async Task<(WgpuGraphicsDevice Device, ISurface Surface)> CreateForSurfaceAsync(
         SurfaceSource source, CancellationToken cancellation = default)
     {
@@ -13,7 +12,6 @@ public sealed partial class WgpuGraphicsDevice
         return (device, surface!);
     }
 
-    /// <summary>Open an additional surface. Browser canvases use an ID selector such as #canvas.</summary>
     public ValueTask<ISurface> CreateSurfaceAsync(SurfaceSource source, CancellationToken cancellation = default)
     {
         ArgumentNullException.ThrowIfNull(source);

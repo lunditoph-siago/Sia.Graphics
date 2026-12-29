@@ -79,7 +79,6 @@ internal static class ClangParser
         return CXChildVisitResult.CXChildVisit_Continue;
     }
 
-    // Load native libraries for the compiler host, regardless of the application's target RID.
     private static readonly Type? s_NativeLibrary = typeof(Marshal).Assembly.GetType("System.Runtime.InteropServices.NativeLibrary");
     private static Libraries? s_Libraries;
 
@@ -90,12 +89,12 @@ internal static class ClangParser
             if (s_Libraries != null) return;
             var runtime = new Libraries(root);
             if (s_NativeLibrary == null) {
-                // Visual Studio's .NET Framework host resolves previously loaded DLLs by name.
+                // The .NET Framework host resolves preloaded DLLs by name.
                 _ = runtime._clang.Value;
                 _ = runtime._clangSharp.Value;
             }
             else {
-                // NativeLibrary is available on .NET Core, outside the netstandard2.0 API surface.
+                // NativeLibrary is absent from netstandard2.0.
                 var set = s_NativeLibrary.GetMethod("SetDllImportResolver")!;
                 var resolver = Delegate.CreateDelegate(set.GetParameters()[1].ParameterType, runtime,
                     typeof(Libraries).GetMethod(nameof(Libraries.Resolve))!);
@@ -103,7 +102,7 @@ internal static class ClangParser
                     set.Invoke(null, new object[] { interop, resolver });
                 }
                 catch (TargetInvocationException error) when (error.InnerException is InvalidOperationException) {
-                    // Another generator in the same Roslyn host already registered this shared interop assembly.
+                    // Another generator already registered the resolver for this assembly.
                 }
             }
             s_Libraries = runtime;

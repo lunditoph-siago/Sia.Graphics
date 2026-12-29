@@ -6,8 +6,6 @@ namespace Sia.Vulkan;
 
 public sealed partial class VkGraphicsDevice
 {
-    // The logical texture generation changes on each acquisition. Native views
-    // live with the actual image, including images owned by a swap chain.
     private sealed unsafe class Bindings(VkGraphicsDevice device) : IDisposable
     {
         private readonly Dictionary<VkImage, ImageBindings> _images = [];
@@ -23,7 +21,6 @@ public sealed partial class VkGraphicsDevice
         public void Write(VkCommandBuffer commands, ReadOnlySpan<VkDescriptorSet> sets,
             ReadOnlySpan<PhysicalBinding> bindings, ReadOnlySpan<BoundResource> resources)
         {
-            // Batch native updates while bounding stack usage independently of device limits.
             var capacity = Math.Min(32, resources.Length);
             var buffers = stackalloc VkDescriptorBufferInfo[capacity];
             var images = stackalloc VkDescriptorImageInfo[capacity];

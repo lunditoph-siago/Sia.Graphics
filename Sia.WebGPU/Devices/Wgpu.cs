@@ -323,7 +323,6 @@ public static partial class Wgpu
         }
     }
 
-    // Cancellation stops the caller's wait. Native callbacks still transfer ownership.
     private static Task<T> AwaitRequestAsync<T>(Task<T> nativeTask, CancellationToken cancellationToken, Action<T> release)
         => cancellationToken.CanBeCanceled ? WaitAsync(nativeTask, cancellationToken, release) : nativeTask;
 
@@ -333,6 +332,7 @@ public static partial class Wgpu
             return await nativeTask.WaitAsync(cancellationToken).ConfigureAwait(OperatingSystem.IsBrowser());
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+            // Cancellation stops the wait, but the callback can still return an owned handle.
             _ = ReleaseWhenCompletedAsync(nativeTask, release);
             throw;
         }

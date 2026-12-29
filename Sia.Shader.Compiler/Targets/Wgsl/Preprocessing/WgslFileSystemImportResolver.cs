@@ -51,22 +51,18 @@ internal sealed class WgslFileSystemImportResolver
 
     private string GetImporterDirectory(string importerName)
     {
-        // If the importer name is the entry path, use that
         if (importerName == "main")
             return Path.GetDirectoryName(_entryPath) ?? _rootDir;
 
-        // If importer name is a known file path, use its directory
         if (File.Exists(importerName))
             return Path.GetDirectoryName(Path.GetFullPath(importerName)) ?? _rootDir;
 
-        // Look up in module registry for the file path
         _moduleRegistry ??= BuildModuleRegistry();
         foreach (var (name, path) in _moduleRegistry) {
             if (name == importerName)
                 return Path.GetDirectoryName(path) ?? _rootDir;
         }
 
-        // Fallback: use root directory
         return _rootDir;
     }
 
@@ -82,12 +78,12 @@ internal sealed class WgslFileSystemImportResolver
                         registry[directives.ImportPath] = wgslFile;
                 }
                 catch {
-                    // Skip files that can't be read
+                    // One unreadable file must not hide the other modules.
                 }
             }
         }
         catch {
-            // Directory scan failed — empty registry
+            // Keep modules found before directory enumeration failed.
         }
         return registry;
     }

@@ -52,8 +52,7 @@ internal sealed class HeaderInputs
             .AppendLine("#endif");
         return source.Replace("#include \"vk_platform.h\"", Require("vk_platform.h")).ToString();
 
-        // Khronos generates a guard for each feature. Isolate those blocks before Clang
-        // runs so unrelated extensions do not require platform SDKs or codec headers.
+        // Isolate feature guards so unrelated extensions need no platform SDK or codec headers.
         void AppendSection(string header, string name)
         {
             const string marker = " is a preprocessor guard.";

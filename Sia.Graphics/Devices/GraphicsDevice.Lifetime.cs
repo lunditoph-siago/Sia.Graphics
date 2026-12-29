@@ -2,10 +2,8 @@ namespace Sia.Graphics;
 
 public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 {
-    // One ordered queue. Releases run on the device's serialized caller, never on a driver callback.
     private readonly Queue<(ulong Submission, Action Release)> _retired = [];
 
-    // A failed ticket can report its error to the caller without proving safe retirement.
     private bool NeedsRetention(ulong submission)
         => (_needsCompletion && submission == _submitted)
             || (_pending.TryGetValue(submission, out var completion) && !completion.IsCompletedSuccessfully);
@@ -20,6 +18,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     private void Collect()
     {
         while (_retired.TryPeek(out var item)) {
+            // A failed ticket does not prove the GPU has finished using the resource.
             if (NeedsRetention(item.Submission)) break;
             _retired.Dequeue().Release();
         }

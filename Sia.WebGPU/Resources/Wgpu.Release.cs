@@ -10,7 +10,6 @@ public static unsafe partial class Wgpu
         return result;
     }
 
-    /// <summary>Acquire an independent reference. The caller must release it.</summary>
     public static WgpuHandle<T> Retain<T>(WgpuHandle<T> handle)
         where T : unmanaged, IWgpuReference<T>
     {

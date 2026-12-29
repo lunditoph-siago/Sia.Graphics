@@ -15,7 +15,7 @@ public static partial class RenderGraphCompiler
         HashSet<int>?[]? orderOnly, bool scheduled = true)
     {
         var livePasses = FindLivePasses(definition, dependencies);
-        // History only adds edges from earlier to later passes in this order.
+        // History adds only forward edges in this order.
         var executionOrder = topologicalOrder.Where(index => livePasses[index]).ToArray();
         var executionIndices = new int[definition.PassCount];
         Array.Fill(executionIndices, -1);
@@ -183,7 +183,7 @@ public static partial class RenderGraphCompiler
             var passIndex = executionOrder[executionIndex];
             var pass = definition.Passes[passIndex];
             var sources = dependencies[passIndex];
-            // A write must follow surviving readers, but it does not consume their outputs.
+            // Preserve ordering with surviving readers without keeping dead readers alive.
             if (orderOnly?[passIndex] is { Count: > 0 } readers) {
                 sources = [.. sources];
                 foreach (var reader in readers) {

@@ -6,9 +6,6 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Sia.Shader.Compiler.Tool;
 
-// A successful projection identifies the bodies that can be ignored on the next
-// build. Keep declarations from every file, including overloads the binder did
-// not choose, since a signature change can affect an unchanged call site.
 internal sealed record InlineInputs(string Key, InlineInputs.Source[] Sources)
 {
     internal sealed record Source(string Text, string Declarations, int[] Ignored);
@@ -41,6 +38,7 @@ internal sealed record InlineInputs(string Key, InlineInputs.Source[] Sources)
     internal static Source Capture(string text, SyntaxTree tree, HashSet<MemberDeclarationSyntax> members)
     {
         var bodies = Bodies(tree);
+        // Keep all signatures because an unused overload can change resolution at a shader call site.
         var ignored = bodies.Index().Where(pair => Ignore(pair.Item.Member))
             .Select(pair => pair.Index).ToArray();
         return new(Hash(text), Declarations(text, bodies, ignored), ignored);
@@ -55,11 +53,10 @@ internal sealed record InlineInputs(string Key, InlineInputs.Source[] Sources)
         => previous.Ignored.Length != 0 && !tree.GetRoot().ContainsDiagnostics
             && previous.Declarations == Declarations(text, Bodies(tree), previous.Ignored);
 
-    // Ordinals refer to outer declarations only. A local function or lambda
-    // inside a host method must never shift the numbering of a shader method.
     private static List<(MemberDeclarationSyntax Member, SyntaxNode Body)> Bodies(SyntaxTree tree)
     {
         var bodies = new List<(MemberDeclarationSyntax, SyntaxNode)>();
+        // Nested functions must not shift the ordinals of later shader methods.
         foreach (var node in tree.GetRoot().DescendantNodes(static n =>
             n is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax)) {
             if (node is BaseMethodDeclarationSyntax method)

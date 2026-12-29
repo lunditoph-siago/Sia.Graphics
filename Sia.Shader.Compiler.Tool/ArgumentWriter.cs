@@ -98,7 +98,6 @@ internal static class ArgumentWriter
                 case BindingKind.Texture2D:
                     Argument("TextureView<TextureId>", resource.Name, "RenderGraphTextureKey", $"context.GetTexture({field})");
                     bindings.AppendLine($"        sink.Texture({slot}, {field}, global::Sia.Graphics.Access.Read);");
-                    // Resolve uses GetTexture's single-mip, single-layer default view.
                     declarations.AppendLine($"        pass.Read({field}, global::Sia.RenderGraph.RenderGraphTextureUsage.TextureBinding, new(0, 1, 0, 1));");
                     break;
                 case BindingKind.Sampler:

@@ -2,7 +2,6 @@ using Sia.RenderGraph;
 
 namespace Sia.Graphics.Reactive;
 
-/// <summary>Owns graph-local resources. The device and imported resources are borrowed.</summary>
 public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
 {
     private readonly Dictionary<RenderGraphBufferKey, Entry<IBufferOwner>> _buffersIn = [];
@@ -35,20 +34,12 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
         _device = device;
     }
 
-    /// <summary>
-    /// Multiple keys can share reads or disjoint ranges. Use one key for overlapping writes
-    /// and their readers. Exporting a buffer reads its full range.
-    /// </summary>
     public RenderGraphRegistration BindImportedBuffer(RenderGraphBufferKey key, IBufferOwner buffer)
     {
         Validate(key);
         return Bind(_buffersIn, key, buffer);
     }
 
-    /// <summary>
-    /// Multiple keys can share reads or disjoint subresources. Use one key for overlapping
-    /// writes and their readers. Exporting a texture reads every mip and layer.
-    /// </summary>
     public RenderGraphRegistration BindImportedTexture(RenderGraphTextureKey key, ITextureOwner texture)
     {
         Validate(key);

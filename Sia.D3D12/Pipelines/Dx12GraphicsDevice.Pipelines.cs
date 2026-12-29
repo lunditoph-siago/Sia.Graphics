@@ -66,8 +66,6 @@ public sealed partial class Dx12GraphicsDevice
             }
         }
 
-        // One table per shader-visible heap. Each range maps its logical slot
-        // to an explicit register and space, independent of binding order.
         private static unsafe ComPtr<ID3D12RootSignature> CreateSignature(ComPtr<ID3D12Device> device,
             ReadOnlySpan<PhysicalBinding> bindings, int views, int samplers, bool render)
         {

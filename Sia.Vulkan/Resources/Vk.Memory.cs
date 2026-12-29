@@ -42,10 +42,6 @@ public static unsafe partial class Vk
     public static void FreeMemory(VkDevice device, VkDeviceMemory memory)
         => VkUnsafe.vkFreeMemory(device, memory, null);
 
-    /// <summary>
-    /// Maps count elements at a byte offset. The span expires on unmap.
-    /// For non-coherent memory, flush or invalidate atom-aligned ranges as appropriate.
-    /// </summary>
     public static Span<T> MapMemory<T>(VkDevice device, VkDeviceMemory memory, int count, ulong offset = 0)
         where T : unmanaged
     {

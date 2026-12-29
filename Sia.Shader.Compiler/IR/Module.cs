@@ -50,6 +50,21 @@ public sealed record FunctionArgument(string Name, ShaderType Type, IoBinding? B
 
 public sealed class ShaderFunction(string name)
 {
+    internal ShaderFunction(ShaderFunction source, Block body) : this(source.Name)
+    {
+        Arguments.AddRange(source.Arguments);
+        ReturnType = source.ReturnType;
+        ReturnBinding = source.ReturnBinding;
+        Stage = source.Stage;
+        TaskPayload = source.TaskPayload;
+        MeshOutput = source.MeshOutput;
+        WorkgroupSize = [.. source.WorkgroupSize];
+        Body = body;
+        EarlyDepthTest = source.EarlyDepthTest;
+        ConservativeDepth = source.ConservativeDepth;
+        DiagnosticFilters.AddRange(source.DiagnosticFilters);
+    }
+
     public string Name { get; set; } = name;
     public List<FunctionArgument> Arguments { get; } = [];
     public ShaderType ReturnType { get; set; } = new ShaderType.Void();

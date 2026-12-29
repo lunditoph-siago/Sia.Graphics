@@ -22,7 +22,7 @@ public sealed class ShaderCompiler
 
     public ComputeShaderCompilation CompileCompute(ShaderCompilationRequest request)
     {
-        var module = Prepare(request, null, out var kernel, out var layout);
+        var (module, kernel, layout) = Prepare(request);
         if (kernel.Stage != ShaderStage.Compute)
             throw new ArgumentException("Expected a compute entry point.", nameof(request));
         return new(StructuredModuleLowering.Run(module), request.Target, kernel, layout);
@@ -37,14 +37,14 @@ public sealed class ShaderCompiler
     public TArtifact Compile<TPrepared, TArtifact>(ShaderCompilationRequest request, IShaderBackend<TPrepared, TArtifact> backend)
     {
         ArgumentNullException.ThrowIfNull(backend);
-        var module = Prepare(request);
+        var module = Prepare(request).Module;
         return RuntimeShaderLowering.TryPrepareDirectOutput(module)
             ? ShaderOutputPipeline.WriteCanonical(module, request.Target, backend)
             : ShaderOutputPipeline.Write(StructuredModuleLowering.Run(module), request.Target, backend);
     }
 
     public Module CompileModule(ShaderCompilationRequest request)
-        => StructuredModuleLowering.Run(Prepare(request));
+        => StructuredModuleLowering.Run(Prepare(request).Module);
 
     public Module CompileModule(ShaderCompilationRequest request, ShaderKernel kernel)
         => CompileModule(request, kernel, out _);
@@ -56,18 +56,18 @@ public sealed class ShaderCompiler
         ArgumentNullException.ThrowIfNull(kernel);
         if (kernel.MetadataToken != request.MetadataToken)
             throw new ArgumentException("Kernel token does not match the compilation request.", nameof(kernel));
-        return StructuredModuleLowering.Run(Prepare(request, kernel, out _, out layout, session));
+        (var module, _, layout) = Prepare(request, kernel, session);
+        return StructuredModuleLowering.Run(module);
     }
 
-    private static CanonicalModule Prepare(ShaderCompilationRequest request, ShaderKernel? kernel = null)
-        => Prepare(request, kernel, out _, out _);
-
-    private static CanonicalModule Prepare(ShaderCompilationRequest request, ShaderKernel? kernel,
-        out ShaderKernel resolved, out KernelAbiLayout layout, CompilationSession? session = null)
+    private static (CanonicalModule Module, ShaderKernel Kernel, KernelAbiLayout Layout) Prepare(
+        ShaderCompilationRequest request, ShaderKernel? kernel = null, CompilationSession? session = null)
     {
-        (resolved, layout) = Resolve(request, kernel);
-        if (session != null) return session.Prepare(resolved, layout);
-        return RuntimeShaderLowering.Prepare(request.AssemblyImage, request.IntrinsicImage, resolved, layout);
+        var (resolved, layout) = Resolve(request, kernel);
+        var module = session is null
+            ? RuntimeShaderLowering.Prepare(request.AssemblyImage, request.IntrinsicImage, resolved, layout)
+            : session.Prepare(resolved, layout);
+        return (module, resolved, layout);
     }
 
     private static (ShaderKernel, KernelAbiLayout) Resolve(ShaderCompilationRequest request, ShaderKernel? kernel)

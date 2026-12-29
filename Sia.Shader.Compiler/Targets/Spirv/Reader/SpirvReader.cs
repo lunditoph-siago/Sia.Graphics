@@ -575,7 +575,8 @@ public static partial class SpirvReader
                 if (options.AdjustCoordinateSpace)
                     foreach (var output in outputs.Where(o => o.Member.Binding?.Builtin == "position")) {
                         var y = Index(output.Place, Expression.U32(1));
-                        function.Body.Statements.Add(new Statement.Store(y, new Expression.Unary("-", new Expression.Load(y), ValueTypeOf(y.Type))));
+                        var value = new Expression.Load(y);
+                        function.Body.Statements.Add(new Statement.Store(y, new Expression.Unary("-", value, value.Type)));
                     }
                 if (outputs.Count != 0) {
                     var result = new ShaderType.Structure("Output_" + entry.Id, outputs.Select(o => o.Member).ToArray());
@@ -585,8 +586,6 @@ public static partial class SpirvReader
                 _module.Functions.Add(function);
             }
         }
-
-        private static ShaderType ValueTypeOf(ShaderType type) => type is ShaderType.Pointer pointer ? pointer.Base : type;
     }
 }
 

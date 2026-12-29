@@ -139,22 +139,17 @@ internal sealed class CilStackAnalyzer(
     private MethodSignature<SignatureType> GetMethodSignature(int token)
     {
         var handle = MetadataTokens.EntityHandle(token);
+        if (handle.Kind == HandleKind.MethodSpecification) {
+            var specification = reader.GetMethodSpecification((MethodSpecificationHandle)handle);
+            return GetMethodSignature(MetadataTokens.GetToken(specification.Method));
+        }
         return handle.Kind switch {
             HandleKind.MethodDefinition => reader.GetMethodDefinition((MethodDefinitionHandle)handle)
                 .DecodeSignature(SignatureTypeProvider.Instance, genericContext: null),
             HandleKind.MemberReference => reader.GetMemberReference((MemberReferenceHandle)handle)
                 .DecodeMethodSignature(SignatureTypeProvider.Instance, genericContext: null),
-            HandleKind.MethodSpecification => GetMethodSpecificationSignature(
-                reader.GetMethodSpecification((MethodSpecificationHandle)handle)),
             _ => throw new InvalidDataException($"Token 0x{token:x8} is not a method.")
         };
-    }
-
-    private MethodSignature<SignatureType> GetMethodSpecificationSignature(
-        MethodSpecification specification)
-    {
-        var token = MetadataTokens.GetToken(specification.Method);
-        return GetMethodSignature(token);
     }
 
     private MethodSignature<SignatureType> GetStandaloneMethodSignature(int token)

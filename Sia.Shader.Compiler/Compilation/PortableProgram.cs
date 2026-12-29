@@ -44,31 +44,15 @@ public sealed class PortableProgram
             ArgumentNullException.ThrowIfNull(backend);
             // An external backend can mutate the IR. Keep it separate from the linked stage and its cached graphs.
             var source = _canonical.Value;
-            var input = source.Declarations.WithFunctions(source.Declarations.Functions.Select(CopyFunction));
+            var input = source.Declarations.WithFunctions([]);
             var graphs = new Dictionary<string, ControlFlowFunction>(source.Functions.Count, StringComparer.Ordinal);
-            foreach (var function in input.Functions) {
+            foreach (var function in source.Declarations.Functions) {
+                var copy = new ShaderFunction(function, CopyBlock(function.Body));
+                input.Functions.Add(copy);
                 if (source.Functions.TryGetValue(function.Name, out var graph))
-                    graphs.Add(function.Name, graph.Copy(function));
+                    graphs.Add(function.Name, graph.Copy(copy));
             }
             return ShaderOutputPipeline.WriteCanonical(source with { Declarations = input, Functions = graphs }, target, backend);
-        }
-
-        private static ShaderFunction CopyFunction(ShaderFunction source)
-        {
-            var copy = new ShaderFunction(source.Name) {
-                Stage = source.Stage,
-                ReturnType = source.ReturnType,
-                ReturnBinding = source.ReturnBinding,
-                TaskPayload = source.TaskPayload,
-                MeshOutput = source.MeshOutput,
-                WorkgroupSize = [.. source.WorkgroupSize],
-                EarlyDepthTest = source.EarlyDepthTest,
-                ConservativeDepth = source.ConservativeDepth,
-                Body = CopyBlock(source.Body)
-            };
-            copy.Arguments.AddRange(source.Arguments);
-            copy.DiagnosticFilters.AddRange(source.DiagnosticFilters);
-            return copy;
         }
 
         private static Block CopyBlock(Block source)

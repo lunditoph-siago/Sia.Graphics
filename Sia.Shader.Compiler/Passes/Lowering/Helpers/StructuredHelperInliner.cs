@@ -35,13 +35,8 @@ internal sealed class StructuredHelperInliner
         var output = module.WithFunctions([]);
         foreach (var f in module.Functions.Where(f => !pass._helpers.ContainsKey(f.Name))) {
             if (rewriteFunctions is not null && !rewriteFunctions.Contains(f.Name)) { output.Functions.Add(f); continue; }
-            var copy = new ShaderFunction(f.Name) {
-                Stage = f.Stage, ReturnType = f.ReturnType, ReturnBinding = f.ReturnBinding,
-                TaskPayload = f.TaskPayload, MeshOutput = f.MeshOutput,
-                WorkgroupSize = f.WorkgroupSize.ToArray(), EarlyDepthTest = f.EarlyDepthTest, ConservativeDepth = f.ConservativeDepth,
-                Body = pass.Body(f.Body, new(false, f.DiagnosticFilters, module.DiagnosticFilters))
-            };
-            copy.Arguments.AddRange(f.Arguments); copy.DiagnosticFilters.AddRange(f.DiagnosticFilters); output.Functions.Add(copy);
+            var body = pass.Body(f.Body, new(false, f.DiagnosticFilters, module.DiagnosticFilters));
+            output.Functions.Add(new ShaderFunction(f, body));
         }
         return output;
     }

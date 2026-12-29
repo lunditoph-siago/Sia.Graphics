@@ -28,24 +28,26 @@ public readonly struct WgpuRenderGraphPassContext
 
     public WgpuHandle<WGPUBuffer> GetBuffer(RenderGraphBufferHandle buffer)
     {
-        if (!ContainsBuffer(buffer)) {
-            throw new ArgumentException(
-                $"Pass '{Pass.Name}' did not declare access to the buffer.",
-                nameof(buffer));
+        var execution = Execution;
+        var pass = execution.Pass!;
+        var accesses = pass.Buffers;
+        for (var index = 0; index < accesses.Count; index++) {
+            if (accesses[index].Buffer == buffer)
+                return execution._buffers[buffer];
         }
-
-        return Execution._buffers[buffer];
+        throw new ArgumentException($"Pass '{pass.Name}' did not declare access to the buffer.", nameof(buffer));
     }
 
     public WgpuHandle<WGPUTexture> GetTexture(RenderGraphTextureHandle texture)
     {
-        if (!ContainsTexture(texture)) {
-            throw new ArgumentException(
-                $"Pass '{Pass.Name}' did not declare access to the texture.",
-                nameof(texture));
+        var execution = Execution;
+        var pass = execution.Pass!;
+        var accesses = pass.Textures;
+        for (var index = 0; index < accesses.Count; index++) {
+            if (accesses[index].Texture == texture)
+                return execution._textures[texture];
         }
-
-        return Execution._textures[texture];
+        throw new ArgumentException($"Pass '{pass.Name}' did not declare access to the texture.", nameof(texture));
     }
 
     public WgpuHandle<WGPUTextureView> GetTextureView(
@@ -72,34 +74,14 @@ public readonly struct WgpuRenderGraphPassContext
         return GetTextureView(texture, found.Subresources, cacheable);
     }
 
-    private bool ContainsBuffer(RenderGraphBufferHandle buffer)
-    {
-        var accesses = Pass.Buffers;
-        for (var index = 0; index < accesses.Count; index++) {
-            if (accesses[index].Buffer == buffer) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private bool ContainsTexture(RenderGraphTextureHandle texture)
-    {
-        var accesses = Pass.Textures;
-        for (var index = 0; index < accesses.Count; index++) {
-            if (accesses[index].Texture == texture) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     public WgpuHandle<WGPUTextureView> GetTextureView(
         RenderGraphTextureHandle texture,
         RenderGraphTextureSubresourceRange subresources,
         bool cacheable = true)
     {
-        var resource = Plan.Graph.GetTexture(texture);
+        var execution = Execution;
+        var plan = execution.Plan!;
+        var resource = plan.Graph.GetTexture(texture);
         var normalized = subresources.Normalize(resource.Descriptor);
         if (!DeclaresView(texture, normalized, resource.Descriptor.Format)) {
             throw new ArgumentException(
@@ -107,37 +89,46 @@ public readonly struct WgpuRenderGraphPassContext
                 nameof(subresources));
         }
 
-        var textureHandle = Execution._textures[texture];
-        var texturePlan = FindTexturePlan(texture);
-        var descriptor = WGPUTextureViewDescriptor.Default;
-        descriptor.Format = texturePlan.Format;
-        descriptor.Dimension = GetViewDimension(
-            resource.Descriptor.Dimension,
-            normalized.ArrayLayerCount);
-        descriptor.BaseMipLevel = normalized.BaseMipLevel;
-        descriptor.MipLevelCount = normalized.MipLevelCount;
-        descriptor.BaseArrayLayer = resource.Descriptor.Dimension ==
-            RenderGraphTextureDimension.D3
-                ? 0
-                : normalized.BaseArrayLayer;
-        descriptor.ArrayLayerCount = resource.Descriptor.Dimension ==
-            RenderGraphTextureDimension.D3
-                ? 1
-                : normalized.ArrayLayerCount;
-        descriptor.Aspect = Lower(normalized.Aspect);
-        descriptor.Usage = WGPUTextureUsage.None;
+        var textureHandle = execution._textures[texture];
+        var descriptor = CreateViewDescriptor(plan.Textures[texture.Index], normalized);
+        if (cacheable)
+            return execution.ViewCache!.GetOrCreate(textureHandle, in descriptor);
 
-        if (!cacheable) {
-            var view = Wgpu.CreateTextureView(textureHandle, in descriptor);
-            if (view.IsNull) {
-                throw new InvalidOperationException(
-                    $"WebGPU could not create a view for texture '{resource.Descriptor.Name}'.");
-            }
-            Execution._transientViews.Add(view);
-            return view;
+        var view = Wgpu.CreateTextureView(textureHandle, in descriptor);
+        if (view.IsNull) {
+            throw new InvalidOperationException(
+                $"WebGPU could not create a view for texture '{resource.Descriptor.Name}'.");
         }
+        execution._transientViews.Add(view);
+        return view;
+    }
 
-        return Execution.ViewCache!.GetOrCreate(textureHandle, in descriptor);
+    private static WGPUTextureViewDescriptor CreateViewDescriptor(
+        in WgpuRenderGraphTexturePlan plan, RenderGraphTextureSubresourceRange range)
+    {
+        var dimension = plan.Resource.Descriptor.Dimension;
+        var aspect = range.Aspect;
+        var descriptor = WGPUTextureViewDescriptor.Default;
+        descriptor.Format = plan.Format;
+        descriptor.Dimension = dimension switch {
+            RenderGraphTextureDimension.D1 => WGPUTextureViewDimension._1D,
+            RenderGraphTextureDimension.D2 when range.ArrayLayerCount > 1 => WGPUTextureViewDimension._2DArray,
+            RenderGraphTextureDimension.D2 => WGPUTextureViewDimension._2D,
+            RenderGraphTextureDimension.D3 => WGPUTextureViewDimension._3D,
+            _ => throw new ArgumentOutOfRangeException(nameof(dimension))
+        };
+        descriptor.BaseMipLevel = range.BaseMipLevel;
+        descriptor.MipLevelCount = range.MipLevelCount;
+        descriptor.BaseArrayLayer = dimension == RenderGraphTextureDimension.D3 ? 0 : range.BaseArrayLayer;
+        descriptor.ArrayLayerCount = dimension == RenderGraphTextureDimension.D3 ? 1 : range.ArrayLayerCount;
+        descriptor.Aspect = aspect switch {
+            RenderGraphTextureAspect.All => WGPUTextureAspect.All,
+            RenderGraphTextureAspect.DepthOnly => WGPUTextureAspect.DepthOnly,
+            RenderGraphTextureAspect.StencilOnly => WGPUTextureAspect.StencilOnly,
+            _ => throw new ArgumentOutOfRangeException(nameof(aspect))
+        };
+        descriptor.Usage = WGPUTextureUsage.None;
+        return descriptor;
     }
 
     public WgpuHandle<WGPURenderPassEncoder> GetOrBeginRenderPass(
@@ -308,36 +299,4 @@ public readonly struct WgpuRenderGraphPassContext
         }
         return false;
     }
-
-    private WgpuRenderGraphTexturePlan FindTexturePlan(RenderGraphTextureHandle texture)
-    {
-        var textures = Plan.Textures;
-        for (var index = 0; index < textures.Count; index++) {
-            if (textures[index].Resource.Handle == texture) {
-                return textures[index];
-            }
-        }
-        throw new ArgumentException(
-            "Render graph texture is not part of the current plan.", nameof(texture));
-    }
-
-    private static WGPUTextureViewDimension GetViewDimension(
-        RenderGraphTextureDimension dimension,
-        uint arrayLayerCount) =>
-        dimension switch {
-            RenderGraphTextureDimension.D1 => WGPUTextureViewDimension._1D,
-            RenderGraphTextureDimension.D2 when arrayLayerCount > 1 =>
-                WGPUTextureViewDimension._2DArray,
-            RenderGraphTextureDimension.D2 => WGPUTextureViewDimension._2D,
-            RenderGraphTextureDimension.D3 => WGPUTextureViewDimension._3D,
-            _ => throw new ArgumentOutOfRangeException(nameof(dimension))
-        };
-
-    private static WGPUTextureAspect Lower(RenderGraphTextureAspect aspect) =>
-        aspect switch {
-            RenderGraphTextureAspect.All => WGPUTextureAspect.All,
-            RenderGraphTextureAspect.DepthOnly => WGPUTextureAspect.DepthOnly,
-            RenderGraphTextureAspect.StencilOnly => WGPUTextureAspect.StencilOnly,
-            _ => throw new ArgumentOutOfRangeException(nameof(aspect))
-        };
 }

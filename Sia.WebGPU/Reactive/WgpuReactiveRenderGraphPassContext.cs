@@ -47,8 +47,13 @@ public readonly struct WgpuReactiveRenderGraphPassContext
 
     public WgpuHandle<WGPUCommandEncoder> CommandEncoder => _context.CommandEncoder;
 
-    public WgpuHandle<WGPUBuffer> GetBuffer(RenderGraphBufferKey key) =>
-        _context.GetBuffer(GetBufferHandle(key));
+    public WgpuHandle<WGPUBuffer> GetBuffer(RenderGraphBufferKey key)
+    {
+        _ = _context.Execution;
+        if (!_buffers.TryGetValue(key, out var handle))
+            throw new KeyNotFoundException($"Render graph buffer '{key}' is not registered.");
+        return _context.GetBuffer(handle);
+    }
 
     public WgpuHandle<WGPUTexture> GetTexture(RenderGraphTextureKey key) =>
         _context.GetTexture(GetTextureHandle(key));
@@ -130,14 +135,6 @@ public readonly struct WgpuReactiveRenderGraphPassContext
 
     public WgpuHandle<WGPUComputePassEncoder> GetOrBeginComputePass() =>
         _context.GetOrBeginComputePass();
-
-    private RenderGraphBufferHandle GetBufferHandle(RenderGraphBufferKey key)
-    {
-        _ = _context.Execution;
-        return _buffers.TryGetValue(key, out var handle)
-            ? handle
-            : throw new KeyNotFoundException($"Render graph buffer '{key}' is not registered.");
-    }
 
     private RenderGraphTextureHandle GetTextureHandle(RenderGraphTextureKey key)
     {

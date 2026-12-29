@@ -17,17 +17,9 @@ internal static class WgslLetPromotion
 
     public static Module Run(Module input)
     {
-        var output = new Module { VulkanMemoryModel = input.VulkanMemoryModel, WorkgroupInitializationRequired = input.WorkgroupInitializationRequired };
-        output.Structures.AddRange(input.Structures); output.Globals.AddRange(input.Globals); output.Constants.AddRange(input.Constants);
-        output.Enables.UnionWith(input.Enables); output.DiagnosticFilters.AddRange(input.DiagnosticFilters);
-        foreach (var function in input.Functions) {
-            var copy = new ShaderFunction(function.Name) {
-                Stage = function.Stage, ReturnType = function.ReturnType, ReturnBinding = function.ReturnBinding,
-                WorkgroupSize = function.WorkgroupSize.ToArray(), TaskPayload = function.TaskPayload, MeshOutput = function.MeshOutput,
-                EarlyDepthTest = function.EarlyDepthTest, ConservativeDepth = function.ConservativeDepth, Body = Body(function, input)
-            };
-            copy.Arguments.AddRange(function.Arguments); copy.DiagnosticFilters.AddRange(function.DiagnosticFilters); output.Functions.Add(copy);
-        }
+        var output = input.WithFunctions([]);
+        foreach (var function in input.Functions)
+            output.Functions.Add(new ShaderFunction(function, Body(function, input)));
         return output;
     }
 

@@ -197,25 +197,32 @@ internal sealed partial class SpirvSynchronizationLowering(Module input)
             }) Names(child);
         }
     }
-    public static Module Run(Module module, IReadOnlySet<string> functions) => new SpirvSynchronizationLowering(module).Run(functions);
-    private Module Run(IReadOnlySet<string> selected)
+
+    public static Module Run(Module module, IReadOnlySet<string> functions)
+        => new SpirvSynchronizationLowering(module).Run(functions);
+
+    private Module Run(IReadOnlySet<string> functions)
     {
-        foreach (var f in input.Functions) { foreach (var a in f.Arguments) _names.Add(a.Name); Names(f.Body); }
-        var output = new Module { VulkanMemoryModel = input.VulkanMemoryModel, WorkgroupInitializationRequired = input.WorkgroupInitializationRequired };
-        output.Structures.AddRange(input.Structures); output.Constants.AddRange(input.Constants); output.Globals.AddRange(input.Globals);
-        output.Enables.UnionWith(input.Enables); output.DiagnosticFilters.AddRange(input.DiagnosticFilters);
-        foreach (var f in input.Functions) {
-            if (!selected.Contains(f.Name)) { output.Functions.Add(f); continue; }
-            _scopes.Push(f.Arguments.ToDictionary(a => a.Name, _ => new Local(false), StringComparer.Ordinal));
-            var body = Body(f.Body); _scopes.Pop();
-            if (ReferenceEquals(body, f.Body)) { output.Functions.Add(f); continue; }
-            var copy = new ShaderFunction(f.Name) {
-                Body = body, Stage = f.Stage, ReturnType = f.ReturnType, ReturnBinding = f.ReturnBinding,
-                WorkgroupSize = f.WorkgroupSize.ToArray(), TaskPayload = f.TaskPayload, MeshOutput = f.MeshOutput,
-                EarlyDepthTest = f.EarlyDepthTest, ConservativeDepth = f.ConservativeDepth
-            };
-            copy.Arguments.AddRange(f.Arguments); copy.DiagnosticFilters.AddRange(f.DiagnosticFilters); output.Functions.Add(copy);
+        foreach (var function in input.Functions) {
+            foreach (var argument in function.Arguments)
+                _names.Add(argument.Name);
+            Names(function.Body);
         }
-        return output.Functions.Where((f, i) => !ReferenceEquals(f, input.Functions[i])).Any() ? output : input;
+
+        Module? output = null;
+        for (var index = 0; index < input.Functions.Count; index++) {
+            var function = input.Functions[index];
+            if (!functions.Contains(function.Name)) continue;
+
+            _scopes.Push(function.Arguments.ToDictionary(
+                a => a.Name, _ => new Local(false), StringComparer.Ordinal));
+            var body = Body(function.Body);
+            _scopes.Pop();
+            if (ReferenceEquals(body, function.Body)) continue;
+
+            output ??= input.WithFunctions(input.Functions);
+            output.Functions[index] = new ShaderFunction(function, body);
+        }
+        return output ?? input;
     }
 }

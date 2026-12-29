@@ -329,11 +329,9 @@ public sealed class CilFrontend
             return (KernelParameterKind.StorageBuffer, elementType, layout, null);
         }
         if (type.Name == MetadataNames.k_WorkgroupMemoryName && type.ElementType != null) {
-            return (
-                KernelParameterKind.WorkgroupMemory,
-                DecodeScalarType(reader, type.ElementType),
-                null,
-                null);
+            if (!TryDecodeScalarType(reader, type.ElementType, out var elementType))
+                throw new InvalidDataException($"Kernel parameter type '{type.ElementType.Name}' is not supported.");
+            return (KernelParameterKind.WorkgroupMemory, elementType, null, null);
         }
         if (ValueTypes.TryStruct(reader, type, out _)) {
             var (elementType, layout) = DecodeBufferElementType(reader, type, storageElement: false);
@@ -544,7 +542,7 @@ public sealed class CilFrontend
             throw new InvalidDataException(
                 $"Stage-I/O field '{typeName}.{fieldName}' must have type '{expectedType.Value}'.");
         }
-        if (kind == StageIoKind.Location && !IsLocationType(type)) {
+        if (kind == StageIoKind.Location && type is ShaderScalarType.Boolean or ShaderScalarType.Struct) {
             throw new InvalidDataException(
                 $"Stage-I/O location field '{typeName}.{fieldName}' has unsupported type '{type}'.");
         }
@@ -637,11 +635,6 @@ public sealed class CilFrontend
             $"Push-constant type '{type.Name}' is not supported; use a storage buffer for vector data.");
     }
 
-    private static ShaderScalarType DecodeScalarType(MetadataReader reader, KernelType type) =>
-        TryDecodeScalarType(reader, type, out var scalarType)
-            ? scalarType
-            : throw new InvalidDataException($"Kernel parameter type '{type.Name}' is not supported.");
-
     private static bool TryDecodeScalarType(MetadataReader reader, KernelType type, out ShaderScalarType scalarType)
     {
         if (ValueTypes.TryEnum(reader, type, out var underlying)) {
@@ -670,9 +663,6 @@ public sealed class CilFrontend
         };
         return scalarType != ShaderScalarType.Struct;
     }
-
-    private static bool IsLocationType(ShaderScalarType type) =>
-        type != ShaderScalarType.Boolean && type != ShaderScalarType.Struct;
 
     private static bool IsIntegerType(ShaderScalarType type) => type is
         ShaderScalarType.Int32 or ShaderScalarType.UInt32 or

@@ -5,7 +5,7 @@ namespace Sia.Shader.Compiler;
 public sealed class ShaderCompilationException : Exception
 {
     public ShaderCompilationException(IReadOnlyList<CompilationDiagnostic> diagnostics)
-        : base(CreateMessage(diagnostics))
+        : base(string.Join(Environment.NewLine, diagnostics.Select(static diagnostic => diagnostic.ToString())))
     {
         Diagnostics = Array.AsReadOnly(diagnostics.ToArray());
     }
@@ -17,7 +17,4 @@ public sealed class ShaderCompilationException : Exception
     }
 
     public IReadOnlyList<CompilationDiagnostic> Diagnostics { get; }
-
-    private static string CreateMessage(IReadOnlyList<CompilationDiagnostic> diagnostics) =>
-        string.Join(Environment.NewLine, diagnostics.Select(static diagnostic => diagnostic.ToString()));
 }

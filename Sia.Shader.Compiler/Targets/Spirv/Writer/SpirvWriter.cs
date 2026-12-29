@@ -12,10 +12,11 @@ public sealed record SpirvWriteOptions(bool AdjustCoordinateSpace = true, bool C
 
 public static partial class SpirvWriter
 {
-    private static SpirvBinary Emit(SpirvPhysicalLayout prepared) => new Writer(prepared.Module, prepared).Write();
-
     internal static SpirvBinary Emit(SpirvEntryPointLowering.Result prepared)
-        => Emit(prepared.PhysicalLayout);
+    {
+        var layout = prepared.PhysicalLayout;
+        return new Writer(layout.Module, layout).Write();
+    }
 
     private sealed partial class Writer(Module module, SpirvPhysicalLayout preparedLayout)
     {

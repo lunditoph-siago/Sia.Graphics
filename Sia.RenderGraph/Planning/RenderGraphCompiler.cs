@@ -26,22 +26,13 @@ public static partial class RenderGraphCompiler
         var bufferUsage = BuildBufferUsage(definition, livePasses);
         var textureUsage = BuildTextureUsage(definition, livePasses);
         ValidateImportedUsage(definition, bufferUsage, textureUsage);
+
         var bufferLifetimes = BuildBufferLifetimes(definition, executionOrder);
         var textureLifetimes = BuildTextureLifetimes(definition, executionOrder);
-        var passes = BuildCompiledPasses(
-            definition,
-            dependencies,
-            orderOnly,
-            executionOrder,
-            executionIndices);
-        var buffers = BuildCompiledBuffers(
-            definition,
-            bufferUsage,
-            bufferLifetimes);
-        var textures = BuildCompiledTextures(
-            definition,
-            textureUsage,
-            textureLifetimes);
+
+        var passes = BuildCompiledPasses(definition, dependencies, orderOnly, executionOrder, executionIndices);
+        var buffers = BuildCompiledBuffers(definition, bufferUsage, bufferLifetimes);
+        var textures = BuildCompiledTextures(definition, textureUsage, textureLifetimes);
         var passGroups = BuildPassGroups(passes, textures);
         var passStatuses = BuildPassStatuses(definition, livePasses);
 

@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace Sia.RenderGraph;
 
 [Flags]
@@ -96,6 +98,18 @@ public static class RenderGraphValidation
         }
 
         Validate(descriptor.Usage, nameof(descriptor));
+    }
+
+    private static uint GetMaximumMipLevelCount(in RenderGraphTextureDescriptor descriptor)
+    {
+        var largestDimension = descriptor.Dimension switch {
+            RenderGraphTextureDimension.D1 => descriptor.Width,
+            RenderGraphTextureDimension.D2 => Math.Max(descriptor.Width, descriptor.Height),
+            RenderGraphTextureDimension.D3 => Math.Max(
+                Math.Max(descriptor.Width, descriptor.Height), descriptor.DepthOrArrayLayers),
+            _ => throw new ArgumentOutOfRangeException(nameof(descriptor))
+        };
+        return (uint)BitOperations.Log2(largestDimension) + 1u;
     }
 
     public static void Validate(RenderGraphBufferUsage usage, string parameterName)
@@ -235,28 +249,4 @@ public static class RenderGraphValidation
                 available & RenderGraphFormatAspects.Stencil,
             _ => RenderGraphFormatAspects.None
         };
-
-    private static uint GetMaximumMipLevelCount(
-        RenderGraphTextureDescriptor descriptor)
-    {
-        var largestDimension = descriptor.Dimension switch {
-            RenderGraphTextureDimension.D1 => descriptor.Width,
-            RenderGraphTextureDimension.D2 => Math.Max(
-                descriptor.Width,
-                descriptor.Height),
-            RenderGraphTextureDimension.D3 => Math.Max(
-                Math.Max(descriptor.Width, descriptor.Height),
-                descriptor.DepthOrArrayLayers),
-            _ => throw new ArgumentOutOfRangeException(nameof(descriptor))
-        };
-
-        var count = 0u;
-        do {
-            count++;
-            largestDimension >>= 1;
-        }
-        while (largestDimension != 0);
-
-        return count;
-    }
 }

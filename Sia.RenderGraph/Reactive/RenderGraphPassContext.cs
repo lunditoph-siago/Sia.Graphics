@@ -53,7 +53,10 @@ public readonly ref struct RenderGraphPassContext
             RenderGraphCompiler.BufferHistory.AddInitializedBufferRange(initialized, new(to.First, to.Length));
     }
 
-    /// <summary>Storage writes preserve existing initialization but do not establish new coverage.</summary>
+    /// <summary>
+    /// Storage writes may be partial. For a new graph-owned output, use the fullyWritten
+    /// overload or initialize the required range with Copy before reading or exporting it.
+    /// </summary>
     public void Dispatch<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Grid groups)
         where TArgs : struct, IBindings<BufferId, TextureId>
         => Dispatch(pipeline, in args, groups, []);
@@ -71,6 +74,9 @@ public readonly ref struct RenderGraphPassContext
         if (groups.X != 0 && groups.Y != 0 && groups.Z != 0) _bindings.CommitWrites();
     }
 
+    /// <summary>
+    /// The indirect grid may be empty. Initialize storage separately before reading or exporting it.
+    /// </summary>
     public void DispatchIndirect<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Slice<BufferId, uint> groups)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
@@ -81,6 +87,10 @@ public readonly ref struct RenderGraphPassContext
         // of a previously unwritten range for a subsequent read.
     }
 
+    /// <summary>
+    /// The store operation updates the attachment. A draw can leave storage unwritten even with
+    /// nonzero vertex and instance counts. Initialize storage with Copy or a full dispatch first.
+    /// </summary>
     public void Draw<TArgs>(in RenderTarget target, RenderPipeline<TArgs> pipeline, in TArgs args, DrawRange draw)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {

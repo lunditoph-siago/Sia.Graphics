@@ -6,6 +6,10 @@ namespace Sia.Graphics.Reactive;
 
 public static partial class RenderGraphHooks
 {
+    /// <summary>
+    /// Schedule a draw to the color attachment. Initialize graph-owned storage outputs with
+    /// a copy or a compute pass declaring fullyWritten before relying on their contents.
+    /// </summary>
     public static void UseRenderPass<TArgs, TBindings>(this ref Hooks hooks,
         RenderGraphRegistry graph, RenderGraphPassKey key, in RenderProgram<TArgs> program,
         in TBindings args, RenderGraphTextureKey color, DrawRange draw, LoadOp load = LoadOp.Clear,

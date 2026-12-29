@@ -18,9 +18,15 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             : (rented = ArrayPool<BindingUse>.Shared.Rent(bindings.Length)).AsSpan(0, bindings.Length);
         try {
             uses.Clear();
-            var sink = new BindingValidator(this, bindings, uses, expected, target, resources, batch, indirect);
+            // A handwritten visitor may copy or replace the sink. Keep the visit state here.
+            BindingState state = default;
+            var sink = new BindingValidator(this, bindings, uses, ref state, expected, target, resources, batch, indirect);
             args.Visit(ref sink);
-            sink.Complete(layout);
+            for (var i = 0; i < uses.Length; i++) {
+                if (!uses[i].Seen)
+                    throw new ArgumentException($"Missing binding at slot {bindings[i].Slot.Index}.");
+            }
+            expected?.Complete(layout, target, state.Resources);
         }
         finally {
             if (rented != null) ArrayPool<BindingUse>.Shared.Return(rented);
@@ -34,17 +40,22 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     // Indexed by the compact layout, independent of logical slot numbers and visit order.
     private readonly record struct BindingUse(bool Seen, int BufferSlot = 0, ulong Start = 0, ulong End = 0);
 
+    private struct BindingState
+    {
+        public ulong SeenBuffers;
+        public int Resources;
+    }
+
     private ref struct BindingValidator(GraphicsDevice<TBuffer, TCommands, TTexture> device,
-        ReadOnlySpan<BindingInfo> bindings, Span<BindingUse> uses, IBindingValidation? expected, RenderTarget? target,
-        Span<BoundResource> values, Batch batch, BufferId indirect)
+        ReadOnlySpan<BindingInfo> bindings, Span<BindingUse> uses, ref BindingState state, IBindingValidation? expected,
+        RenderTarget? target, Span<BoundResource> values, Batch batch, BufferId indirect)
         : IBindingSink<BufferId, TextureId>
     {
         private readonly ReadOnlySpan<BindingInfo> _bindings = bindings;
         private readonly Span<BindingUse> _uses = uses;
         private readonly Span<BoundResource> _values = values;
-        private int _resources;
+        private readonly ref BindingState _state = ref state;
         private int _next;
-        private ulong _seenBuffers;
 
         private int Find(int slot, BindingKind kind, Access access)
         {
@@ -73,20 +84,27 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             if (Unsafe.SizeOf<T>() != layout.Stride || bytes.First % (uint)layout.Alignment != 0
                 || bytes.First % device.Limits.StorageAlignment != 0)
                 throw new ArgumentException($"Storage stride or alignment mismatch at slot {slot}.");
-            if (!_values.IsEmpty) _values[index] = new(_bindings[index], bytes, default, default, default);
             var end = bytes.First + bytes.Length;
             // A clear bit proves uniqueness. Collisions still take the exact range check.
             var bit = 1UL << (bytes.Id.Slot & 63);
-            if ((_seenBuffers & bit) != 0) CheckAliases(slot, index, bytes, end, access == Access.Read);
+            var read = access == Access.Read;
+            var snapshot = (_state.SeenBuffers & bit) != 0 && CheckAliases(slot, bytes, end, read);
             // A custom visitor can retry a rejected slot. Only report an accepted slice to the graph.
             expected?.Storage(slot, in view, access);
-            _seenBuffers |= bit;
+            if (!_values.IsEmpty) {
+                _values[index] = new(_bindings[index], bytes, default, default, default) {
+                    ReadAliasesWrite = snapshot && read
+                };
+                if (snapshot && !read) MarkAliasedReads(bytes.Id.Slot);
+            }
+            _state.SeenBuffers |= bit;
             _uses[index] = new(true, bytes.Id.Slot, bytes.First, end);
-            _resources++;
+            _state.Resources++;
         }
 
-        private void CheckAliases(int slot, int index, in Slice<BufferId, byte> bytes, ulong end, bool read)
+        private readonly bool CheckAliases(int slot, in Slice<BufferId, byte> bytes, ulong end, bool read)
         {
+            var snapshot = false;
             for (var i = 0; i < _uses.Length; i++) {
                 ref readonly var use = ref _uses[i];
                 if (use.BufferSlot != bytes.Id.Slot) continue;
@@ -94,11 +112,17 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 if (read && previousRead) continue;
                 if (bytes.First < use.End && use.Start < end)
                     throw new ArgumentException($"Overlapping writable storage at slot {slot}.");
-                // Backends with whole-buffer usage rules must snapshot the disjoint read slice.
-                if (read != previousRead && !_values.IsEmpty) {
-                    ref var source = ref _values[read ? index : i];
-                    source = source with { ReadAliasesWrite = true };
-                }
+                snapshot |= read != previousRead;
+            }
+            return snapshot;
+        }
+
+        private readonly void MarkAliasedReads(int bufferSlot)
+        {
+            // Only an accepted write can require snapshots of earlier disjoint reads.
+            for (var i = 0; i < _uses.Length; i++) {
+                if (_uses[i].BufferSlot == bufferSlot && _bindings[i].Access == BindingAccess.Read)
+                    _values[i] = _values[i] with { ReadAliasesWrite = true };
             }
         }
 
@@ -120,7 +144,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             if (!_values.IsEmpty)
                 _values[index] = new(_bindings[index], default, view, default, default) { IsFrameTexture = texture.Chain != null };
             _uses[index] = new(true);
-            _resources++;
+            _state.Resources++;
         }
 
         public void Sampler(int slot, in SamplerDesc desc)
@@ -145,15 +169,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 _values[index] = new(_bindings[index], default, default, default, bytes);
             }
             _uses[index] = new(true);
-        }
-
-        public readonly void Complete(ShaderLayout layout)
-        {
-            for (var i = 0; i < _uses.Length; i++) {
-                if (!_uses[i].Seen)
-                    throw new ArgumentException($"Missing binding at slot {_bindings[i].Slot.Index}.");
-            }
-            expected?.Complete(layout, target, _resources);
         }
     }
 }

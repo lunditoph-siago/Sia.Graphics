@@ -15,6 +15,7 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
     private readonly List<(List<RenderGraphBufferRange> Initialized,
         RenderGraphBufferRange Required, string Name)> _bufferExports = [];
     private readonly Dictionary<RenderGraphTextureHandle, BoundTexture> _boundTextures = [];
+    private ILookup<TextureId, RenderGraphTextureHandle>? _textureImports;
     private RenderGraphTextureHandle _frameHandle;
     private PassBindings[]? _orderedHandlers;
     private IGraphicsDevice? _device;
@@ -34,12 +35,20 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
         _device = device;
     }
 
+    /// <summary>
+    /// Multiple keys can share reads or disjoint ranges. Use one key for overlapping writes
+    /// and their readers. Exporting a buffer reads its full range.
+    /// </summary>
     public RenderGraphRegistration BindImportedBuffer(RenderGraphBufferKey key, IBufferOwner buffer)
     {
         Validate(key);
         return Bind(_buffersIn, key, buffer);
     }
 
+    /// <summary>
+    /// Multiple keys can share reads or disjoint subresources. Use one key for overlapping
+    /// writes and their readers. Exporting a texture reads every mip and layer.
+    /// </summary>
     public RenderGraphRegistration BindImportedTexture(RenderGraphTextureKey key, ITextureOwner texture)
     {
         Validate(key);
@@ -84,6 +93,9 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
             _frameHandle = handle;
             if (handle.IsValid) _boundTextures[handle] = new(frame.Color.Id, frame.Desc, null);
             var handlers = _orderedHandlers ??= PrepareBindings(graph);
+            // A new borrowed image can arrive on every execution of a cached graph.
+            if (handle.IsValid && _textureImports?.Contains(_boundTextures[handle].Id) == true)
+                throw new InvalidOperationException($"Surface '{key}' conflicts with another texture import.");
             using var batch = device.Queue.Begin();
             LastSubmission = null;
             // A cached allocation carries no initialization across executions.
@@ -146,6 +158,7 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
         _boundBuffers.Clear();
         _bufferExports.Clear();
         _boundTextures.Clear();
+        _textureImports = null;
         _frameHandle = default;
         _orderedHandlers = null;
         LastSubmission = null;

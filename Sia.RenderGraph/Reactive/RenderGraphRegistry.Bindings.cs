@@ -63,6 +63,7 @@ public sealed partial class RenderGraphRegistry
                     ? null : new TextureCoverage(resource.IsImported);
                 _boundTextures[handle] = new(owner.Id, owner.Desc, coverage);
             }
+            ValidateImportAliases(graph);
             // Recount live users after culling and format resolution. Resizing preserves matching pipelines.
             _passPipelines.Clear();
             foreach (var pipeline in _pipelines.Values) pipeline.Users = 0;
@@ -81,6 +82,57 @@ public sealed partial class RenderGraphRegistry
         catch {
             ReleaseResources();
             throw;
+        }
+    }
+
+    // Dependencies are tracked by handle. An export reads the entire allocation,
+    // even when that handle has no live pass of its own.
+    private void ValidateImportAliases(CompiledRenderGraph graph)
+    {
+        if (_buffersIn.Count > 1) {
+            var imports = graph.Buffers.Where(static b => b.IsImported && b.Lifetime.IsUsed)
+                .ToLookup(b => Buffer(b.Handle).Owner.Id, static b => b.Handle);
+            ILookup<RenderGraphBufferHandle, RenderGraphBufferAccess>? uses = null;
+            foreach (var (writer, alias) in AliasPairs(imports)) {
+                uses ??= graph.Passes.SelectMany(static p => p.Buffers).ToLookup(static u => u.Buffer);
+                var other = graph.GetBuffer(alias);
+                foreach (var write in uses[writer]) {
+                    if (write.Access == RenderGraphAccess.Read) continue;
+                    if (other.IsExported || uses[alias].Any(u => RenderGraphValidation.Overlaps(write.Range, u.Range)))
+                        throw new InvalidOperationException(
+                            $"Conflicting buffer imports '{graph.GetName(writer)}' and '{graph.GetName(alias)}'.");
+                }
+            }
+        }
+        if (_texturesIn.Count > 1 || _frameHandle.IsValid && _texturesIn.Count != 0) {
+            var imports = graph.Textures.Where(t => t.IsImported && t.Lifetime.IsUsed && t.Handle != _frameHandle)
+                .ToLookup(t => Texture(t.Handle).Id, static t => t.Handle);
+            if (_frameHandle.IsValid) _textureImports = imports;
+            ILookup<RenderGraphTextureHandle, RenderGraphTextureAccess>? uses = null;
+            foreach (var (writer, alias) in AliasPairs(imports)) {
+                uses ??= graph.Passes.SelectMany(static p => p.Textures).ToLookup(static u => u.Texture);
+                var other = graph.GetTexture(alias);
+                foreach (var write in uses[writer]) {
+                    if (write.Access == RenderGraphAccess.Read) continue;
+                    if (other.IsExported || uses[alias].Any(u => RenderGraphValidation.Overlaps(
+                        other.Descriptor.Format, write.Subresources, u.Subresources)))
+                        throw new InvalidOperationException(
+                            $"Conflicting texture imports '{graph.GetName(writer)}' and '{graph.GetName(alias)}'.");
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<(THandle Writer, THandle Other)> AliasPairs<TId, THandle>(ILookup<TId, THandle> imports)
+        where THandle : struct, IEquatable<THandle>
+    {
+        foreach (var group in imports) {
+            if (group.Count() == 1) continue;
+            foreach (var writer in group) {
+                foreach (var other in group) {
+                    if (!writer.Equals(other)) yield return (writer, other);
+                }
+            }
         }
     }
 

@@ -99,14 +99,31 @@ public static unsafe partial class Dx12
     {
         using var list = commands.Borrow();
         using var target = resource.Borrow();
+        var barrier = TransitionBarrier(target.Pointer, before, after, subresource);
+        list.Pointer->ResourceBarrier(1, &barrier);
+    }
+
+    internal static D3D12_RESOURCE_BARRIER TransitionBarrier(ID3D12Resource* resource,
+        D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after, uint subresource = uint.MaxValue)
+    {
         var barrier = new D3D12_RESOURCE_BARRIER { Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION };
         barrier.Data.Transition = new() {
-            pResource = target.Pointer,
+            pResource = resource,
             Subresource = subresource,
             StateBefore = before,
             StateAfter = after
         };
-        list.Pointer->ResourceBarrier(1, &barrier);
+        return barrier;
+    }
+
+    internal static void RestoreTransitions(ComPtr<ID3D12GraphicsCommandList> commands,
+        scoped Span<D3D12_RESOURCE_BARRIER> barriers)
+    {
+        foreach (ref var barrier in barriers) {
+            ref var transition = ref barrier.Data.Transition;
+            (transition.StateBefore, transition.StateAfter) = (transition.StateAfter, transition.StateBefore);
+        }
+        ResourceBarrier(commands, barriers);
     }
 
     public static void UavBarrier(ComPtr<ID3D12GraphicsCommandList> commands, ComPtr<ID3D12Resource> resource)

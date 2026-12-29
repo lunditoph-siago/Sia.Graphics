@@ -1,4 +1,3 @@
-using System.Text;
 using Sia.Graphics;
 using Sia.Shader.Artifacts;
 using Sia.Shader.Layout;
@@ -52,7 +51,7 @@ public sealed partial class WgpuGraphicsDevice
             WgpuHandle<WGPUShaderModule> module = default;
             try {
                 layout = CreateLayout(first);
-                module = Wgpu.CreateWgslShaderModule(device.Device, Encoding.UTF8.GetString(first.Code.Span));
+                module = Wgpu.CreateWgslShaderModule(device.Device, first.Code.Span);
                 using var entry = WgpuOwnedString.Create(first.Entry.Name);
                 if (fragment == null) {
                     var desc = WGPUComputePipelineDescriptor.Default;
@@ -91,7 +90,7 @@ public sealed partial class WgpuGraphicsDevice
             WgpuHandle<WGPUShaderModule> vertex, WGPUStringView entry, ShaderArtifact fragment, Format color)
         {
             using var name = WgpuOwnedString.Create(fragment.Entry.Name);
-            var module = Wgpu.CreateWgslShaderModule(_device.Device, Encoding.UTF8.GetString(fragment.Code.Span));
+            var module = Wgpu.CreateWgslShaderModule(_device.Device, fragment.Code.Span);
             try {
                 var target = WGPUColorTargetState.Default;
                 target.Format = ToNative(color);
@@ -125,27 +124,42 @@ public sealed partial class WgpuGraphicsDevice
             var dynamicSlots = _device._limits.MaxDynamicUniformBuffersPerPipelineLayout;
             // Explicit layouts keep unused slots and sparse group numbers stable across shader stages.
             for (var group = 0; group < _groups.Length; group++) {
-                var map = new List<(int Resource, uint Binding)>();
+                var map = new List<GroupEntry>();
                 var uniforms = 0;
                 for (var i = 0; i < bindings.Length; i++) {
                     if (bindings[i].Group != group) continue;
                     entries[map.Count] = LayoutEntry(bindings[i], logical[i]);
                     if (bindings[i].Kind == BindingKind.UniformBuffer) uniforms++;
-                    map.Add((i, bindings[i].Index));
+                    map.Add(new(i, bindings[i].Index));
                 }
                 if (uniforms > dynamicSlots) uniforms = 0;
                 if (uniforms != 0) {
-                    dynamicSlots -= (uint)uniforms;
-                    for (var i = 0; i < map.Count; i++) {
-                        if (bindings[map[i].Resource].Kind == BindingKind.UniformBuffer)
-                            entries[i].Buffer.HasDynamicOffset = 1;
-                    }
                     // SetBindGroup takes dynamic offsets in increasing binding order.
                     map.Sort(static (a, b) => a.Binding.CompareTo(b.Binding));
+                    var size = 0;
+                    for (var i = 0; i < map.Count; i++) {
+                        var binding = logical[map[i].Resource];
+                        if (binding.Kind != BindingKind.UniformBuffer) continue;
+                        var offset = Align(size, _device.UniformAlignment);
+                        if (binding.Data!.ByteSize > k_StagingSize - offset) {
+                            uniforms = 0;
+                            break;
+                        }
+                        map[i] = map[i] with { UniformOffset = offset };
+                        size = offset + binding.Data.ByteSize;
+                    }
+                    if (uniforms != 0) {
+                        _groups[group].UniformBytes = size;
+                        dynamicSlots -= (uint)uniforms;
+                        for (var i = 0; i < map.Count; i++) {
+                            if (entries[i].Buffer.Type == WGPUBufferBindingType.Uniform)
+                                entries[i].Buffer.HasDynamicOffset = 1;
+                        }
+                    }
                 }
                 _groups[group].Entries = map.ToArray();
                 _groups[group].Offsets = new uint[uniforms];
-                _groups[group].Buffers = new Slice<BufferId, byte>[map.Count];
+                _groups[group].Previous = new BoundResource[map.Count];
                 fixed (WGPUBindGroupLayoutEntry* data = entries) {
                     var desc = WGPUBindGroupLayoutDescriptor.Default;
                     desc.EntryCount = (nuint)map.Count;

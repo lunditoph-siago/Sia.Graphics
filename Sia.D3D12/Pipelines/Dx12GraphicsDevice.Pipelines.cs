@@ -4,16 +4,11 @@ using Sia.Shader.Layout;
 using static Sia.D3D12.Native.D3D12_DESCRIPTOR_RANGE_TYPE;
 using static Sia.D3D12.Native.D3D12_RESOURCE_STATES;
 using Commands = Sia.D3D12.ComPtr<Sia.D3D12.Native.ID3D12GraphicsCommandList>;
-using Resource = Sia.D3D12.ComPtr<Sia.D3D12.Native.ID3D12Resource>;
 
 namespace Sia.D3D12;
 
 public sealed partial class Dx12GraphicsDevice
 {
-    // Custom BindRender callbacks own their root signature. Only linked
-    // pipelines reserve root parameter zero for the portable draw origin.
-    private bool _portableDraw;
-
     protected override ShaderTarget Target => ShaderTarget.Dxil;
 
     protected override IDisposable? RenderEmptyCore(Commands commands, in RenderTarget target)
@@ -46,7 +41,6 @@ public sealed partial class Dx12GraphicsDevice
         private readonly ComPtr<ID3D12PipelineState> _state;
         private readonly int _views;
         private readonly int _samplers;
-        private readonly Dictionary<(Resource Resource, uint Subresource), D3D12_RESOURCE_STATES> _states = [];
 
         public Pipeline(Dx12GraphicsDevice device, ShaderArtifact shader,
             ShaderArtifact? fragment = null, Format color = default)
@@ -144,44 +138,14 @@ public sealed partial class Dx12GraphicsDevice
 
         public override IDisposable? Bind(Commands commands, ReadOnlySpan<BoundResource> resources, RenderTarget? target)
         {
-            var recording = _device._recording!;
-            try {
-                Dx12.SetPipelineState(commands, _state);
-                if (target is { } draw) {
-                    Dx12.SetGraphicsRootSignature(commands, _signature);
-                    var desc = _device.GetTextureDesc(draw.Color.Id);
-                    var range = draw.Color.Range;
-                    var subresource = range.FirstLayer * desc.Mips + range.FirstMip;
-                    _states.Add((_device.GetTexture(draw.Color.Id), subresource), D3D12_RESOURCE_STATE_RENDER_TARGET);
-                }
-                else Dx12.SetComputeRootSignature(commands, _signature);
-
-                recording.Bind(commands, resources, target.HasValue, _views, _samplers, _states);
-                foreach (var (key, state) in _states)
-                    Dx12.Transition(commands, key.Resource, D3D12_RESOURCE_STATE_COMMON, state, key.Subresource);
-                if (target is { } render) {
-                    recording.BeginRender(commands, render);
-                    _device._portableDraw = true;
-                }
-                return null;
-            }
-            catch {
-                _states.Clear();
-                throw;
-            }
+            Dx12.SetPipelineState(commands, _state);
+            if (target.HasValue) Dx12.SetGraphicsRootSignature(commands, _signature);
+            else Dx12.SetComputeRootSignature(commands, _signature);
+            _device._recording!.Bind(resources, target, _views, _samplers);
+            return null;
         }
 
-        public override void End(Commands commands)
-        {
-            _device._portableDraw = false;
-            try {
-                foreach (var (key, state) in _states)
-                    Dx12.Transition(commands, key.Resource, state, D3D12_RESOURCE_STATE_COMMON, key.Subresource);
-            }
-            finally {
-                _states.Clear();
-            }
-        }
+        public override void End(Commands commands) => _device._recording!.EndBindings();
 
         public override void Dispose()
         {

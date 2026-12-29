@@ -43,14 +43,19 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         private readonly Span<BindingUse> _uses = uses;
         private readonly Span<BoundResource> _values = values;
         private int _resources;
+        private int _next;
+        private ulong _seenBuffers;
 
         private int Find(int slot, BindingKind kind, Access access)
         {
-            for (var i = 0; i < _bindings.Length; i++) {
+            // Generated visitors normally follow layout order. Handwritten visitors may skip ahead.
+            var start = _next < _bindings.Length && _bindings[_next].Slot.Index == slot ? _next : 0;
+            for (var i = start; i < _bindings.Length; i++) {
                 ref readonly var binding = ref _bindings[i];
                 if (binding.Slot.Index != slot) continue;
                 if (_uses[i].Seen || binding.Kind != kind || binding.Access != (BindingAccess)access)
                     throw new ArgumentException($"Duplicate or incompatible binding at slot {slot}.");
+                _next = i + 1;
                 return i;
             }
             throw new ArgumentException($"Undeclared binding at slot {slot}.");
@@ -69,8 +74,19 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 || bytes.First % device.Limits.StorageAlignment != 0)
                 throw new ArgumentException($"Storage stride or alignment mismatch at slot {slot}.");
             if (!_values.IsEmpty) _values[index] = new(_bindings[index], bytes, default, default, default);
-            var read = access == Access.Read;
             var end = bytes.First + bytes.Length;
+            // A clear bit proves uniqueness. Collisions still take the exact range check.
+            var bit = 1UL << (bytes.Id.Slot & 63);
+            if ((_seenBuffers & bit) != 0) CheckAliases(slot, index, bytes, end, access == Access.Read);
+            // A custom visitor can retry a rejected slot. Only report an accepted slice to the graph.
+            expected?.Storage(slot, in view, access);
+            _seenBuffers |= bit;
+            _uses[index] = new(true, bytes.Id.Slot, bytes.First, end);
+            _resources++;
+        }
+
+        private void CheckAliases(int slot, int index, in Slice<BufferId, byte> bytes, ulong end, bool read)
+        {
             for (var i = 0; i < _uses.Length; i++) {
                 ref readonly var use = ref _uses[i];
                 if (use.BufferSlot != bytes.Id.Slot) continue;
@@ -84,10 +100,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                     source = source with { ReadAliasesWrite = true };
                 }
             }
-            // A custom visitor can retry a rejected slot. Only report an accepted slice to the graph.
-            expected?.Storage(slot, in view, access);
-            _uses[index] = new(true, bytes.Id.Slot, bytes.First, end);
-            _resources++;
         }
 
         public void Texture(int slot, in TextureView<TextureId> view, Access access)
@@ -105,7 +117,8 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             if (target is { } draw && view.Id == draw.Color.Id && SamplesAttachment(range, draw.Color.Range))
                 throw new ArgumentException($"The sampled texture overlaps the color attachment at slot {slot}.");
             expected?.Texture(slot, in view, access);
-            if (!_values.IsEmpty) _values[index] = new(_bindings[index], default, view, default, default);
+            if (!_values.IsEmpty)
+                _values[index] = new(_bindings[index], default, view, default, default) { IsFrameTexture = texture.Chain != null };
             _uses[index] = new(true);
             _resources++;
         }

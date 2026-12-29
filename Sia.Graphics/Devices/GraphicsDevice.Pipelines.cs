@@ -4,8 +4,13 @@ using Sia.Shader.Layout;
 
 namespace Sia.Graphics;
 
+public delegate void ComputeBinding<TCommands, TArgs>(TCommands commands, in TArgs args);
+public delegate void RenderBinding<TCommands, TArgs>(TCommands commands, in RenderTarget target, in TArgs args);
+
 public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 {
+    private readonly Dictionary<int, IPipelineStorage> _pipelines = [];
+
     public virtual ShaderLimits ShaderLimits { get; } = new();
     protected virtual ShaderTarget Target => throw new NotSupportedException();
     protected virtual NativePipeline CreateComputeCore(ShaderArtifact shader) => throw new NotSupportedException();
@@ -24,6 +29,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         TextureView<TextureId> Texture, SamplerDesc Sampler, Memory<byte> Constants)
     {
         public bool ReadAliasesWrite { get; init; }
+        public bool IsFrameTexture { get; init; }
     }
 
     public TextureDesc GetTextureDesc(TextureId id) => Resolve(id).Desc;
@@ -77,6 +83,72 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         catch {
             native.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>Bind native state before each dispatch. Native resources remain owned by the caller.</summary>
+    public IPipelineOwner<ComputePipeline<TArgs>> BindCompute<TArgs>(WorkgroupSize group,
+        ComputeBinding<TCommands, TArgs> bind, ComputeBinding<TCommands, TArgs>? end = null)
+        where TArgs : struct, IBindings<BufferId, TextureId>
+    {
+        CheckIdle();
+        ArgumentNullException.ThrowIfNull(bind);
+        if (group.X == 0 || group.Y == 0 || group.Z == 0)
+            throw new ArgumentOutOfRangeException(nameof(group));
+        var id = new PipelineId(Id, checked(++_nextSlot), 1);
+        var pipeline = new ComputePipeline<TArgs>(id, TArgs.Layout.Id, group);
+        return Register(id, pipeline, bind, end);
+    }
+
+    /// <summary>Bind the native attachment and pipeline for one draw. End the pass in the matching callback.</summary>
+    public IPipelineOwner<RenderPipeline<TArgs>> BindRender<TArgs>(Format color,
+        RenderBinding<TCommands, TArgs> bind, RenderBinding<TCommands, TArgs>? end = null)
+        where TArgs : struct, IBindings<BufferId, TextureId>
+    {
+        CheckIdle();
+        ArgumentNullException.ThrowIfNull(bind);
+        if (!Enum.IsDefined(color) || color == Format.Depth32Float)
+            throw new ArgumentOutOfRangeException(nameof(color));
+        var id = new PipelineId(Id, checked(++_nextSlot), 1);
+        var pipeline = new RenderPipeline<TArgs>(id, TArgs.Layout.Id, color);
+        return Register(id, pipeline, bind, end);
+    }
+
+    private IPipelineOwner<T> Register<T, TBind>(PipelineId id, T pipeline, TBind bind, TBind? end)
+        where T : struct
+        where TBind : Delegate
+    {
+        var owner = new PipelineOwner<T>(this, id, pipeline, null, null, bind, end);
+        _pipelines.Add(id.Slot, owner);
+        return owner;
+    }
+
+    private interface IPipelineStorage
+    {
+        public void Release();
+    }
+
+    private sealed class PipelineOwner<T>(GraphicsDevice<TBuffer, TCommands, TTexture> device,
+        PipelineId id, T pipeline, ShaderArtifact? artifact, NativePipeline? native,
+        Delegate? bind = null, Delegate? end = null) : IPipelineOwner<T>, IPipelineStorage
+        where T : struct
+    {
+        public T Pipeline => pipeline;
+        public Delegate? Bind => bind;
+        public Delegate? End => end;
+        public NativePipeline? Native => native;
+        public ReadOnlyMemory<PhysicalBinding> Bindings { get; } = artifact?.Bindings ?? default;
+        // The device serializes recording. Native encoders copy all borrowed data before Bind returns.
+        public BoundResource[] Resources { get; } = artifact == null ? [] : new BoundResource[artifact.Bindings.Length];
+
+        public void Release() => native?.Dispose();
+
+        public void Dispose()
+        {
+            if (device._disposed || !device._pipelines.ContainsKey(id.Slot)) return;
+            device.CheckIdle();
+            device._pipelines.Remove(id.Slot);
+            if (native != null) device.Retire(Release);
         }
     }
 }

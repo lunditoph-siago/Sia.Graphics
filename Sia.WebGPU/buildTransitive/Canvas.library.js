@@ -60,7 +60,11 @@ addToLibrary({
                 if (!offscreenCanvas) { record.error = 'Transferred canvas is unavailable'; return; }
                 GL.offscreenCanvases[id] = { id, offscreenCanvas };
             } else {
-                port.onmessage = event => { record.error ||= event.data.error; };
+                port.onmessage = ({ data }) => {
+                    record.presenting = false;
+                    if (data.error) record.error ||= data.error;
+                    else record.pixels = data.pixels;
+                };
             }
             record.ready = true;
         }, true);
@@ -96,7 +100,7 @@ addToLibrary({
             const canvas = document.getElementById(id);
             if (!(canvas instanceof HTMLCanvasElement)) throw new Error('Canvas was not found: ' + id);
             channel = new MessageChannel();
-            const owner = { token, thread, port: channel.port1, canvas, context: null, image: null };
+            const owner = { token, thread, port: channel.port1, canvas, context: null };
             if (readback) {
                 owner.context = canvas.getContext('2d', { alpha: false });
                 if (!owner.context) throw new Error('Ordinary canvas context is unavailable');
@@ -106,10 +110,9 @@ addToLibrary({
                         const { pixels, width, height } = event.data;
                         if (canvas.width !== width) canvas.width = width;
                         if (canvas.height !== height) canvas.height = height;
-                        if (owner.image?.width !== width || owner.image.height !== height)
-                            owner.image = new ImageData(width, height);
-                        owner.image.data.set(pixels);
-                        owner.context.putImageData(owner.image, 0, 0);
+                        owner.context.putImageData(new ImageData(pixels, width, height), 0, 0);
+                        // Return the same storage only after the canvas consumed this frame.
+                        owner.port.postMessage({ pixels }, [pixels.buffer]);
                     } catch (error) {
                         owner.port.postMessage({ error: error.message || String(error) });
                     }
@@ -170,7 +173,7 @@ addToLibrary({
         }
         ++observer.users;
         const record = { device, observer, token: ++siaGraphicsCanvasBridge.nextToken,
-            error: '', closed: false, ready: false, pending: false, port: null };
+            error: '', closed: false, ready: false, mapping: false, presenting: false, pixels: null, port: null };
         siaGraphicsCanvasBridge.devices.set(id, record);
         return record.token;
     },
@@ -196,26 +199,31 @@ addToLibrary({
     siaGraphicsReadPixels: (selector, buffer, width, height, stride) => {
         const record = siaGraphicsCanvasBridge.devices.get(UTF8ToString(selector).slice(1));
         const source = WebGPU.getJsObject(buffer);
-        record.pending = true;
+        record.mapping = true;
         runtimeKeepalivePush();
         Promise.resolve().then(() => source.mapAsync(GPUMapMode.READ, 0, stride * height)).then(() => {
             try {
                 if (record.closed) return;
                 const mapped = new Uint8Array(source.getMappedRange(0, stride * height));
-                const pixels = new Uint8Array(width * height * 4);
+                const length = width * height * 4;
+                const pixels = record.pixels?.length === length ? record.pixels : new Uint8ClampedArray(length);
+                record.pixels = null;
                 for (let row = 0; row < height; row++)
                     pixels.set(mapped.subarray(row * stride, row * stride + width * 4), row * width * 4);
                 for (let alpha = 3; alpha < pixels.length; alpha += 4) pixels[alpha] = 255;
                 record.port.postMessage({ pixels, width, height }, [pixels.buffer]);
+                record.presenting = true;
             } finally { source.unmap(); }
         }).catch((error) => {
             if (!record.closed) record.error ||= error.message;
-        }).finally(() => { record.pending = false; runtimeKeepalivePop(); });
+        }).finally(() => { record.mapping = false; runtimeKeepalivePop(); });
     },
-    siaGraphicsPixelsPending__sig: 'ip',
+    siaGraphicsPixelsPending__sig: 'ipi',
     siaGraphicsPixelsPending__deps: ['$siaGraphicsCanvasBridge', '$UTF8ToString'],
-    siaGraphicsPixelsPending: (selector) =>
-        siaGraphicsCanvasBridge.devices.get(UTF8ToString(selector).slice(1))?.pending ? 1 : 0,
+    siaGraphicsPixelsPending: (selector, includePresentation) => {
+        const record = siaGraphicsCanvasBridge.devices.get(UTF8ToString(selector).slice(1));
+        return record?.mapping || (includePresentation && record?.presenting) ? 1 : 0;
+    },
     siaGraphicsReleaseCanvas__sig: 'vpi',
     siaGraphicsReleaseCanvas__deps: ['$siaGraphicsCanvasBridge', '$UTF8ToString'],
     siaGraphicsReleaseCanvas: (selector, token) =>

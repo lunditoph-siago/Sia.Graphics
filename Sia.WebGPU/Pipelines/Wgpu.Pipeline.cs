@@ -24,18 +24,32 @@ public static unsafe partial class Wgpu
 
         using var labelString = WgpuOwnedString.Create(label);
         using var wgslString = WgpuOwnedString.Create(wgsl);
+        return CreateWgslShaderModule(device, wgslString.View, labelString.View);
+    }
 
+    internal static WgpuHandle<WGPUShaderModule> CreateWgslShaderModule(
+        WgpuHandle<WGPUDevice> device, scoped ReadOnlySpan<byte> wgsl)
+    {
+        fixed (byte* code = wgsl) {
+            var source = new WGPUStringView { Data = code, Length = (nuint)wgsl.Length };
+            return CreateWgslShaderModule(device, source, WGPUStringView.Default);
+        }
+    }
+
+    private static WgpuHandle<WGPUShaderModule> CreateWgslShaderModule(
+        WgpuHandle<WGPUDevice> device, WGPUStringView wgsl, WGPUStringView label)
+    {
         var source = new WGPUShaderSourceWGSL {
             Chain = new WGPUChainedStruct {
                 Next = null,
                 SType = WGPUSType.ShaderSourceWGSL,
             },
-            Code = wgslString.View,
+            Code = wgsl,
         };
 
         var descriptor = new WGPUShaderModuleDescriptor {
             NextInChain = &source.Chain,
-            Label = labelString.View,
+            Label = label,
         };
 
         return CreateShaderModule(device, in descriptor);

@@ -30,7 +30,7 @@ public static class ComputeExtensions
     {
         if (group.X == 0 || group.Y != 1 || group.Z != 1)
             throw new ArgumentException("Expected a one-dimensional workgroup.", nameof(group));
-        return new(invocations == 0 ? 0 : (invocations - 1) / group.X + 1, 1, 1);
+        return new(Jobs.Groups(invocations, group.X), 1, 1);
     }
 
     [System.Runtime.CompilerServices.OverloadResolutionPriority(-1)]

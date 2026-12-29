@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Sia.Graphics;
 using Sia.Shader.Layout;
 using static Sia.D3D12.Native.D3D12_DESCRIPTOR_HEAP_TYPE;
@@ -17,6 +18,13 @@ public sealed partial class Dx12GraphicsDevice
         private readonly HeapPages _views = new(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1024);
         private readonly HeapPages _samplers = new(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 64);
         private readonly HeapPages _targets = new(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 32);
+        private readonly HashSet<(Resource Resource, uint Subresource)> _states = [];
+        private readonly List<D3D12_RESOURCE_BARRIER> _transitions = [];
+        private Dictionary<TextureView<TextureId>, Resource>? _layers;
+        private Dictionary<Slice<BufferId, byte>, Resource>? _slices;
+
+        // Only linked render pipelines reserve root parameter zero for the portable draw origin.
+        public bool PortableDraw { get; private set; }
 
         private Resource Own(Resource value)
         {
@@ -73,8 +81,65 @@ public sealed partial class Dx12GraphicsDevice
             }
         }
 
-        public void Bind(Commands commands, ReadOnlySpan<BoundResource> resources, bool render, int views, int samplers,
-            Dictionary<(Resource, uint), D3D12_RESOURCE_STATES> states)
+        public void Bind(ReadOnlySpan<BoundResource> resources, RenderTarget? target, int views, int samplers)
+        {
+            try {
+                if (target is { } draw) {
+                    var desc = _device.GetTextureDesc(draw.Color.Id);
+                    var range = draw.Color.Range;
+                    var subresource = range.FirstLayer * desc.Mips + range.FirstMip;
+                    RequireState(_device.GetTexture(draw.Color.Id), subresource, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                }
+                WriteDescriptors(Commands, resources, target.HasValue, views, samplers);
+                if (_transitions.Count != 0) Dx12.ResourceBarrier(Commands, CollectionsMarshal.AsSpan(_transitions));
+                if (target is { } render) {
+                    BeginRender(Commands, render);
+                    PortableDraw = true;
+                }
+            }
+            catch {
+                ReleaseBindings();
+                throw;
+            }
+        }
+
+        private void RequireState(Resource resource, uint subresource, D3D12_RESOURCE_STATES state)
+        {
+            if (!_states.Add((resource, subresource))) return;
+            // Hold one SafeHandle lease per transition until both native barrier calls are done.
+            var held = false;
+            try {
+                resource.DangerousAddRef(ref held);
+                _transitions.Add(Dx12.TransitionBarrier((ID3D12Resource*)resource.DangerousGetHandle(),
+                    D3D12_RESOURCE_STATE_COMMON, state, subresource));
+            }
+            finally {
+                if (!held) _states.Remove((resource, subresource));
+            }
+        }
+
+        public void EndBindings()
+        {
+            try {
+                if (_transitions.Count != 0) Dx12.RestoreTransitions(Commands, CollectionsMarshal.AsSpan(_transitions));
+            }
+            finally {
+                ReleaseBindings();
+            }
+        }
+
+        private void ReleaseBindings()
+        {
+            PortableDraw = false;
+            foreach (var key in _states) key.Resource.DangerousRelease();
+            _states.Clear();
+            _transitions.Clear();
+            // An intervening command can modify the source. Keep ownership, never reuse the contents.
+            _layers?.Clear();
+            _slices?.Clear();
+        }
+
+        private void WriteDescriptors(Commands commands, ReadOnlySpan<BoundResource> resources, bool render, int views, int samplers)
         {
             if (resources.IsEmpty) return;
             using var source = _device.Device.Borrow();
@@ -106,8 +171,8 @@ public sealed partial class Dx12GraphicsDevice
                             buffer = CopySlice(commands, buffer, slice);
                             slice = slice with { First = 0 };
                         }
-                        states[(buffer, 0)] = resource.Info.Access == BindingAccess.Read
-                            ? D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+                        RequireState(buffer, 0, resource.Info.Access == BindingAccess.Read
+                            ? D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
                         WriteStorage(source.Pointer, view, buffer, slice, resource.Info);
                         break;
                     case BindingKind.UniformBuffer:
@@ -119,9 +184,9 @@ public sealed partial class Dx12GraphicsDevice
                         var range = resource.Texture.Range;
                         // A Texture2D SRV cannot address one slice of a texture array.
                         if (desc.Layers > 1)
-                            texture = CopyLayer(commands, texture, desc, range);
+                            texture = CopyLayer(commands, texture, desc, resource.Texture);
                         for (var mip = range.FirstMip; mip < range.FirstMip + range.MipCount; ++mip)
-                            states[(texture, mip)] = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+                            RequireState(texture, mip, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
                         WriteTexture(source.Pointer, view, texture, desc.Format, range);
                         break;
                     case BindingKind.Sampler:
@@ -135,32 +200,42 @@ public sealed partial class Dx12GraphicsDevice
 
         private Resource CopySlice(Commands commands, Resource source, Slice<BufferId, byte> slice)
         {
+            _slices ??= [];
+            if (_slices.TryGetValue(slice, out var cached)) return cached;
             var copy = Own(Dx12.CreateBuffer(_device.Device, slice.Length));
-            Dx12.Transition(commands, source, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
-            Dx12.Transition(commands, copy, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
-            Dx12.CopyBuffer(commands, source, copy, slice.Length, slice.First);
-            Dx12.Transition(commands, copy, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
-            Dx12.Transition(commands, source, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+            _device.CopyCore(commands, source, copy, slice.Length, slice.First, 0, BufferUsage.CopyDst);
+            _slices.Add(slice, copy);
             return copy;
         }
 
-        private Resource CopyLayer(Commands commands, Resource source, TextureDesc desc, Subresources range)
+        private Resource CopyLayer(Commands commands, Resource source, TextureDesc desc, TextureView<TextureId> view)
         {
+            _layers ??= [];
+            if (_layers.TryGetValue(view, out var cached)) return cached;
+            var range = view.Range;
             var copy = Own(_device.CreateTextureCore(desc with { Layers = 1, Usage = TextureUsage.Sampled }));
             using var from = source.Borrow();
             using var to = copy.Borrow();
             var src = new D3D12_TEXTURE_COPY_LOCATION { pResource = from.Pointer };
             var dst = new D3D12_TEXTURE_COPY_LOCATION { pResource = to.Pointer };
+            // A 16384x16384 texture has at most 15 mip levels.
+            Span<D3D12_RESOURCE_BARRIER> transitions = stackalloc D3D12_RESOURCE_BARRIER[(int)range.MipCount * 2];
+            var count = 0;
+            var layer = range.FirstLayer * desc.Mips;
             for (var mip = range.FirstMip; mip < range.FirstMip + range.MipCount; ++mip) {
-                var index = range.FirstLayer * desc.Mips + mip;
-                src.Data.SubresourceIndex = index;
-                dst.Data.SubresourceIndex = mip;
-                Dx12.Transition(commands, source, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE, index);
-                Dx12.Transition(commands, copy, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST, mip);
-                Dx12.CopyTextureRegion(commands, in dst, in src);
-                Dx12.Transition(commands, copy, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON, mip);
-                Dx12.Transition(commands, source, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON, index);
+                transitions[count++] = Dx12.TransitionBarrier(from.Pointer,
+                    D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE, layer + mip);
+                transitions[count++] = Dx12.TransitionBarrier(to.Pointer,
+                    D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST, mip);
             }
+            Dx12.ResourceBarrier(commands, transitions);
+            for (var mip = range.FirstMip; mip < range.FirstMip + range.MipCount; ++mip) {
+                src.Data.SubresourceIndex = layer + mip;
+                dst.Data.SubresourceIndex = mip;
+                Dx12.CopyTextureRegion(commands, in dst, in src);
+            }
+            Dx12.RestoreTransitions(commands, transitions);
+            _layers.Add(view, copy);
             return copy;
         }
 

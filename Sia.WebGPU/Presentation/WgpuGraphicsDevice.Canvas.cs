@@ -100,10 +100,9 @@ public sealed partial class WgpuGraphicsDevice
             finally { NativeFree(error); }
         }
 
-        public bool PixelsPending {
-            get {
-                fixed (byte* id = _selector) return NativePixelsPending(id) != 0;
-            }
+        public bool PixelsPending(bool includePresentation)
+        {
+            fixed (byte* id = _selector) return NativePixelsPending(id, includePresentation ? 1 : 0) != 0;
         }
 
         public void ReadPixels(nint buffer, PixelSize size, uint stride)
@@ -158,7 +157,7 @@ public sealed partial class WgpuGraphicsDevice
             var max = graphics._limits.MaxTextureDimension2D;
             actual = new(System.Math.Min(size.Width, max), System.Math.Min(size.Height, max));
             texture = default;
-            if (canvas.PixelsPending) return FrameStatus.Skipped;
+            if (canvas.PixelsPending(includePresentation: true)) return FrameStatus.Skipped;
             if (_size != actual) Resize(graphics, actual);
             texture = _texture;
             return FrameStatus.Success;
@@ -217,7 +216,8 @@ public sealed partial class WgpuGraphicsDevice
         protected override async ValueTask DisposeCoreAsync()
         {
             try {
-                while (canvas.PixelsPending && !Device.IsLost) await NextBrowserTurn();
+                // The host may have stopped pumping messages. Only mapping borrows the GPU buffer.
+                while (canvas.PixelsPending(includePresentation: false) && !Device.IsLost) await NextBrowserTurn();
             }
             finally {
                 ReleaseResources();
@@ -249,7 +249,7 @@ public sealed partial class WgpuGraphicsDevice
     [DllImport("__Internal_emscripten", EntryPoint = "siaGraphicsReadPixels")]
     private static extern unsafe void NativeReadPixels(byte* selector, nint buffer, int width, int height, int stride);
     [DllImport("__Internal_emscripten", EntryPoint = "siaGraphicsPixelsPending")]
-    private static extern unsafe int NativePixelsPending(byte* selector);
+    private static extern unsafe int NativePixelsPending(byte* selector, int includePresentation);
     [DllImport("__Internal_emscripten", EntryPoint = "siaGraphicsReleaseCanvas")]
     private static extern unsafe void NativeReleaseCanvas(byte* selector, int token);
 }

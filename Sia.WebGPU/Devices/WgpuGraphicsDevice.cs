@@ -160,7 +160,12 @@ public sealed partial class WgpuGraphicsDevice
         _ => throw new ArgumentOutOfRangeException(nameof(format))
     };
 
-    protected override void DestroyTextureCore(WgpuHandle<WGPUTexture> texture) => Wgpu.Release(ref texture);
+    protected override void DestroyTextureCore(WgpuHandle<WGPUTexture> texture)
+    {
+        // A cached bind group can retain the view after the texture owner retires.
+        Wgpu.DestroyTexture(texture);
+        Wgpu.Release(ref texture);
+    }
 
     protected override void UploadCore(WgpuHandle<WGPUBuffer> buffer, ulong byteOffset, scoped ReadOnlySpan<byte> data)
         => Wgpu.WriteBuffer(_queue, buffer, data, byteOffset);
@@ -193,12 +198,9 @@ public sealed partial class WgpuGraphicsDevice
     {
         // WriteBuffer runs before the batch. Record the destination copy at its exact position.
         if (data.Length < k_StagingSize) {
-            uint offset;
-            while (!TryStage(_staging[_copyPage], data, 4, out offset)) {
-                if (_copyPage + 1 == _staging.Count) _staging.Add(new());
-                _copyPage++;
-            }
-            Wgpu.CopyBuffer(commands.Encoder, _staging[_copyPage].Buffer, destination, (ulong)data.Length, offset, byteOffset);
+            var page = _copies.Reserve(_device, data.Length, 4, out var offset);
+            data.CopyTo(page.Data.AsSpan(offset));
+            Wgpu.CopyBuffer(commands.Encoder, page.Buffer, destination, (ulong)data.Length, (ulong)offset, byteOffset);
             return;
         }
         var upload = CreateMappedBuffer(data, WGPUBufferUsage.CopySrc);
@@ -237,10 +239,8 @@ public sealed partial class WgpuGraphicsDevice
         var buffer = Wgpu.FinishCommandEncoder(commands.Encoder);
         try {
             // Queue order protects earlier submissions using these same pages.
-            for (var i = 0; i <= _copyPage; i++) {
-                var page = _staging[i];
-                if (page.Size != 0) Wgpu.WriteBuffer<byte>(_queue, page.Buffer, page.Data.AsSpan(0, page.Size));
-            }
+            _copies.Flush(_queue);
+            _uniforms.Flush(_queue);
             Wgpu.Submit(_queue, buffer);
         }
         finally {
@@ -250,8 +250,8 @@ public sealed partial class WgpuGraphicsDevice
 
     protected override void EndCore(WgpuGraphicsCommands commands)
     {
-        for (var i = 0; i <= _copyPage; i++) _staging[i].Size = 0;
-        _copyPage = 0;
+        _copies.Reset();
+        _uniforms.Reset();
         commands.Close();
     }
 
@@ -284,7 +284,8 @@ public sealed partial class WgpuGraphicsDevice
 
     protected override void DisposeCore()
     {
-        foreach (var page in _staging) Wgpu.Release(ref page.Buffer);
+        _copies.Dispose();
+        _uniforms.Dispose();
         Wgpu.Release(ref _queue);
         Wgpu.Release(ref _device);
         Wgpu.Release(ref _adapter);

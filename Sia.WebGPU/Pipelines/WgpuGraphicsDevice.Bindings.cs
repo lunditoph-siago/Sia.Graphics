@@ -6,79 +6,133 @@ namespace Sia.WebGPU;
 public sealed partial class WgpuGraphicsDevice
 {
     private const int k_StagingSize = 64 * 1024;
-    // Cached bind groups always refer to page zero. Only copies can advance to another page.
-    private readonly List<StagingPage> _staging = [new()];
-    private int _copyPage;
+    private readonly StagingPages _copies = new(WGPUBufferUsage.CopySrc);
+    private readonly StagingPages _uniforms = new(WGPUBufferUsage.Uniform);
+
+    private int UniformAlignment => Math.Max(4, (int)_limits.MinUniformBufferOffsetAlignment);
+    private static int Align(int value, int alignment) => (value + alignment - 1) & -alignment;
 
     private sealed class StagingPage
     {
         public WgpuHandle<WGPUBuffer> Buffer;
-        public byte[]? Data;
+        public readonly byte[] Data = new byte[k_StagingSize];
         public int Size;
     }
+
+    private sealed class StagingPages(WGPUBufferUsage usage) : IDisposable
+    {
+        private readonly List<StagingPage> _pages = [];
+        private int _current;
+
+        public StagingPage Reserve(WgpuHandle<WGPUDevice> device, int size, int alignment, out int start)
+        {
+            start = _current < _pages.Count ? Align(_pages[_current].Size, alignment) : 0;
+            if (start + size > k_StagingSize) {
+                _current++;
+                start = 0;
+            }
+            if (_current == _pages.Count) {
+                var page = new StagingPage();
+                _pages.EnsureCapacity(_current + 1);
+                var desc = WGPUBufferDescriptor.Default;
+                desc.Size = k_StagingSize;
+                desc.Usage = usage | WGPUBufferUsage.CopyDst;
+                page.Buffer = Wgpu.CreateBuffer(device, desc);
+                _pages.Add(page);
+            }
+            var result = _pages[_current];
+            result.Size = start + size;
+            return result;
+        }
+
+        public void Flush(WgpuHandle<WGPUQueue> queue)
+        {
+            for (var i = 0; i <= _current && i < _pages.Count; ++i) {
+                var page = _pages[i];
+                if (page.Size != 0) Wgpu.WriteBuffer<byte>(queue, page.Buffer, page.Data.AsSpan(0, page.Size));
+            }
+        }
+
+        public void Reset()
+        {
+            for (var i = 0; i <= _current && i < _pages.Count; ++i) _pages[i].Size = 0;
+            _current = 0;
+        }
+
+        public void Dispose()
+        {
+            foreach (var page in _pages) Wgpu.Release(ref page.Buffer);
+        }
+    }
+
+    private readonly record struct GroupEntry(int Resource, uint Binding, int UniformOffset = 0);
 
     private struct Group
     {
         public WgpuHandle<WGPUBindGroupLayout> Layout;
-        public (int Resource, uint Binding)[] Entries;
+        public GroupEntry[] Entries;
         public uint[] Offsets;
-        public Slice<BufferId, byte>[] Buffers;
+        public int UniformBytes;
+        public WgpuHandle<WGPUBuffer> UniformBuffer;
+        public BoundResource[] Previous;
         public WgpuHandle<WGPUBindGroup> Cached;
         public WgpuHandle<WGPUBindGroup> Transient;
     }
 
     private void PrepareGroup(WgpuHandle<WGPUCommandEncoder> encoder, ref Group group, ReadOnlySpan<BoundResource> resources)
     {
-        var page = _staging[0];
-        var start = page.Size;
+        // All dynamic uniforms in a group share one page. Only the offsets change between draws.
+        var start = 0;
+        var page = group.UniformBytes == 0 ? null
+            : _uniforms.Reserve(_device, group.UniformBytes, UniformAlignment, out start);
+        var buffer = page?.Buffer ?? default;
         var uniform = 0;
-        var reuse = !group.Cached.IsNull;
+        var reuse = !group.Cached.IsNull && group.UniformBuffer == buffer;
+        var transient = false;
         for (var i = 0; i < group.Entries.Length; i++) {
-            ref readonly var resource = ref resources[group.Entries[i].Resource];
-            if (resource.Info.Kind == BindingKind.StorageBuffer && !resource.ReadAliasesWrite) {
-                if (group.Buffers[i] != resource.Buffer) reuse = false;
-                continue;
+            ref readonly var entry = ref group.Entries[i];
+            ref readonly var resource = ref resources[entry.Resource];
+            ref readonly var previous = ref group.Previous[i];
+            switch (resource.Info.Kind) {
+                case BindingKind.StorageBuffer:
+                    transient |= resource.ReadAliasesWrite;
+                    reuse &= previous.Buffer == resource.Buffer;
+                    break;
+                case BindingKind.Texture2D:
+                    transient |= resource.IsFrameTexture;
+                    reuse &= previous.Texture == resource.Texture;
+                    break;
+                case BindingKind.Sampler:
+                    reuse &= previous.Sampler == resource.Sampler;
+                    break;
+                case BindingKind.UniformBuffer when page != null:
+                    var offset = start + entry.UniformOffset;
+                    resource.Constants.Span.CopyTo(page.Data.AsSpan(offset));
+                    group.Offsets[uniform++] = (uint)offset;
+                    break;
+                default:
+                    // A non-dynamic uniform owns a fresh mapped buffer for this draw.
+                    transient = true;
+                    break;
             }
-            if (resource.Info.Kind == BindingKind.UniformBuffer && group.Offsets.Length != 0
-                && TryStage(page, resource.Constants.Span, Math.Max(4, (int)_limits.MinUniformBufferOffsetAlignment),
-                    out group.Offsets[uniform++])) continue;
-
-            // Copies, texture views and overflow buffers must stay local to this binding.
-            page.Size = start;
-            group.Offsets.AsSpan().Clear();
-            group.Transient = CreateGroup(encoder, group.Layout, group.Entries, resources, false);
+        }
+        if (transient) {
+            group.Transient = CreateGroup(encoder, group.Layout, group.Entries, resources, buffer);
             return;
         }
         if (reuse) return;
 
-        var next = CreateGroup(encoder, group.Layout, group.Entries, resources, true);
+        var next = CreateGroup(encoder, group.Layout, group.Entries, resources, buffer);
         Wgpu.Release(ref group.Cached);
         group.Cached = next;
+        group.UniformBuffer = buffer;
         for (var i = 0; i < group.Entries.Length; i++)
-            group.Buffers[i] = resources[group.Entries[i].Resource].Buffer;
-    }
-
-    private bool TryStage(StagingPage page, ReadOnlySpan<byte> data, int alignment, out uint offset)
-    {
-        var start = (page.Size + alignment - 1) & -alignment;
-        offset = (uint)start;
-        if (data.Length > k_StagingSize - start) return false;
-        if (page.Buffer.IsNull) {
-            var desc = WGPUBufferDescriptor.Default;
-            desc.Size = k_StagingSize;
-            desc.Usage = WGPUBufferUsage.Uniform | WGPUBufferUsage.CopyDst | WGPUBufferUsage.CopySrc;
-            page.Data = new byte[k_StagingSize];
-            page.Buffer = Wgpu.CreateBuffer(_device, desc);
-        }
-        // The next dispatch can immediately overwrite the caller's packing scratch.
-        data.CopyTo(page.Data.AsSpan(start));
-        page.Size = start + data.Length;
-        return true;
+            group.Previous[i] = resources[group.Entries[i].Resource];
     }
 
     private unsafe WgpuHandle<WGPUBindGroup> CreateGroup(WgpuHandle<WGPUCommandEncoder> encoder,
-        WgpuHandle<WGPUBindGroupLayout> layout, ReadOnlySpan<(int Resource, uint Binding)> map,
-        ReadOnlySpan<BoundResource> resources, bool staged)
+        WgpuHandle<WGPUBindGroupLayout> layout, ReadOnlySpan<GroupEntry> map,
+        ReadOnlySpan<BoundResource> resources, WgpuHandle<WGPUBuffer> uniforms)
     {
         var entries = map.Length <= 16
             ? stackalloc WGPUBindGroupEntry[map.Length]
@@ -86,7 +140,7 @@ public sealed partial class WgpuGraphicsDevice
         var count = 0;
         try {
             for (; count < map.Length; count++) {
-                var (index, binding) = map[count];
+                var (index, binding, _) = map[count];
                 ref readonly var resource = ref resources[index];
                 ref var entry = ref entries[count];
                 entry = WGPUBindGroupEntry.Default;
@@ -105,7 +159,8 @@ public sealed partial class WgpuGraphicsDevice
                         break;
                     case BindingKind.UniformBuffer:
                         entry.Size = (ulong)resource.Constants.Length;
-                        entry.Buffer = staged ? _staging[0].Buffer.Pointer : CreateMappedBuffer(resource.Constants.Span, WGPUBufferUsage.Uniform).Pointer;
+                        entry.Buffer = uniforms.IsNull
+                            ? CreateMappedBuffer(resource.Constants.Span, WGPUBufferUsage.Uniform).Pointer : uniforms.Pointer;
                         break;
                     case BindingKind.Texture2D:
                         entry.TextureView = CreateView(resource.Texture).Pointer;
@@ -129,7 +184,7 @@ public sealed partial class WgpuGraphicsDevice
                 ref readonly var resource = ref resources[map[i].Resource];
                 switch (resource.Info.Kind) {
                     case BindingKind.StorageBuffer when resource.ReadAliasesWrite:
-                    case BindingKind.UniformBuffer when !staged:
+                    case BindingKind.UniformBuffer when uniforms.IsNull:
                         WgpuUnsafe.wgpuBufferRelease(entry.Buffer);
                         break;
                     case BindingKind.Texture2D:

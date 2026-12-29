@@ -6,43 +6,18 @@ namespace Sia.Vulkan;
 
 public sealed partial class VkGraphicsDevice
 {
-    // Resources that borrow an image are scoped to one recording. The rest are device-owned.
+    // The logical texture generation changes on each acquisition. Native views
+    // live with the actual image, including images owned by a swap chain.
     private sealed unsafe class Bindings(VkGraphicsDevice device) : IDisposable
     {
-        private readonly List<(VkBufferAllocation Allocation, nint Data, uint Capacity)> _uploads = [];
-        private readonly Dictionary<TextureView<TextureId>, VkImageView> _views = [];
+        private readonly Dictionary<VkImage, ImageBindings> _images = [];
         private readonly Dictionary<SamplerDesc, VkSampler> _samplers = [];
         private readonly Dictionary<(VkFormat, LoadOp, StoreOp), VkRenderPass> _passes = [];
-        private readonly Dictionary<(VkImageView, VkRenderPass), VkFramebuffer> _framebuffers = [];
-        private int _page;
-        private uint _offset;
 
-        public VkDescriptorBufferInfo Stage(ReadOnlySpan<byte> bytes, uint alignment = 4)
+        private sealed class ImageBindings
         {
-            var start = (_offset + alignment - 1) & ~(alignment - 1);
-            while (_page < _uploads.Count && start + bytes.Length > _uploads[_page].Capacity) {
-                _page++;
-                start = 0;
-            }
-            if (_page == _uploads.Count) {
-                var capacity = Math.Max(64 * 1024, bytes.Length);
-                _uploads.EnsureCapacity(_page + 1);
-                var page = device.AllocateBuffer((ulong)capacity, VkBufferUsageFlags.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT
-                    | VkBufferUsageFlags.VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-                try {
-                    // Coherent native memory stays mapped until the page is destroyed.
-                    fixed (byte* data = Vk.MapMemory<byte>(device.Device, page.Memory, capacity))
-                        _uploads.Add((page, (nint)data, (uint)capacity));
-                }
-                catch {
-                    device.DestroyBufferCore(page);
-                    throw;
-                }
-            }
-            var (allocation, mapped, _) = _uploads[_page];
-            bytes.CopyTo(new Span<byte>((byte*)mapped + start, bytes.Length));
-            _offset = start + (uint)bytes.Length;
-            return new() { Buffer = allocation.Buffer, Offset = start, Range = (ulong)bytes.Length };
+            public readonly Dictionary<Subresources, VkImageView> Views = [];
+            public readonly Dictionary<(VkImageView, VkRenderPass), VkFramebuffer> Framebuffers = [];
         }
 
         public void Write(VkCommandBuffer commands, ReadOnlySpan<VkDescriptorSet> sets,
@@ -75,12 +50,12 @@ public sealed partial class VkGraphicsDevice
                             write.BufferInfo = &buffers[i];
                             break;
                         case BindingKind.UniformBuffer:
-                            buffers[i] = Stage(value.Constants.Span, Math.Max(4u, device.Limits.UniformAlignment));
+                            buffers[i] = device.Recording.Stage(value.Constants.Span, Math.Max(4u, device.Limits.UniformAlignment));
                             write.BufferInfo = &buffers[i];
                             break;
                         case BindingKind.Texture2D:
                             images[i] = new() {
-                                ImageView = View(commands, value.Texture),
+                                ImageView = View(commands, value.Texture, out _),
                                 ImageLayout = VkImageLayout.VK_IMAGE_LAYOUT_GENERAL
                             };
                             write.ImageInfo = &images[i];
@@ -118,10 +93,15 @@ public sealed partial class VkGraphicsDevice
             return sampler;
         }
 
-        private VkImageView View(VkCommandBuffer commands, TextureView<TextureId> view)
+        private VkImageView View(VkCommandBuffer commands, TextureView<TextureId> view, out ImageBindings image)
         {
-            if (_views.TryGetValue(view, out var cached)) return cached;
             var texture = device.GetTexture(view.Id);
+            // A cached view can outlive an abandoned command buffer and its initial transition.
+            if (!device._initializedImages.Contains(texture.Image) && device._pendingImages.Add(texture.Image))
+                Initialize(commands, texture.Image, device.GetTextureDesc(view.Id), view.Range.Aspect);
+            if (!_images.TryGetValue(texture.Image, out image!))
+                _images.Add(texture.Image, image = new());
+            if (image.Views.TryGetValue(view.Range, out var cached)) return cached;
             var range = new VkImageSubresourceRange {
                 AspectMask = view.Range.Aspect == Aspect.Color ? VkImageAspectFlags.VK_IMAGE_ASPECT_COLOR_BIT
                     : VkImageAspectFlags.VK_IMAGE_ASPECT_DEPTH_BIT,
@@ -137,27 +117,29 @@ public sealed partial class VkGraphicsDevice
                 ViewType = VkImageViewType.VK_IMAGE_VIEW_TYPE_2D,
                 SubresourceRange = range
             });
-            _views.Add(view, handle);
-
-            // Transition the whole image once. Aborting a command buffer must not publish the transition.
-            if (!device._initializedImages.Contains(texture.Image) && device._pendingImages.Add(texture.Image)) {
-                var desc = device.GetTextureDesc(view.Id);
-                var barrier = new VkImageMemoryBarrier {
-                    SType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-                    OldLayout = VkImageLayout.VK_IMAGE_LAYOUT_UNDEFINED,
-                    NewLayout = VkImageLayout.VK_IMAGE_LAYOUT_GENERAL,
-                    SrcQueueFamilyIndex = uint.MaxValue,
-                    DstQueueFamilyIndex = uint.MaxValue,
-                    DstAccessMask = VkAccessFlags.VK_ACCESS_MEMORY_READ_BIT | VkAccessFlags.VK_ACCESS_MEMORY_WRITE_BIT,
-                    Image = texture.Image,
-                    SubresourceRange = new() {
-                        AspectMask = range.AspectMask, LevelCount = desc.Mips, LayerCount = desc.Layers
-                    }
-                };
-                Vk.PipelineBarrier(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                    VkPipelineStageFlags.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, images: [barrier]);
-            }
+            image.Views.Add(view.Range, handle);
             return handle;
+        }
+
+        private static void Initialize(VkCommandBuffer commands, VkImage image, in TextureDesc desc, Aspect aspect)
+        {
+            var barrier = new VkImageMemoryBarrier {
+                SType = VkStructureType.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                OldLayout = VkImageLayout.VK_IMAGE_LAYOUT_UNDEFINED,
+                NewLayout = VkImageLayout.VK_IMAGE_LAYOUT_GENERAL,
+                SrcQueueFamilyIndex = uint.MaxValue,
+                DstQueueFamilyIndex = uint.MaxValue,
+                DstAccessMask = VkAccessFlags.VK_ACCESS_MEMORY_READ_BIT | VkAccessFlags.VK_ACCESS_MEMORY_WRITE_BIT,
+                Image = image,
+                SubresourceRange = new() {
+                    AspectMask = aspect == Aspect.Color ? VkImageAspectFlags.VK_IMAGE_ASPECT_COLOR_BIT
+                        : VkImageAspectFlags.VK_IMAGE_ASPECT_DEPTH_BIT,
+                    LevelCount = desc.Mips,
+                    LayerCount = desc.Layers
+                }
+            };
+            Vk.PipelineBarrier(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                VkPipelineStageFlags.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, images: [barrier]);
         }
 
         public void BeginRenderPass(VkCommandBuffer commands, in RenderTarget target)
@@ -168,14 +150,14 @@ public sealed partial class VkGraphicsDevice
             var height = Math.Max(1u, desc.Height >> mip);
             if (width > device._limits.MaxFramebufferWidth || height > device._limits.MaxFramebufferHeight)
                 throw new NotSupportedException("The selected render target exceeds the Vulkan framebuffer limits.");
-            var view = View(commands, target.Color);
+            var view = View(commands, target.Color, out var image);
             var format = ImageFormat(desc.Format);
             var key = (format, target.Load, target.Store);
             if (!_passes.TryGetValue(key, out var pass)) {
                 pass = device.CreateRenderPass(format, target.Load, target.Store);
                 _passes.Add(key, pass);
             }
-            if (!_framebuffers.TryGetValue((view, pass), out var framebuffer)) {
+            if (!image.Framebuffers.TryGetValue((view, pass), out var framebuffer)) {
                 framebuffer = Vk.CreateFramebuffer(device.Device, new VkFramebufferCreateInfo {
                     SType = VkStructureType.VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
                     RenderPass = pass,
@@ -185,7 +167,7 @@ public sealed partial class VkGraphicsDevice
                     Height = height,
                     Layers = 1
                 });
-                _framebuffers.Add((view, pass), framebuffer);
+                image.Framebuffers.Add((view, pass), framebuffer);
             }
             var area = new VkRect2D { Extent = new() { Width = width, Height = height } };
             var clear = new VkClearValue();
@@ -205,25 +187,18 @@ public sealed partial class VkGraphicsDevice
             Vk.SetScissor(commands, area);
         }
 
-        public void Reset()
+        public void ReleaseImage(VkImage handle)
         {
-            foreach (var framebuffer in _framebuffers.Values) Vk.DestroyFramebuffer(device.Device, framebuffer);
-            _framebuffers.Clear();
-            foreach (var view in _views.Values) Vk.DestroyImageView(device.Device, view);
-            _views.Clear();
-            _page = 0;
-            _offset = 0;
+            if (!_images.Remove(handle, out var image)) return;
+            foreach (var framebuffer in image.Framebuffers.Values) Vk.DestroyFramebuffer(device.Device, framebuffer);
+            foreach (var view in image.Views.Values) Vk.DestroyImageView(device.Device, view);
         }
 
         public void Dispose()
         {
-            Reset();
+            foreach (var image in _images.Keys) ReleaseImage(image);
             foreach (var pass in _passes.Values) Vk.DestroyRenderPass(device.Device, pass);
             foreach (var sampler in _samplers.Values) Vk.DestroySampler(device.Device, sampler);
-            foreach (var page in _uploads) {
-                Vk.UnmapMemory(device.Device, page.Allocation.Memory);
-                device.DestroyBufferCore(page.Allocation);
-            }
         }
     }
 }

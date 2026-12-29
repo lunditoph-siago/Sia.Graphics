@@ -228,6 +228,7 @@ public sealed partial class VkGraphicsDevice
                 }
             }
 
+            foreach (var image in _images) device._bindings.ReleaseImage(image);
             foreach (var semaphore in _finished)
                 if (semaphore != default) Vk.DestroySemaphore(device.Device, semaphore);
             if (Available != default) Vk.DestroySemaphore(device.Device, Available);

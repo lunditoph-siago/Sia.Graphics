@@ -141,7 +141,7 @@ public sealed partial class Dx12GraphicsDevice
         return ValueTask.CompletedTask;
     }
 
-    protected override void CopyCore(
+    protected override unsafe void CopyCore(
         ComPtr<ID3D12GraphicsCommandList> commands,
         ComPtr<ID3D12Resource> source,
         ComPtr<ID3D12Resource> destination,
@@ -153,13 +153,16 @@ public sealed partial class Dx12GraphicsDevice
         // READBACK heaps are permanently in COPY_DEST. Default heaps can be
         // reused by subsequent copies or pipeline bindings in the same list.
         var readback = (destinationUsage & BufferUsage.Readback) != 0;
-        Dx12.Transition(commands, source, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        using var from = source.Borrow();
+        using var to = destination.Borrow();
+        Span<D3D12_RESOURCE_BARRIER> transitions = stackalloc D3D12_RESOURCE_BARRIER[readback ? 1 : 2];
+        transitions[0] = Dx12.TransitionBarrier(from.Pointer, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
         if (!readback)
-            Dx12.Transition(commands, destination, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
-        Dx12.CopyBuffer(commands, source, destination, byteCount, sourceByteOffset, destinationByteOffset);
-        if (!readback)
-            Dx12.Transition(commands, destination, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
-        Dx12.Transition(commands, source, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+            transitions[1] = Dx12.TransitionBarrier(to.Pointer, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+        Dx12.ResourceBarrier(commands, transitions);
+        using var list = commands.Borrow();
+        list.Pointer->CopyBufferRegion(to.Pointer, destinationByteOffset, from.Pointer, sourceByteOffset, byteCount);
+        Dx12.RestoreTransitions(commands, transitions);
     }
 
     protected override void DispatchCore(ComPtr<ID3D12GraphicsCommandList> commands, Grid groups)
@@ -176,7 +179,7 @@ public sealed partial class Dx12GraphicsDevice
 
     protected override void DrawCore(ComPtr<ID3D12GraphicsCommandList> commands, DrawRange draw)
     {
-        if (_portableDraw) Dx12.PushGraphicsConstants(commands, 0, (draw.FirstVertex, draw.FirstInstance));
+        if (_recording!.PortableDraw) Dx12.PushGraphicsConstants(commands, 0, (draw.FirstVertex, draw.FirstInstance));
         Dx12.Draw(commands, draw.VertexCount, draw.InstanceCount, draw.FirstVertex, draw.FirstInstance);
     }
 

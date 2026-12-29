@@ -89,10 +89,7 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
             // A cached allocation carries no initialization across executions.
             foreach (var buffer in _boundBuffers.Values) buffer.Initialized?.Clear();
             foreach (var texture in _boundTextures.Values) texture.Coverage?.Reset();
-            foreach (var pass in handlers) {
-                var context = new RenderGraphPassContext(this, pass, batch);
-                pass.Handler(context);
-            }
+            foreach (var pass in handlers) pass.Execute(batch);
             foreach (var (initialized, required, name) in _bufferExports) {
                 if (!RenderGraphCompiler.BufferHistory.IsBufferCovered(initialized, required))
                     throw new InvalidOperationException($"Cannot export uninitialized storage in '{name}'.");

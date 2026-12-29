@@ -14,16 +14,17 @@ public sealed partial class VkGraphicsDevice
     private VulkanSwapChain? _pendingFrame;
 
     // Everything written during recording remains private to this slot until its fence signals.
-    private sealed class Frame(VkGraphicsDevice device) : IDisposable
+    private sealed partial class Frame(VkGraphicsDevice device) : IDisposable
     {
-        public readonly Bindings Bindings = new(device);
         public VkCommandBuffer Commands;
         public VkFence Fence;
         public VkSemaphore Acquire;
+        public bool ReadsBack;
         public TaskCompletionSource? Completion;
 
         public void Begin()
         {
+            ReadsBack = false;
             if (Commands == default) Commands = Vk.AllocateCommandBuffer(device.Device, device._pool);
             if (Fence == default) Fence = Vk.CreateFence(device.Device);
             else Vk.ResetFences(device.Device, [Fence]);
@@ -33,7 +34,7 @@ public sealed partial class VkGraphicsDevice
 
         public void Dispose()
         {
-            Bindings.Dispose();
+            ResetUploads(0);
             if (Acquire != default) Vk.DestroySemaphore(device.Device, Acquire);
             if (Fence != default) Vk.DestroyFence(device.Device, Fence);
         }
@@ -56,11 +57,12 @@ public sealed partial class VkGraphicsDevice
     protected override void SubmitCore(VkCommandBuffer commands)
     {
         try {
-            Synchronize(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_HOST_BIT, VkAccessFlags.VK_ACCESS_HOST_READ_BIT);
+            var frame = Recording;
+            if (frame.ReadsBack)
+                Synchronize(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_HOST_BIT, VkAccessFlags.VK_ACCESS_HOST_READ_BIT);
             Vk.EndCommandBuffer(commands);
             _initializedImages.EnsureCapacity(_initializedImages.Count + _pendingImages.Count);
             var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var frame = Recording;
             Submit(commands, _pendingFrame, frame.Fence);
             frame.Completion = completion;
             _inFlight.Enqueue(frame);
@@ -95,7 +97,7 @@ public sealed partial class VkGraphicsDevice
     {
         _pendingImages.Clear();
         _pendingFrame = null;
-        if (Recording.Completion == null) Recording.Bindings.Reset();
+        if (Recording.Completion == null) Recording.ResetUploads();
         else _slot = (_slot + 1) % k_FrameCount;
     }
 
@@ -155,7 +157,7 @@ public sealed partial class VkGraphicsDevice
             throw LoseDevice(ex);
         }
         _inFlight.Dequeue();
-        frame.Bindings.Reset();
+        frame.ResetUploads();
         frame.Completion!.SetResult();
         frame.Completion = null;
         return true;
@@ -166,7 +168,7 @@ public sealed partial class VkGraphicsDevice
         _lost = true;
         var error = new DeviceLostException("The Vulkan device was lost during submission.", cause);
         while (_inFlight.TryDequeue(out var frame)) {
-            frame.Bindings.Reset();
+            frame.ResetUploads();
             frame.Completion!.SetException(error);
             frame.Completion = null;
         }

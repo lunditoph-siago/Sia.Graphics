@@ -20,6 +20,7 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
     private readonly VkPhysicalDeviceMemoryProperties _memory;
     private readonly VkPhysicalDeviceLimits _limits;
     private readonly uint _spirvVersion;
+    private readonly Bindings _bindings;
     private readonly HashSet<VkImage> _initializedImages = [];
     private readonly HashSet<VkImage> _pendingImages = [];
     private bool _lost;
@@ -38,6 +39,7 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
         uint family, Type? surfaceKind)
     {
         _instance = instance;
+        _bindings = new(this);
         _family = family;
         _surfaceKind = surfaceKind;
         PhysicalDevice = physicalDevice;
@@ -223,21 +225,9 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
     protected override void DestroyTextureCore(VkTextureAllocation texture)
     {
         _initializedImages.Remove(texture.Image);
+        _bindings.ReleaseImage(texture.Image);
         Vk.DestroyImage(Device, texture.Image);
         Vk.FreeMemory(Device, texture.Memory);
-    }
-
-    protected override void UploadCore(VkBufferAllocation buffer, ulong byteOffset, scoped ReadOnlySpan<byte> data)
-    {
-        // A host write is outside the queue and must not race an earlier device read.
-        Drain();
-        var mapped = Vk.MapMemory<byte>(Device, buffer.Memory, data.Length, byteOffset);
-        try {
-            data.CopyTo(mapped);
-        }
-        finally {
-            Vk.UnmapMemory(Device, buffer.Memory);
-        }
     }
 
     protected override ValueTask ReadCoreAsync<T>(
@@ -270,16 +260,6 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
         Vk.PipelineBarrier(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stages, [barrier]);
     }
 
-    protected override void UploadCore(VkCommandBuffer commands, VkBufferAllocation destination,
-        ulong byteOffset, scoped ReadOnlySpan<byte> data)
-    {
-        // The frame fence protects staging. Order the overwrite after earlier GPU reads.
-        // PrepareCore on the next dispatch/draw/copy makes transfer writes visible.
-        var source = Recording.Bindings.Stage(data);
-        Synchronize(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_TRANSFER_BIT, VkAccessFlags.VK_ACCESS_TRANSFER_WRITE_BIT);
-        Vk.CopyBuffer(commands, source.Buffer, destination.Buffer, source.Range, source.Offset, byteOffset);
-    }
-
     protected override void CopyCore(
         VkCommandBuffer commands,
         VkBufferAllocation source,
@@ -291,6 +271,7 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
     {
         PrepareCore(commands);
         Vk.CopyBuffer(commands, source.Buffer, destination.Buffer, byteCount, sourceByteOffset, destinationByteOffset);
+        if ((destinationUsage & BufferUsage.Readback) != 0) Recording.ReadsBack = true;
     }
 
     protected override void DispatchCore(VkCommandBuffer commands, Grid groups)
@@ -305,6 +286,7 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
     protected override void DisposeCore()
     {
         foreach (var frame in _frames) frame?.Dispose();
+        _bindings.Dispose();
         Vk.DestroyCommandPool(Device, _pool);
         Vk.DestroyDevice(Device);
         Vk.DestroyInstance(_instance);

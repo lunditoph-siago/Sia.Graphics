@@ -66,19 +66,15 @@ public readonly ref struct RenderGraphPassContext
         params ReadOnlySpan<RenderGraphBufferKey> fullyWritten)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
-        if (Pass.Kind != RenderGraphPassKind.Compute || !_batch.TryCompute(out var compute, _bindings))
-            throw new InvalidOperationException("Dispatch requires a compute pass.");
-        _bindings.BeginCommand(fullyWritten);
+        var compute = _bindings.BeginCompute(_batch, fullyWritten);
         compute.Dispatch(pipeline, in args, groups);
-        _bindings.CommitWrites();
+        if (groups.X != 0 && groups.Y != 0 && groups.Z != 0) _bindings.CommitWrites();
     }
 
     public void DispatchIndirect<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Slice<BufferId, uint> groups)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
-        if (Pass.Kind != RenderGraphPassKind.Compute || !_batch.TryCompute(out var compute, _bindings))
-            throw new InvalidOperationException("Dispatch requires a compute pass.");
-        _bindings.BeginCommand();
+        var compute = _bindings.BeginCompute(_batch);
         _bindings.CheckBuffer(groups.AsBytes(), Access.Read, RenderGraphBufferUsage.Indirect);
         compute.DispatchIndirect(pipeline, in args, groups);
         // A zero grid is legal. An indirect write cannot establish initialization
@@ -88,9 +84,7 @@ public readonly ref struct RenderGraphPassContext
     public void Draw<TArgs>(in RenderTarget target, RenderPipeline<TArgs> pipeline, in TArgs args, DrawRange draw)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
-        if (Pass.Kind != RenderGraphPassKind.Render || !_batch.TryRender(out var render, _bindings))
-            throw new InvalidOperationException("Draw requires a render pass.");
-        _bindings.BeginCommand();
+        var render = _bindings.BeginRender(_batch);
         render.Draw(target, pipeline, in args, draw);
         _bindings.CommitAttachment(target);
     }
@@ -101,11 +95,42 @@ internal sealed class PassBindings(RenderGraphRegistry registry, CompiledRenderG
 {
     private List<(RenderGraphBufferHandle Buffer, RenderGraphBufferRange Range)>? _writes;
     private TextureCoverage? _attachment;
+    private IComputeBatch? _compute;
+    private IRenderBatch? _render;
 
     public CompiledRenderGraphPass Pass => pass;
-    public RenderGraphPassHandler Handler => handler;
 
-    public void BeginCommand(ReadOnlySpan<RenderGraphBufferKey> fullyWritten = default)
+    public void Execute(IBatch batch)
+    {
+        try {
+            handler(new(registry, this, batch));
+        }
+        finally {
+            // The graph outlives the batch, including when a handler throws.
+            _compute = null;
+            _render = null;
+            _attachment = null;
+            _writes?.Clear();
+        }
+    }
+
+    public IComputeBatch BeginCompute(IBatch batch, ReadOnlySpan<RenderGraphBufferKey> fullyWritten = default)
+    {
+        if (_compute == null && (Pass.Kind != RenderGraphPassKind.Compute || !batch.TryCompute(out _compute, this)))
+            throw new InvalidOperationException("Dispatch requires a compute pass.");
+        BeginCommand(fullyWritten);
+        return _compute;
+    }
+
+    public IRenderBatch BeginRender(IBatch batch)
+    {
+        if (_render == null && (Pass.Kind != RenderGraphPassKind.Render || !batch.TryRender(out _render, this)))
+            throw new InvalidOperationException("Draw requires a render pass.");
+        BeginCommand();
+        return _render;
+    }
+
+    private void BeginCommand(ReadOnlySpan<RenderGraphBufferKey> fullyWritten = default)
     {
         _attachment = null;
         _writes?.Clear();

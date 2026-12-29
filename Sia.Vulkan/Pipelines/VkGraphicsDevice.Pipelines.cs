@@ -9,7 +9,7 @@ public sealed partial class VkGraphicsDevice
 {
     protected override IDisposable? RenderEmptyCore(VkCommandBuffer commands, in RenderTarget target)
     {
-        Recording.Bindings.BeginRenderPass(commands, target);
+        _bindings.BeginRenderPass(commands, target);
         Vk.EndRenderPass(commands);
         return null;
     }
@@ -42,7 +42,7 @@ public sealed partial class VkGraphicsDevice
     {
         private readonly VkGraphicsDevice _device;
         private readonly VkPipelineBindPoint _point;
-        private readonly ReadOnlyMemory<PhysicalBinding> _bindings;
+        private readonly ReadOnlyMemory<PhysicalBinding> _map;
         private readonly VkDescriptorSetLayout[] _sets;
         private readonly VkDescriptorPoolSize[] _sizes;
         private const int k_SnapshotsPerPool = 8;
@@ -55,11 +55,11 @@ public sealed partial class VkGraphicsDevice
         public Pipeline(VkGraphicsDevice device, ShaderArtifact shader, ShaderArtifact? fragment = null, Format color = default)
         {
             _device = device;
-            _bindings = shader.Bindings;
+            _map = shader.Bindings;
             _point = fragment == null ? VkPipelineBindPoint.VK_PIPELINE_BIND_POINT_COMPUTE
                 : VkPipelineBindPoint.VK_PIPELINE_BIND_POINT_GRAPHICS;
             var count = 0u;
-            foreach (var binding in _bindings.Span) {
+            foreach (var binding in _map.Span) {
                 if (binding.Group >= device._limits.MaxBoundDescriptorSets)
                     throw new NotSupportedException($"Vulkan descriptor set {binding.Group} exceeds the device limit.");
                 count = Math.Max(count, binding.Group + 1);
@@ -96,8 +96,8 @@ public sealed partial class VkGraphicsDevice
             ref readonly var limits = ref _device._limits;
             var totals = new Dictionary<VkDescriptorType, uint>();
             var logical = shader.Layout.GetBindings();
-            for (var i = 0; i < _bindings.Length; i++) {
-                var binding = _bindings.Span[i];
+            for (var i = 0; i < _map.Length; i++) {
+                var binding = _map.Span[i];
                 var type = DescriptorType(binding.Kind);
                 var total = binding.Kind switch {
                     BindingKind.StorageBuffer => limits.MaxDescriptorSetStorageBuffers,
@@ -115,7 +115,7 @@ public sealed partial class VkGraphicsDevice
             }
             foreach (var visibility in Enum.GetValues<ShaderVisibility>()) {
                 uint images = 0, samplers = 0, resources = 0;
-                foreach (var binding in _bindings.Span) {
+                foreach (var binding in _map.Span) {
                     if (!binding.Visibility.HasFlag(visibility)) continue;
                     resources++;
                     if (binding.Kind == BindingKind.Texture2D) images++;
@@ -133,7 +133,7 @@ public sealed partial class VkGraphicsDevice
         private VkDescriptorSetLayout CreateSetLayout(uint group)
         {
             var bindings = new List<VkDescriptorSetLayoutBinding>();
-            foreach (var binding in _bindings.Span) {
+            foreach (var binding in _map.Span) {
                 if (binding.Group != group) continue;
                 var flags = default(VkShaderStageFlags);
                 if (binding.Visibility.HasFlag(ShaderVisibility.Compute)) flags |= VkShaderStageFlags.VK_SHADER_STAGE_COMPUTE_BIT;
@@ -179,13 +179,12 @@ public sealed partial class VkGraphicsDevice
         public override IDisposable? Bind(VkCommandBuffer commands, ReadOnlySpan<BoundResource> resources, RenderTarget? target)
         {
             Vk.BindPipeline(commands, _point, _pipeline);
-            var recording = _device.Recording.Bindings;
             if (_sets.Length != 0) {
                 var sets = NextSets();
-                recording.Write(commands, sets, _bindings.Span, resources);
+                _device._bindings.Write(commands, sets, _map.Span, resources);
                 Vk.BindDescriptorSets(commands, _point, _layout, 0, sets);
             }
-            if (target is { } draw) recording.BeginRenderPass(commands, draw);
+            if (target is { } draw) _device._bindings.BeginRenderPass(commands, draw);
             return null;
         }
 

@@ -41,6 +41,9 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
         return Prepare(ReadCanonical(assemblyImage, intrinsicImage, kernel, layout));
     }
 
+    internal static CanonicalModule Prepare(CompilationSession session, ShaderKernel kernel, KernelAbiLayout layout)
+        => Prepare(ReadCanonical(session.Reader, session.Intrinsics, kernel, layout));
+
     private static CanonicalModule Prepare(CanonicalModule frontend)
     {
         var source = new NativeModuleSource(frontend.Declarations, frontend.Functions,
@@ -77,6 +80,12 @@ internal sealed partial class RuntimeShaderLowering(PEReader pe, MetadataReader 
         using var stream = new MemoryStream(assemblyImage.ToArray(), writable: false);
         using var pe = new PEReader(stream, PEStreamOptions.PrefetchEntireImage);
         using var intrinsics = IntrinsicCatalog.Open(intrinsicImage);
+        return ReadCanonical(pe, intrinsics, kernel, layout);
+    }
+
+    private static CanonicalModule ReadCanonical(PEReader pe, IntrinsicCatalog intrinsics,
+        ShaderKernel kernel, KernelAbiLayout layout)
+    {
         var metadata = pe.GetMetadataReader();
         var lowering = new RuntimeShaderLowering(pe, metadata, new CilCallResolver(metadata, intrinsics));
         return lowering.ReadCanonical(kernel, layout);

@@ -14,7 +14,7 @@ public sealed class ComputeGraph
     private ComputePlan? _current;
 
     private sealed record Node(ComputeCommandKind Kind, ComputeKernel? Kernel,
-        RenderGraphBufferUse[] Uses, HashSet<int> Dependencies, int Level);
+        RenderGraphBufferUse[] Uses, HashSet<int> Dependencies, HashSet<int>? Ordering, int Level);
 
     public ComputeGraph(int cacheCapacity = 8)
     {
@@ -32,13 +32,13 @@ public sealed class ComputeGraph
     public RenderGraphBufferHandle CreateBuffer(RenderGraphBufferDescriptor descriptor)
         => AddBuffer(descriptor, false);
 
-    private RenderGraphBufferHandle AddBuffer(RenderGraphBufferDescriptor descriptor, bool imported)
+    private RenderGraphBufferHandle AddBuffer(RenderGraphBufferDescriptor descriptor, bool imported, bool invalidate = true)
     {
         RenderGraphValidation.Validate(descriptor);
         var handle = new RenderGraphBufferHandle(_id, _buffers.Count);
         _buffers.Add(new(descriptor, imported, false, Usage.None));
         _history.Add(new());
-        Invalidate();
+        if (invalidate) Invalidate();
         return handle;
     }
 
@@ -63,6 +63,63 @@ public sealed class ComputeGraph
         foreach (ref readonly var history in CollectionsMarshal.AsSpan(_history))
             history.Reset();
         _current = null;
+    }
+
+    // A coroutine appends several commands as one operation. Defer cache invalidation
+    // until they all succeed and only pay to reconstruct resource history on failure.
+    internal readonly struct CoroutineRecording
+    {
+        private readonly ComputeGraph _graph;
+        private readonly int _start;
+        private readonly ComputePlan? _plan;
+        private readonly RenderGraphBufferDefinition _previous;
+
+        public ComputeBinding Frame { get; }
+
+        public CoroutineRecording(ComputeGraph graph, RenderGraphBufferHandle frame, string entryPoint,
+            uint size, ulong limit)
+        {
+            _graph = graph;
+            _start = graph.Count;
+            _plan = graph._current;
+            if (!frame.IsValid) {
+                frame = graph.AddBuffer(new($"{entryPoint}.frame", size, Usage.Storage), imported: false, invalidate: false);
+            }
+            else {
+                _previous = graph.GetBuffer(frame);
+                var descriptor = _previous.Descriptor;
+                if (size > descriptor.Size) {
+                    var capacity = Math.Max(size, Math.Min(limit, descriptor.Size * 2));
+                    graph._buffers[frame.Index] = _previous with {
+                        Descriptor = new(descriptor.Name, capacity, descriptor.Usage)
+                    };
+                }
+            }
+            // The shader must see the requested range, never spare capacity.
+            Frame = new(frame, new(0, size));
+        }
+
+        public void Commit()
+        {
+            if (Frame.Range.Size > _previous.Descriptor.Size) _graph.Invalidate();
+        }
+
+        public void Rollback()
+        {
+            if (_previous.Descriptor.Size == 0) {
+                _graph._buffers.RemoveAt(Frame.Buffer.Index);
+                _graph._history.RemoveAt(Frame.Buffer.Index);
+            }
+            else {
+                _graph._buffers[Frame.Buffer.Index] = _previous;
+            }
+            if (_graph.Count == _start) return;
+            var prefix = _graph._nodes.GetRange(0, _start);
+            _graph.Reset();
+            foreach (var node in prefix)
+                _graph.Append(node.Kind, node.Kernel, node.Uses);
+            _graph._current = _plan;
+        }
     }
 
     public int Clear(params ReadOnlySpan<ComputeBinding> destinations)
@@ -142,13 +199,18 @@ public sealed class ComputeGraph
             history[use.BufferIndex].ValidateRead(buffers[use.BufferIndex], use, name);
 
         var dependencies = new HashSet<int>();
+        HashSet<int>? ordering = null;
         foreach (ref readonly var use in uses.AsSpan())
-            history[use.BufferIndex].Record(buffers[use.BufferIndex], use, index, dependencies);
+            history[use.BufferIndex].Record(buffers[use.BufferIndex], use, index, dependencies, ref ordering);
 
         var level = 0;
         foreach (var dependency in dependencies)
             level = Math.Max(level, _nodes[dependency].Level + 1);
-        _nodes.Add(new(kind, kernel, uses, dependencies, level));
+        if (ordering != null) {
+            foreach (var reader in ordering)
+                level = Math.Max(level, _nodes[reader].Level + 1);
+        }
+        _nodes.Add(new(kind, kernel, uses, dependencies, ordering, level));
         _current = null;
         return index;
     }
@@ -169,8 +231,16 @@ public sealed class ComputeGraph
         }
 
         var nodes = _nodes.ToArray();
-        var passes = nodes.Select(n => new RenderGraphPassDefinition(
-            n.Kernel?.Name ?? n.Kind.ToString(), RenderGraphPassKind.Compute, n.Uses, [], [], false)).ToArray();
+        var passes = new RenderGraphPassDefinition[nodes.Length];
+        var dependencies = new HashSet<int>[nodes.Length];
+        HashSet<int>?[]? orderOnly = null;
+        for (var i = 0; i < nodes.Length; i++) {
+            var node = nodes[i];
+            passes[i] = new(node.Kernel?.Name ?? node.Kind.ToString(), RenderGraphPassKind.Compute, node.Uses, [], [], false);
+            dependencies[i] = node.Dependencies;
+            if (node.Ordering is not null)
+                (orderOnly ??= new HashSet<int>?[nodes.Length])[i] = node.Ordering;
+        }
         var definition = new RenderGraphDefinition(_id, [.. _buffers], [], passes) {
             PassGraphId = RenderGraphBuilder.NextGraphId()
         };
@@ -179,7 +249,7 @@ public sealed class ComputeGraph
             .ThenBy(i => nodes[i].Kind == ComputeCommandKind.Clear ? 0 : 1)
             .ThenBy(i => nodes[i].Kernel?.Name, StringComparer.Ordinal)
             .ToArray();
-        var graph = RenderGraphCompiler.Compile(definition, nodes.Select(n => n.Dependencies).ToArray(), order);
+        var graph = RenderGraphCompiler.Compile(definition, dependencies, order, orderOnly);
         var commands = graph.Passes.Select(pass => {
             var node = nodes[pass.DeclarationIndex];
             return new ComputeCommand(node.Kind, node.Kernel, pass, node.Level);

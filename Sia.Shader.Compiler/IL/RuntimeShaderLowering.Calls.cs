@@ -1,6 +1,7 @@
 using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
+using Sia.Shader.Compiler.Diagnostics;
 using Sia.Shader.Compiler.Metadata;
 using Sia.Shader.Compiler.Translation.IR;
 
@@ -43,7 +44,7 @@ internal sealed partial class RuntimeShaderLowering
             };
     }
 
-    private void Call(CilInstruction instruction, Stack<Value> stack, Block body, GenericContext? context)
+    private void Call(CilInstruction instruction, Stack<Value> stack, Block body, MethodDefinition caller, GenericContext? context)
     {
         var at = instruction.Offset;
         var call = calls.Resolve(instruction.Operand.GetInt32(at), context);
@@ -94,6 +95,16 @@ internal sealed partial class RuntimeShaderLowering
             stack.Push(new(new Expression.Access(array.Expression, index, Pointer(array.Expression, type.Element)), true)); return;
         }
         if (call.Intrinsic is IntrinsicKind.AtomicAdd or IntrinsicKind.AtomicExchange) {
+            if (call.Owner is { Name: MetadataNames.k_StorageBufferName, ElementType: { } element }
+                && !AtomicElementRule.Supports(element.Name)) {
+                var method = $"{MetadataNames.GetTypeName(metadata, caller.GetDeclaringType())}.{metadata.GetString(caller.Name)}";
+                var name = element.Key;
+                var error = AtomicElementRule.Error(call.Intrinsic.Value, name, method, at);
+                var signature = caller.DecodeSignature(new KernelTypeProvider(), null);
+                var callerKey = AtomicElementRule.CallerKey(method, signature.GenericParameterCount,
+                    signature.ParameterTypes.Select(static p => p.IsByReference ? p.Key + "&" : p.Key));
+                throw new ShaderCompilationException(error, call.Intrinsic.Value, name, callerKey);
+            }
             var array = receiver ?? throw Error(at, "Missing atomic buffer receiver.");
             var type = ValueType(array.Expression) as ShaderType.Array;
             var atomic = type?.Element as ShaderType.Atomic ?? throw Error(at, "Atomic receiver requires an integer writable array.");

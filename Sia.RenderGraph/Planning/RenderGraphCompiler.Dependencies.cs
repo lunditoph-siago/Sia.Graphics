@@ -6,9 +6,11 @@ namespace Sia.RenderGraph;
 public static partial class RenderGraphCompiler
 {
     private static HashSet<int>[] BuildDependencies(
-        RenderGraphDefinition definition)
+        RenderGraphDefinition definition, out int[] declaredOrder, out HashSet<int>?[] orderOnly)
     {
+        orderOnly = new HashSet<int>?[definition.PassCount];
         if (definition.PassCount == 0 && definition.TextureCount == 0) {
+            declaredOrder = [];
             return [];
         }
 
@@ -20,8 +22,8 @@ public static partial class RenderGraphCompiler
         var bufferHistory = new BufferHistory[definition.BufferCount];
         var textureReaders = new List<TextureHistory>?[definition.TextureCount];
         var textureWriters = new List<TextureHistory>?[definition.TextureCount];
-        var declaredOrder = SortPasses(
-            definition, dependencies, Enumerable.Repeat(true, definition.PassCount).ToArray());
+        var validated = new RenderGraphTextureSubresourceRange?[definition.TextureCount];
+        declaredOrder = SortPasses(definition, dependencies);
         foreach (var passIndex in declaredOrder) {
             var pass = definition.Passes[passIndex];
             var passDependencies = dependencies[passIndex];
@@ -29,11 +31,12 @@ public static partial class RenderGraphCompiler
                 definition,
                 pass,
                 bufferHistory,
-                textureWriters);
+                textureWriters,
+                validated);
 
             foreach (ref readonly var use in pass.Buffers.AsSpan()) {
                 bufferHistory[use.BufferIndex].Record(
-                    definition.Buffers[use.BufferIndex], use, passIndex, passDependencies);
+                    definition.Buffers[use.BufferIndex], use, passIndex, passDependencies, ref orderOnly[passIndex]);
             }
 
             foreach (var use in pass.Textures) {
@@ -45,8 +48,9 @@ public static partial class RenderGraphCompiler
                         CollectionsMarshal.AsSpan(writers), format, use.Subresources);
                 }
                 if (Writes(use.Access)) {
-                    if (readers is not null) {
-                        AddTextureDependencies(passDependencies, passIndex,
+                    validated[use.TextureIndex] = null;
+                    if (readers is { Count: > 0 }) {
+                        AddTextureDependencies(orderOnly[passIndex] ??= [], passIndex,
                             CollectionsMarshal.AsSpan(readers), format, use.Subresources);
                     }
                     RemoveMatchingTextureHistory(readers, use.Subresources);
@@ -74,14 +78,16 @@ public static partial class RenderGraphCompiler
             RenderGraphDefinition definition,
             RenderGraphPassDefinition pass,
             BufferHistory[] bufferHistory,
-            List<TextureHistory>?[] textureWriters)
+            List<TextureHistory>?[] textureWriters,
+            RenderGraphTextureSubresourceRange?[] validated)
         {
             foreach (ref readonly var use in pass.Buffers.AsSpan()) {
                 bufferHistory[use.BufferIndex].ValidateRead(definition.Buffers[use.BufferIndex], use, pass.Name);
             }
 
             foreach (var use in pass.Textures) {
-                if (!Reads(use.Access)) {
+                // Repeated reads can reuse coverage until the next write. Still record every dependency.
+                if (!Reads(use.Access) || validated[use.TextureIndex] == use.Subresources) {
                     continue;
                 }
                 var resource = definition.Textures[use.TextureIndex];
@@ -90,6 +96,7 @@ public static partial class RenderGraphCompiler
                     throw new RenderGraphCompilationException(
                         $"Pass '{pass.Name}' reads uninitialized or discarded subresources of texture '{resource.Descriptor.Name}'.");
                 }
+                validated[use.TextureIndex] = use.Subresources;
             }
         }
 
@@ -194,7 +201,8 @@ public static partial class RenderGraphCompiler
             in RenderGraphBufferDefinition buffer,
             in RenderGraphBufferUse use,
             int passIndex,
-            HashSet<int> dependencies)
+            HashSet<int> dependencies,
+            ref HashSet<int>? ordering)
         {
             if (_writers is not null) {
                 AddBufferDependencies(dependencies, passIndex, CollectionsMarshal.AsSpan(_writers), use.Range);
@@ -203,8 +211,8 @@ public static partial class RenderGraphCompiler
                 (_readers ??= []).Add(new(passIndex, use.Range));
                 return;
             }
-            if (_readers is not null) {
-                AddBufferDependencies(dependencies, passIndex, CollectionsMarshal.AsSpan(_readers), use.Range);
+            if (_readers is { Count: > 0 }) {
+                AddBufferDependencies(ordering ??= [], passIndex, CollectionsMarshal.AsSpan(_readers), use.Range);
                 RemoveMatchingBufferHistory(_readers, use.Range);
             }
             if (_writers is not null) {
@@ -220,24 +228,23 @@ public static partial class RenderGraphCompiler
             List<RenderGraphBufferRange> initialized,
             RenderGraphBufferRange requested)
         {
-            var end = requested.Offset + requested.Size;
-            var cursor = requested.Offset;
-            foreach (var range in initialized) {
-                var rangeEnd = range.Offset + range.Size;
-                if (rangeEnd <= cursor) {
-                    continue;
-                }
-                if (range.Offset > cursor) {
-                    return false;
-                }
+            // Adjacent writes are coalesced, so one interval must contain the entire request.
+            var index = FirstEndingAtOrAfter(initialized, requested.Offset);
+            if (index == initialized.Count) return false;
+            var range = initialized[index];
+            return range.Offset <= requested.Offset && requested.Offset + requested.Size <= range.Offset + range.Size;
+        }
 
-                cursor = Math.Max(cursor, rangeEnd);
-                if (cursor >= end) {
-                    return true;
-                }
+        private static int FirstEndingAtOrAfter(List<RenderGraphBufferRange> ranges, ulong offset)
+        {
+            int low = 0, high = ranges.Count;
+            while (low < high) {
+                var middle = low + (high - low) / 2;
+                var range = ranges[middle];
+                if (range.Offset + range.Size < offset) low = middle + 1;
+                else high = middle;
             }
-
-            return false;
+            return low;
         }
 
         internal static void AddInitializedBufferRange(
@@ -246,12 +253,17 @@ public static partial class RenderGraphCompiler
         {
             var start = range.Offset;
             var end = start + range.Size;
-            var index = 0;
-            while (index < initialized.Count &&
-                initialized[index].Offset + initialized[index].Size < start) {
-                index++;
+            if (initialized.Count == 0 || initialized[^1].Offset + initialized[^1].Size < start) {
+                initialized.Add(range);
+                return;
+            }
+            var last = initialized[^1];
+            if (last.Offset + last.Size == start) {
+                initialized[^1] = new(last.Offset, end - last.Offset);
+                return;
             }
 
+            var index = FirstEndingAtOrAfter(initialized, start);
             var first = index;
             while (index < initialized.Count && initialized[index].Offset <= end) {
                 var previous = initialized[index];

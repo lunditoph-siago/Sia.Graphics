@@ -11,7 +11,7 @@ public sealed partial class RenderGraphRegistry
             if (!_passHandles.TryGetValue(key, out var handle))
                 throw new InvalidOperationException($"Unknown pass '{key}'.");
             if (graph.TryGetPass(handle, out var pass))
-                prepare[pass!.ExecutionIndex] = handler.Value;
+                prepare[pass.ExecutionIndex] = handler.Value;
         }
         foreach (var pass in graph.Passes) {
             if (prepare[pass.ExecutionIndex] == null)

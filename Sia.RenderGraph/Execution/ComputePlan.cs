@@ -52,6 +52,14 @@ public sealed class ComputeKernel
         Name = name;
         Parameters = Array.AsReadOnly(parameters.ToArray());
     }
+
+    internal ComputeKernel(string name, WorkgroupSize workgroup, ReadOnlySpan<ComputeParameter> parameters)
+        : this(name, parameters)
+    {
+        if (workgroup is not { X: > 0, Y: > 0, Z: > 0 })
+            throw new ArgumentOutOfRangeException(nameof(workgroup));
+        Workgroup = workgroup;
+    }
 }
 
 public readonly record struct ComputeBinding(RenderGraphBufferHandle Buffer, RenderGraphBufferRange Range = default)

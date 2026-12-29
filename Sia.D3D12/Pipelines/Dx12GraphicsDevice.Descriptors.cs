@@ -183,8 +183,10 @@ public sealed partial class Dx12GraphicsDevice
                         var desc = _device.GetTextureDesc(resource.Texture.Id);
                         var range = resource.Texture.Range;
                         // A Texture2D SRV cannot address one slice of a texture array.
-                        if (desc.Layers > 1)
+                        if (desc.Layers > 1) {
                             texture = CopyLayer(commands, texture, desc, resource.Texture);
+                            range = range with { FirstMip = 0, FirstLayer = 0 };
+                        }
                         for (var mip = range.FirstMip; mip < range.FirstMip + range.MipCount; ++mip)
                             RequireState(texture, mip, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
                         WriteTexture(source.Pointer, view, texture, desc.Format, range);
@@ -213,7 +215,14 @@ public sealed partial class Dx12GraphicsDevice
             _layers ??= [];
             if (_layers.TryGetValue(view, out var cached)) return cached;
             var range = view.Range;
-            var copy = Own(_device.CreateTextureCore(desc with { Layers = 1, Usage = TextureUsage.Sampled }));
+            // Mip zero of the copy corresponds to the first mip visible to the shader.
+            var copy = Own(_device.CreateTextureCore(desc with {
+                Width = Math.Max(1u, desc.Width >> (int)range.FirstMip),
+                Height = Math.Max(1u, desc.Height >> (int)range.FirstMip),
+                Layers = 1,
+                Mips = range.MipCount,
+                Usage = TextureUsage.Sampled
+            }));
             using var from = source.Borrow();
             using var to = copy.Borrow();
             var src = new D3D12_TEXTURE_COPY_LOCATION { pResource = from.Pointer };
@@ -221,16 +230,16 @@ public sealed partial class Dx12GraphicsDevice
             // A 16384x16384 texture has at most 15 mip levels.
             Span<D3D12_RESOURCE_BARRIER> transitions = stackalloc D3D12_RESOURCE_BARRIER[(int)range.MipCount * 2];
             var count = 0;
-            var layer = range.FirstLayer * desc.Mips;
-            for (var mip = range.FirstMip; mip < range.FirstMip + range.MipCount; ++mip) {
+            var first = range.FirstLayer * desc.Mips + range.FirstMip;
+            for (uint mip = 0; mip < range.MipCount; ++mip) {
                 transitions[count++] = Dx12.TransitionBarrier(from.Pointer,
-                    D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE, layer + mip);
+                    D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE, first + mip);
                 transitions[count++] = Dx12.TransitionBarrier(to.Pointer,
                     D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST, mip);
             }
             Dx12.ResourceBarrier(commands, transitions);
-            for (var mip = range.FirstMip; mip < range.FirstMip + range.MipCount; ++mip) {
-                src.Data.SubresourceIndex = layer + mip;
+            for (uint mip = 0; mip < range.MipCount; ++mip) {
+                src.Data.SubresourceIndex = first + mip;
                 dst.Data.SubresourceIndex = mip;
                 Dx12.CopyTextureRegion(commands, in dst, in src);
             }

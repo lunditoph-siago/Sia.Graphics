@@ -33,7 +33,7 @@ public sealed class CilFrontend
         return Analyze(peReader, intrinsics, "<memory>");
     }
 
-    private static CilFrontendResult Analyze(PEReader peReader, IntrinsicCatalog intrinsics, string assemblyPath)
+    internal static CilFrontendResult Analyze(PEReader peReader, IntrinsicCatalog intrinsics, string assemblyPath)
     {
         if (!peReader.HasMetadata) {
             throw new BadImageFormatException(

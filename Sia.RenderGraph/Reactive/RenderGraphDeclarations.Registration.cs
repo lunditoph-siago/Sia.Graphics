@@ -117,6 +117,7 @@ public abstract partial class RenderGraphDeclarations
     protected RenderGraphRegistration Bind<TKey, TValue>(Dictionary<TKey, Entry<TValue>> entries,
         TKey key, TValue value, HashSet<TKey>? dirty = null)
         where TKey : notnull
+        where TValue : notnull
     {
         CheckMutable();
         ArgumentNullException.ThrowIfNull(value);

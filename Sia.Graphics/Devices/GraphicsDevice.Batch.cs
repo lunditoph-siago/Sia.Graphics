@@ -25,12 +25,14 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     {
         CheckIdle();
         if (IsLost) throw new DeviceLostException("Cannot record on a lost device.");
-        _busy = true;
+        _state = StreamState.Busy;
         try {
-            return new Batch(this, BeginCore());
+            var batch = new Batch(this, BeginCore());
+            _state = StreamState.Recording;
+            return batch;
         }
         catch {
-            _busy = false;
+            _state = StreamState.Idle;
             throw;
         }
     }
@@ -237,6 +239,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             // The one native queue serializes all prior submissions from this device.
             foreach (var wait in waits) device.ValidateTicket(wait);
             _ended = true;
+            device._state = StreamState.Busy;
             try {
                 if (_chain != null && !_stored)
                     throw new InvalidOperationException("Store the final color attachment before presentation.");
@@ -268,6 +271,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             if (_ended) return;
             if (_recording) throw new InvalidOperationException("Cannot dispose during recording.");
             _ended = true;
+            device._state = StreamState.Busy;
             Close();
         }
 
@@ -277,7 +281,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 device.EndCore(commands);
             }
             finally {
-                device._busy = false;
+                device._state = StreamState.Idle;
                 _discarded = null;
                 if (_transients != null) {
                     foreach (var item in _transients) {

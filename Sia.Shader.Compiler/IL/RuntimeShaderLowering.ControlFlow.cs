@@ -163,7 +163,11 @@ internal sealed partial class RuntimeShaderLowering
                     terminator = new CilTerminator.Return(value);
                     break;
                 }
-                Instruction(instruction, stack, arguments, localValues, output, StoreLocal, context);
+                if (op is "call" or "callvirt" or "newobj") {
+                    Call(instruction, stack, output, method, context);
+                    continue;
+                }
+                Instruction(instruction, stack, arguments, localValues, output, StoreLocal);
             }
             if (terminator is null && native.Successors.Count == 1) {
                 terminator = new CilTerminator.Jump(Edge(native.Successors[0]));

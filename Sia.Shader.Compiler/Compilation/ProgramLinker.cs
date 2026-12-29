@@ -13,6 +13,10 @@ namespace Sia.Shader.Compiler;
 public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<byte> intrinsics)
 {
     private readonly Dictionary<ShaderKernel, LoweredStage> _stages = [];
+    private readonly CompilationSession? _session;
+
+    internal ProgramLinker(CompilationSession session)
+        : this(session.AssemblyImage, session.IntrinsicImage) => _session = session;
 
     private sealed record LoweredStage(ShaderKernel Kernel, KernelAbiLayout Layout, Module Module, ShaderFunction Function);
 
@@ -24,7 +28,7 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
         var entry = ShaderIdentifiers.IsWgslReserved(kernel.Name)
             ? kernel with { Name = ShaderIdentifiers.FromExternalName(kernel.Name) }
             : kernel;
-        var module = ShaderCompiler.CompileModule(request, entry, out var layout);
+        var module = ShaderCompiler.CompileModule(request, entry, out var layout, _session);
         stage = new(kernel, layout, module, module.Functions.Single(f => f.Stage == kernel.Stage));
         _stages.Add(kernel, stage);
         return stage;

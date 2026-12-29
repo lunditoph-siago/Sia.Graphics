@@ -16,7 +16,8 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
     private ulong _submitted;
     private bool _needsCompletion;
     private readonly Dictionary<ulong, Task> _pending = [];
-    private bool _busy;
+    private enum StreamState { Idle, Recording, Busy }
+    private StreamState _state;
     private bool _disposed;
     private Task? _closing;
 
@@ -34,6 +35,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
 
     /// <summary>Track the last submission. A synchronous failure is retried before reusing the queue.</summary>
     protected virtual Task CompletionCore() => Task.CompletedTask;
+    /// <summary>Poll earlier submissions without disturbing a batch currently being recorded.</summary>
     protected virtual void PollCore() { }
     protected virtual Task WaitCoreAsync(Task completion, CancellationToken cancellation)
         => completion.WaitAsync(cancellation);
@@ -117,14 +119,14 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
             throw new ArgumentException("The readback buffer has a newer write.", nameof(ready));
         if ((ulong)destination.Length != source.Length)
             throw new ArgumentException("Readback length mismatch.", nameof(destination));
-        _busy = true;
+        _state = StreamState.Busy;
         try {
             // Browser GPU objects belong to the JavaScript realm that created them.
             await WaitForTicketAsync(ready, cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
             await ReadCoreAsync(owner.Buffer, view.First, destination, cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
         }
         finally {
-            _busy = false;
+            _state = StreamState.Idle;
         }
     }
 
@@ -136,14 +138,14 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
     {
         _submitted = ticket.Value;
         _needsCompletion = true;
-        var busy = _busy;
-        _busy = true;
+        var state = _state;
+        _state = StreamState.Busy;
         Task completion;
         try {
             completion = CompletionCore();
         }
         finally {
-            _busy = busy;
+            _state = state;
         }
         if (_pending.Count != 0) {
             foreach (var (value, task) in _pending) {
@@ -166,19 +168,20 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         ValidateTicket(ticket);
         if (_needsCompletion && ticket.Value == _submitted) return false;
         if (!_pending.TryGetValue(ticket.Value, out var completion) || completion.IsCompleted) return true;
-        if (!_busy) PollCore();
+        // An explicit wait or read may already be polling on a worker.
+        if (_state != StreamState.Busy) PollCore();
         return completion.IsCompleted;
     }
 
     public async ValueTask WaitAsync(Ticket ticket, CancellationToken cancellation = default)
     {
         CheckIdle();
-        _busy = true;
+        _state = StreamState.Busy;
         try {
             await WaitForTicketAsync(ticket, cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
         }
         finally {
-            _busy = false;
+            _state = StreamState.Idle;
         }
     }
 
@@ -194,7 +197,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
     private void CheckAvailable()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_busy)
+        if (_state != StreamState.Idle)
             throw new InvalidOperationException("Finish the current batch, read or wait before using the device.");
     }
 

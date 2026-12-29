@@ -32,6 +32,7 @@ internal static class RenderGraphStructureHasher
 
         hash.Add((uint)definition.PassCount);
         foreach (var pass in definition.Passes) {
+            hash.Add((uint)pass.Kind);
             hash.Add(pass.HasSideEffects);
             hash.Add((uint)pass.Buffers.Length);
             foreach (var buffer in pass.Buffers) {

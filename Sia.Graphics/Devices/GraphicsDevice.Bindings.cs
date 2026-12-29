@@ -6,11 +6,11 @@ namespace Sia.Graphics;
 
 public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 {
-    private void ValidateBindings<TArgs>(in TArgs args, IBindingValidation? expected, RenderTarget? target,
+    private void ValidateBindings<TArgs>(ShaderLayout layout, in TArgs args, IBindingValidation? expected, RenderTarget? target,
         Span<BoundResource> resources, Batch batch, BufferId indirect)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
-        var layout = TArgs.Layout;
+        // Validate every visit against the layout that owns the reusable resource slots.
         var bindings = layout.GetBindings();
         BindingUse[]? rented = null;
         var uses = bindings.Length <= 32
@@ -44,9 +44,10 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     {
         public ulong SeenBuffers;
         public int Resources;
+        public int Next;
     }
 
-    private ref struct BindingValidator(GraphicsDevice<TBuffer, TCommands, TTexture> device,
+    private readonly ref struct BindingValidator(GraphicsDevice<TBuffer, TCommands, TTexture> device,
         ReadOnlySpan<BindingInfo> bindings, Span<BindingUse> uses, ref BindingState state, IBindingValidation? expected,
         RenderTarget? target, Span<BoundResource> values, Batch batch, BufferId indirect)
         : IBindingSink<BufferId, TextureId>
@@ -55,18 +56,18 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         private readonly Span<BindingUse> _uses = uses;
         private readonly Span<BoundResource> _values = values;
         private readonly ref BindingState _state = ref state;
-        private int _next;
 
         private int Find(int slot, BindingKind kind, Access access)
         {
             // Generated visitors normally follow layout order. Handwritten visitors may skip ahead.
-            var start = _next < _bindings.Length && _bindings[_next].Slot.Index == slot ? _next : 0;
+            var next = _state.Next;
+            var start = next < _bindings.Length && _bindings[next].Slot.Index == slot ? next : 0;
             for (var i = start; i < _bindings.Length; i++) {
                 ref readonly var binding = ref _bindings[i];
                 if (binding.Slot.Index != slot) continue;
                 if (_uses[i].Seen || binding.Kind != kind || binding.Access != (BindingAccess)access)
                     throw new ArgumentException($"Duplicate or incompatible binding at slot {slot}.");
-                _next = i + 1;
+                _state.Next = i + 1;
                 return i;
             }
             throw new ArgumentException($"Undeclared binding at slot {slot}.");
@@ -102,7 +103,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             _state.Resources++;
         }
 
-        private readonly bool CheckAliases(int slot, in Slice<BufferId, byte> bytes, ulong end, bool read)
+        private bool CheckAliases(int slot, in Slice<BufferId, byte> bytes, ulong end, bool read)
         {
             var snapshot = false;
             for (var i = 0; i < _uses.Length; i++) {
@@ -117,7 +118,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             return snapshot;
         }
 
-        private readonly void MarkAliasedReads(int bufferSlot)
+        private void MarkAliasedReads(int bufferSlot)
         {
             // Only an accepted write can require snapshots of earlier disjoint reads.
             for (var i = 0; i < _uses.Length; i++) {

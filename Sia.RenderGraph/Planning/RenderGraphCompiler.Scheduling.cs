@@ -4,30 +4,25 @@ public static partial class RenderGraphCompiler
 {
     private static int[] SortPasses(
         RenderGraphDefinition definition,
-        HashSet<int>[] dependencies,
-        bool[] livePasses)
+        HashSet<int>[] dependencies)
     {
+        if (dependencies.All(static sources => sources.Count == 0))
+            return Enumerable.Range(0, definition.PassCount).ToArray();
+
         var outgoing = CreateLists<int>(definition.PassCount);
         var remainingDependencies = new int[definition.PassCount];
         var ready = new SortedSet<int>();
         for (var passIndex = 0; passIndex < definition.PassCount; passIndex++) {
-            if (!livePasses[passIndex]) {
-                continue;
-            }
-            remainingDependencies[passIndex] = dependencies[passIndex]
-                .Count(dependency => livePasses[dependency]);
+            remainingDependencies[passIndex] = dependencies[passIndex].Count;
             if (remainingDependencies[passIndex] == 0) {
                 ready.Add(passIndex);
             }
             foreach (var dependency in dependencies[passIndex]) {
-                if (livePasses[dependency]) {
-                    outgoing[dependency].Add(passIndex);
-                }
+                outgoing[dependency].Add(passIndex);
             }
         }
 
-        var livePassCount = livePasses.Count(static live => live);
-        var executionOrder = new int[livePassCount];
+        var executionOrder = new int[definition.PassCount];
         var executionIndex = 0;
         while (ready.Count != 0) {
             var passIndex = ready.Min;
@@ -41,9 +36,9 @@ public static partial class RenderGraphCompiler
             }
         }
 
-        if (executionIndex != livePassCount) {
+        if (executionIndex != definition.PassCount) {
             var cyclePasses = Enumerable.Range(0, definition.PassCount)
-                .Where(index => livePasses[index] && remainingDependencies[index] != 0)
+                .Where(index => remainingDependencies[index] != 0)
                 .Select(index => $"'{definition.Passes[index].Name}'");
             throw new RenderGraphCompilationException(
                 $"Render graph contains a dependency cycle involving {string.Join(", ", cyclePasses)}.");

@@ -18,11 +18,13 @@ public sealed class CompiledComputeShader
 
     public CompiledComputeShader(ComputeStageArtifact stage)
     {
+        ArgumentNullException.ThrowIfNull(stage);
         EntryPoint = stage.EntryPoint;
         Wgsl = stage.Wgsl;
         WorkgroupSize = stage.WorkgroupSize;
         Bindings = stage.Bindings.Select(static b => new ComputeBufferBinding(b.Name, b.Group, b.Binding,
             b.MinimumSize, ComputeKernelExtensions.Usage(b.Kind), ComputeKernelExtensions.Access(b.Access))).ToArray();
-        Kernel = new(EntryPoint, [.. Bindings.Select(static b => new ComputeParameter(b.Access, b.Usage))]);
+        Kernel = new(EntryPoint, WorkgroupSize,
+            [.. Bindings.Select(static b => new ComputeParameter(b.Access, b.Usage))]);
     }
 }

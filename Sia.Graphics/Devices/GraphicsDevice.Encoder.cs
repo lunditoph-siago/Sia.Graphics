@@ -14,7 +14,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         {
             var map = entry.Bindings;
             var values = entry.Resources;
-            device.ValidateBindings(in args, expected, attachment, values, batch, indirect);
+            device.ValidateBindings(entry.Layout, in args, expected, attachment, values, batch, indirect);
             for (var i = 0; i < values.Length; i++) {
                 if (values[i].Info.Kind != BindingKind.StorageBuffer) continue;
                 if (values[i].Buffer.Length < map.Span[i].MinimumSize ||

@@ -9,8 +9,7 @@ public sealed class CompiledComputeCoroutine
 {
     private readonly CompiledComputeShader[] _stages;
     private readonly int[][] _arguments;
-    private readonly ConditionalWeakTable<ComputeGraph,
-        Dictionary<(int Declaration, uint Size), RenderGraphBufferHandle>> _frames = new();
+    private readonly ConditionalWeakTable<ComputeGraph, Dictionary<int, RenderGraphBufferHandle>> _frames = new();
 
     public CoroutineArtifact Compilation { get; }
     public ReadOnlySpan<CompiledComputeShader> Stages => _stages;
@@ -21,6 +20,8 @@ public sealed class CompiledComputeCoroutine
     public CompiledComputeCoroutine(CoroutineArtifact compilation)
     {
         ArgumentNullException.ThrowIfNull(compilation);
+        if (compilation.Stages.Count == 0 || compilation.FrameStride == 0)
+            throw new ArgumentException("Expected at least one stage and a nonzero frame stride.", nameof(compilation));
         Compilation = compilation;
         var slots = new Dictionary<uint, int>();
         foreach (var binding in compilation.Bindings)
@@ -43,7 +44,7 @@ public sealed class CompiledComputeCoroutine
             parameters[slots[group.Key]] = new(access, first.Usage);
         }
         parameters[^1] = new(RenderGraphAccess.Write);
-        WavefrontKernel = new(_stages[0].EntryPoint + "_wavefront", parameters);
+        WavefrontKernel = new(_stages[0].EntryPoint + "_wavefront", _stages[0].WorkgroupSize, parameters);
     }
 
     public uint GetFrameSize(WorkgroupSize workgroups)
@@ -64,10 +65,7 @@ public sealed class CompiledComputeCoroutine
         if ((uint)stageIndex >= _stages.Length) throw new ArgumentOutOfRangeException(nameof(stageIndex));
         ValidateBindings(bindings);
         var size = GetFrameSize(workgroups);
-        foreach (var binding in bindings) {
-            if (binding.Buffer == frame && binding.Range.Offset < size)
-                throw new ArgumentException("Coroutine data overlaps the frame.", nameof(frame));
-        }
+        CheckOverlap(frame, size, bindings);
         return Record(graph, workgroups, new(frame, new(0, size)), stageIndex, stageIndex + 1, bindings);
     }
 
@@ -80,21 +78,41 @@ public sealed class CompiledComputeCoroutine
         var size = GetFrameSize(workgroups);
         Compilation.Wavefront?.GetQueueSize(size / FrameStride);
         var frames = _frames.GetValue(graph, static _ => new());
-        if (!frames.TryGetValue((first, size), out var frame)) {
-            frame = graph.CreateBuffer(new($"{_stages[0].EntryPoint}.frame", size, RenderGraphBufferUsage.Storage));
-            frames.Add((first, size), frame);
+        if (frames.TryGetValue(first, out var slot)) CheckOverlap(slot, size, bindings);
+        var limit = Math.Min(Compilation.MaxFrameSize, uint.MaxValue) / FrameStride * FrameStride;
+        var recording = new ComputeGraph.CoroutineRecording(graph, slot, _stages[0].EntryPoint, size, limit);
+        try {
+            var frame = recording.Frame;
+            ComputeCoroutineDispatch dispatch;
+            if (WavefrontKernel is null) {
+                dispatch = Record(graph, workgroups, frame, 0, _stages.Length, bindings);
+            }
+            else {
+                graph.Dispatch(WavefrontKernel, [.. bindings, frame]);
+                dispatch = new(frame, first, graph.Count, workgroups);
+            }
+            if (!slot.IsValid) frames.Add(first, frame.Buffer);
+            recording.Commit();
+            return dispatch;
         }
-
-        if (WavefrontKernel is null)
-            return Record(graph, workgroups, frame, 0, _stages.Length, bindings);
-        graph.Dispatch(WavefrontKernel, [.. bindings, frame]);
-        return new(frame, first, graph.Count, workgroups);
+        catch {
+            recording.Rollback();
+            throw;
+        }
     }
 
     private void ValidateBindings(ReadOnlySpan<ComputeBinding> bindings)
     {
         if (bindings.Length != Compilation.Bindings.Count)
             throw new ArgumentException("Wrong number of coroutine bindings.", nameof(bindings));
+    }
+
+    private static void CheckOverlap(RenderGraphBufferHandle frame, uint size, ReadOnlySpan<ComputeBinding> bindings)
+    {
+        foreach (var binding in bindings) {
+            if (binding.Buffer == frame && binding.Range.Offset < size)
+                throw new ArgumentException("Coroutine data overlaps the frame.", nameof(frame));
+        }
     }
 
     private ComputeCoroutineDispatch Record(ComputeGraph graph, WorkgroupSize workgroups, ComputeBinding frame,
@@ -110,31 +128,31 @@ public sealed class CompiledComputeCoroutine
             resources[arguments.Length] = frame;
             graph.Dispatch(_stages[i].Kernel, resources[..(arguments.Length + 1)]);
         }
-        return new(frame.Buffer, first, graph.Count, workgroups);
+        return new(frame, first, graph.Count, workgroups);
     }
 }
 
 public readonly struct ComputeCoroutineDispatch
 {
-    private readonly RenderGraphBufferHandle _frame;
+    private readonly ComputeBinding _frame;
     private readonly int _first;
     private readonly int _end;
     private readonly WorkgroupSize _workgroups;
 
-    internal ComputeCoroutineDispatch(RenderGraphBufferHandle frame, int first, int end, WorkgroupSize workgroups)
+    internal ComputeCoroutineDispatch(ComputeBinding frame, int first, int end, WorkgroupSize workgroups)
         => (_frame, _first, _end, _workgroups) = (frame, first, end, workgroups);
 
     public void Configure(ComputeBatch batch)
     {
         ArgumentNullException.ThrowIfNull(batch);
         var graph = batch.Plan.Graph;
-        if (!_frame.IsValid || _end > graph.PassStatuses.Count)
+        if (!_frame.Buffer.IsValid || _end > graph.PassStatuses.Count)
             throw new ArgumentException("Missing coroutine dispatch.", nameof(batch));
         for (var i = _first; i < _end; ++i) {
             var status = graph.PassStatuses[i];
             if (!status.IsLive) continue;
             var buffers = graph.GetPass(status.Handle).Buffers;
-            if (buffers.Count == 0 || buffers[^1].Buffer != _frame)
+            if (buffers.Count == 0 || buffers[^1].Buffer != _frame.Buffer || buffers[^1].Range != _frame.Range)
                 throw new ArgumentException("Mismatched coroutine frame.", nameof(batch));
             batch.SetWorkgroups(i, _workgroups.X, _workgroups.Y, _workgroups.Z);
         }

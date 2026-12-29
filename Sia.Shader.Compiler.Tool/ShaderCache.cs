@@ -52,7 +52,7 @@ internal sealed class ShaderCache
     public bool TryReuse(string name, string dependency, bool render, out ShaderCatalogWriter.Fragment fragment)
     {
         if (!_previous.Programs.TryGetValue(name, out fragment)
-            || fragment is { Declaration: null } or { Arguments: null }
+            || fragment is { Declaration: null } or { Arguments: null } or { TypeNames: null }
             || _previous.Graph != _current.Graph || !_previous.Targets.SequenceEqual(_current.Targets)) return false;
         foreach (var target in _current.Targets) {
             if (render ? !Match(ShaderStage.Vertex, target) || !Match(ShaderStage.Fragment, target)

@@ -78,7 +78,7 @@ public sealed class ComputeBatch
         var statuses = Plan.Graph.PassStatuses;
         if ((uint)declarationIndex >= (uint)statuses.Count ||
             !Plan.Graph.TryGetPass(statuses[declarationIndex].Handle, out var pass) ||
-            Plan.Commands[pass!.ExecutionIndex] is not { Kind: ComputeCommandKind.Dispatch, Kernel: { } kernel })
+            Plan.Commands[pass.ExecutionIndex] is not { Kind: ComputeCommandKind.Dispatch, Kernel: { } kernel })
             throw new ArgumentException("Expected a live direct dispatch.", nameof(declarationIndex));
         return kernel;
     }

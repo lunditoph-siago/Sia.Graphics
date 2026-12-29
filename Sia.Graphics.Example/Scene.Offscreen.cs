@@ -27,7 +27,7 @@ internal sealed partial class Scene
         using var sunset = device.CreateRenderPipeline(Shaders.Render, new(Format.Rgba8Unorm));
         using var pack = device.CreateComputePipeline(Shaders.Pack2D);
         var group = pack.Pipeline.Group;
-        var grid = new Grid((size.Width - 1) / group.X + 1, (size.Height - 1) / group.Y + 1, 1);
+        var grid = new Grid(Jobs.Groups(size.Width, group.X), Jobs.Groups(size.Height, group.Y), 1);
 
         Ticket ready;
         using (var batch = device.Queue.Begin()) {

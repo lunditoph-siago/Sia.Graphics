@@ -1,6 +1,4 @@
-using System.Reflection.PortableExecutable;
 using System.Text;
-using Sia.Shader.Compiler.Metadata;
 using Sia.Shader.Compiler.Model;
 using Target = Sia.Shader.Artifacts.ShaderTarget;
 
@@ -34,26 +32,26 @@ internal static class ShaderCompilation
     private static async Task CompileAsync(BuildRequest request, byte[] assembly, byte[] intrinsics,
         ShaderCache cache, InlineInputs? inputs, CancellationToken cancellation)
     {
-        var frontend = new CilFrontend().Analyze(assembly, intrinsics);
+        using var session = new CompilationSession(assembly, intrinsics);
+        var frontend = CilFrontend.Analyze(session.Reader, session.Intrinsics, "<memory>");
         frontend.ThrowIfFailed();
         var programs = Select(frontend.Kernels, request).ToArray();
         if (programs.Length == 0) throw new InvalidDataException("No shader entries found in the implementation assembly.");
         Directory.CreateDirectory(request.Output);
         var temp = Directory.CreateDirectory(Path.Combine(request.Output, ".generate-" + Guid.NewGuid().ToString("N"))).FullName;
         try {
-            using var pe = new PEReader(new MemoryStream(assembly, writable: false));
-            using var catalog = IntrinsicCatalog.Open(intrinsics);
-            var dependencies = new ShaderDependencies(pe, catalog);
+            var dependencies = new ShaderDependencies(session.Reader, session.Intrinsics);
             var writer = new ShaderCatalogWriter(request.Graph);
-            var linker = new ProgramLinker(assembly, intrinsics);
+            var linker = new ProgramLinker(session);
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, entry, fragment) in programs) {
                 cancellation.ThrowIfCancellationRequested();
                 if (!names.Add(name)) throw new InvalidDataException($"Ambiguous program '{name}'. Select a qualified entry.");
+                if (name == "Shaders") throw new InvalidDataException("Program 'Shaders' conflicts with the generated catalog class.");
                 ArgumentWriter.Identifier(name);
                 var fingerprint = request.Targets.Length == 0 ? null : dependencies.Fingerprint(entry, fragment);
                 if (fingerprint != null && cache.TryReuse(name, fingerprint, fragment != null, out var source)) {
-                    writer.Add(source);
+                    writer.Add(name, source);
                     continue;
                 }
                 var program = linker.Link(entry, fragment);
@@ -81,7 +79,7 @@ internal static class ShaderCompilation
                         stages.Add("new ShaderSet(" + string.Join(",\n            ", artifacts) + ")");
                 }
                 source = writer.Write(name, program, stages);
-                writer.Add(source);
+                writer.Add(name, source);
                 if (fingerprint != null) cache.Record(name, source);
             }
             var catalogPath = Path.Combine(request.Output, "Shaders.g.cs");

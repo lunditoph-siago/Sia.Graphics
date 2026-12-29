@@ -42,7 +42,7 @@ internal static class ArgumentWriter
     private static string Member(ComputeScalarParameter scalar)
         => Field(scalar.Name[(scalar.Name.IndexOf('.') + 1)..].Replace('.', '_'));
 
-    internal static void Write(StringBuilder output, string name, PortableProgram program, bool graph)
+    internal static string[] Write(StringBuilder output, string name, PortableProgram program, bool graph)
     {
         var args = new string[program.ArgumentOrder.Count];
         var graphArgs = new string[args.Length];
@@ -51,6 +51,8 @@ internal static class ArgumentWriter
         var types = new List<(DataLayout Layout, string Type)>();
         var bindings = new StringBuilder();
         var declarations = new StringBuilder();
+        var typeNames = new List<string> { name + "Args" };
+        if (graph) typeNames.Add(name + "GraphArgs");
         var names = new HashSet<string>(StringComparer.Ordinal) { "Layout", "Visit", "Declare", "Resolve" };
 
         bool Argument(string type, string parameter, string? graphType = null, string? resolve = null)
@@ -60,6 +62,8 @@ internal static class ArgumentWriter
             // A linked scalar may appear at different offsets in the vertex and fragment blocks.
             if (args[position] != null) return false;
             var field = Field(parameter);
+            if (field == name + "Args" || graph && field == name + "GraphArgs")
+                throw new InvalidDataException($"Argument '{parameter}' in {name} conflicts with its generated type '{field}'.");
             if (!names.Add(field)) throw new InvalidDataException($"Duplicate argument name '{field}' in {name}.");
             args[position] = $"{type} {field}";
             graphArgs[position] = $"{graphType ?? type} {field}";
@@ -69,12 +73,15 @@ internal static class ArgumentWriter
 
         string ElementType(string type, DataLayout data)
         {
+            if (data.GetFields() is [{ Components: 1, ByteOffset: 0 } single] && data.Stride == 4)
+                return TypeName(single.Scalar);
             foreach (var known in types) {
                 if (known.Layout.Matches(data)) return known.Type;
             }
-            var result = DataType(output, type, data);
-            types.Add((data, result));
-            return result;
+            DataType(output, type, data);
+            typeNames.Add(type);
+            types.Add((data, type));
+            return type;
         }
 
         foreach (var resource in program.Resources) {
@@ -105,7 +112,9 @@ internal static class ArgumentWriter
                         var composite = group.First().Name != group.Key;
                         var argument = composite ? name + parameter + "Constants" : TypeName(group.First().Type);
                         if (Argument(argument, group.Key) && composite) {
-                            if (group.Select(Member).Distinct(StringComparer.Ordinal).Count() != group.Count())
+                            typeNames.Add(argument);
+                            var members = new HashSet<string>(StringComparer.Ordinal) { argument };
+                            if (group.Any(scalar => !members.Add(Member(scalar))))
                                 throw new InvalidDataException($"Ambiguous packed fields for '{group.Key}' in {name}.");
                             var fields = group.Select(scalar => $"{TypeName(scalar.Type)} {Member(scalar)}");
                             output.AppendLine($"public readonly record struct {argument}({string.Join(", ", fields)});");
@@ -157,6 +166,7 @@ internal static class ArgumentWriter
                 }
 
                 """);
+        return [.. typeNames];
     }
 
     private static string Binding(Resource resource)
@@ -171,13 +181,11 @@ internal static class ArgumentWriter
         return $"new BindingInfo(new({info.Slot.Index}), global::Sia.Shader.Layout.BindingKind.{info.Kind}, global::Sia.Shader.Layout.BindingAccess.{info.Access}, {data})";
     }
 
-    private static string DataType(StringBuilder output, string name, DataLayout data)
+    private static void DataType(StringBuilder output, string name, DataLayout data)
     {
-        if (data.GetFields() is [{ Components: 1, ByteOffset: 0 } single] && data.Stride == 4)
-            return TypeName(single.Scalar);
         output.AppendLine($"[StructLayout(LayoutKind.Explicit, Size = {data.Stride})]");
         output.AppendLine($"public struct {name}\n{{");
-        var members = new HashSet<string>(StringComparer.Ordinal);
+        var members = new HashSet<string>(StringComparer.Ordinal) { name };
         foreach (var field in data.GetFields()) {
             var prefix = Field(field.Path.Replace('.', '_'));
             for (var lane = 0; lane < field.Components; lane++) {
@@ -187,6 +195,5 @@ internal static class ArgumentWriter
             }
         }
         output.AppendLine("}\n");
-        return name;
     }
 }

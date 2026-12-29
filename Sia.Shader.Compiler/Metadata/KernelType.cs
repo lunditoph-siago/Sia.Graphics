@@ -22,6 +22,13 @@ public sealed record KernelType(
         other is not null && Name == other.Name && IsByReference == other.IsByReference &&
         ElementType == other.ElementType && Arguments.SequenceEqual(other.Arguments);
 
+    internal static bool SignatureMatches(MethodSignature<KernelType> candidate, MethodSignature<KernelType> target) =>
+        candidate.Header.Equals(target.Header) &&
+        candidate.GenericParameterCount == target.GenericParameterCount &&
+        candidate.RequiredParameterCount == target.RequiredParameterCount &&
+        candidate.ReturnType == target.ReturnType &&
+        candidate.ParameterTypes.SequenceEqual(target.ParameterTypes);
+
     public override int GetHashCode()
     {
         var hash = new HashCode();

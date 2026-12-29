@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace Sia.RenderGraph;
 
 public sealed class CompiledRenderGraph
@@ -53,7 +55,7 @@ public sealed class CompiledRenderGraph
 
     public bool TryGetPass(
         RenderGraphPassHandle pass,
-        out CompiledRenderGraphPass? compiledPass)
+        [NotNullWhen(true)] out CompiledRenderGraphPass? compiledPass)
     {
         compiledPass = LookupPass(pass);
         return compiledPass is not null;

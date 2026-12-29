@@ -21,8 +21,9 @@ public readonly ref struct RenderGraphPassContext
         where T : unmanaged
     {
         var handle = _registry.GetBufferHandle(key);
-        foreach (var use in Pass.Buffers) {
-            if (use.Buffer == handle) return _registry.Buffer(key).Slice<T>();
+        var buffers = Pass.Buffers;
+        for (var i = 0; i < buffers.Count; i++) {
+            if (buffers[i].Buffer == handle) return _registry.Buffer(handle).Owner.Slice<T>();
         }
         throw new InvalidOperationException($"Pass '{Pass.Name}' did not declare buffer '{key}'.");
     }
@@ -30,9 +31,11 @@ public readonly ref struct RenderGraphPassContext
     public TextureView<TextureId> GetTexture(RenderGraphTextureKey key, uint mip = 0, uint layer = 0)
     {
         var handle = _registry.GetTextureHandle(key);
-        foreach (var use in Pass.Textures) {
+        var textures = Pass.Textures;
+        for (var i = 0; i < textures.Count; i++) {
+            var use = textures[i];
             if (use.Texture != handle) continue;
-            var texture = _registry.Texture(key);
+            var texture = _registry.Texture(handle);
             var aspect = texture.Desc.Format == Format.Depth32Float ? Aspect.Depth : Aspect.Color;
             var view = new TextureView<TextureId>(texture.Id, new(aspect, mip, 1, layer, 1));
             if (PassBindings.Contains(use.Subresources, view.Range)) return view;
@@ -188,7 +191,9 @@ internal sealed class PassBindings(RenderGraphRegistry registry, CompiledRenderG
 
     public List<RenderGraphBufferRange>? CheckBuffer(Slice<BufferId, byte> view, Access access, RenderGraphBufferUsage usage)
     {
-        foreach (var use in Pass.Buffers) {
+        var buffers = Pass.Buffers;
+        for (var index = 0; index < buffers.Count; index++) {
+            var use = buffers[index];
             if (!use.Usage.HasFlag(usage) || !Allows(use.Access, access)) continue;
             var (owner, initialized) = registry.Buffer(use.Buffer);
             if (owner.Id != view.Id || view.First < use.Range.Offset) continue;
@@ -214,7 +219,9 @@ internal sealed class PassBindings(RenderGraphRegistry registry, CompiledRenderG
     private TextureCoverage? CheckTexture(TextureView<TextureId> view, Access access, RenderGraphTextureUsage usage,
         StoreOp? store = null)
     {
-        foreach (var use in Pass.Textures) {
+        var textures = Pass.Textures;
+        for (var index = 0; index < textures.Count; index++) {
+            var use = textures[index];
             if (!use.Usage.HasFlag(usage) || !Allows(use.Access, access) || store != null && use.Store != store) continue;
             var owner = registry.Texture(use.Texture);
             if (owner.Id != view.Id || !Contains(use.Subresources, view.Range)) continue;

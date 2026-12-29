@@ -39,7 +39,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
         CheckIdle();
-        var shader = Select<TArgs>(program.Shader, ShaderStage.Compute);
+        var shader = Select<TArgs>(program.Shader, ShaderStage.Compute, TArgs.Layout);
         ShaderLimits.ValidateBindings(shader);
         var id = new PipelineId(Id, checked(++_nextSlot), 1);
         var pipeline = new ComputePipeline<TArgs>(id, shader.Layout.Id, shader.Entry.Workgroup!.Value);
@@ -51,8 +51,9 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
         CheckIdle();
-        var vertex = Select<TArgs>(program.Vertex, ShaderStage.Vertex);
-        var fragment = Select<TArgs>(program.Fragment, ShaderStage.Fragment);
+        var layout = TArgs.Layout;
+        var vertex = Select<TArgs>(program.Vertex, ShaderStage.Vertex, layout);
+        var fragment = Select<TArgs>(program.Fragment, ShaderStage.Fragment, layout);
         if (!Enum.IsDefined(desc.Color) || desc.Color == Format.Depth32Float)
             throw new ArgumentOutOfRangeException(nameof(desc));
         if (!vertex.Bindings.Span.SequenceEqual(fragment.Bindings.Span))
@@ -63,11 +64,11 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         return RegisterNative(id, pipeline, vertex, CreateRenderCore(vertex, fragment, desc.Color));
     }
 
-    private ShaderArtifact Select<TArgs>(ShaderSet set, ShaderStage stage)
+    private ShaderArtifact Select<TArgs>(ShaderSet set, ShaderStage stage, ShaderLayout layout)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
         ArgumentNullException.ThrowIfNull(set);
-        if (set.Stage != stage || !set.Layout.Matches(TArgs.Layout))
+        if (set.Stage != stage || !set.Layout.Matches(layout))
             throw new ArgumentException($"Shader stage or layout does not match {typeof(TArgs).Name}.");
         return set.Get(Target);
     }
@@ -76,7 +77,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         where T : struct
     {
         try {
-            var owner = new PipelineOwner<T>(this, id, pipeline, artifact, native);
+            var owner = new PipelineOwner<T>(this, id, pipeline, artifact.Layout, artifact.Bindings, native);
             _pipelines.Add(id.Slot, owner);
             return owner;
         }
@@ -96,8 +97,9 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         if (group.X == 0 || group.Y == 0 || group.Z == 0)
             throw new ArgumentOutOfRangeException(nameof(group));
         var id = new PipelineId(Id, checked(++_nextSlot), 1);
-        var pipeline = new ComputePipeline<TArgs>(id, TArgs.Layout.Id, group);
-        return Register(id, pipeline, bind, end);
+        var layout = TArgs.Layout;
+        var pipeline = new ComputePipeline<TArgs>(id, layout.Id, group);
+        return Register(id, pipeline, layout, bind, end);
     }
 
     /// <summary>Bind the native attachment and pipeline for one draw. End the pass in the matching callback.</summary>
@@ -110,15 +112,16 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         if (!Enum.IsDefined(color) || color == Format.Depth32Float)
             throw new ArgumentOutOfRangeException(nameof(color));
         var id = new PipelineId(Id, checked(++_nextSlot), 1);
-        var pipeline = new RenderPipeline<TArgs>(id, TArgs.Layout.Id, color);
-        return Register(id, pipeline, bind, end);
+        var layout = TArgs.Layout;
+        var pipeline = new RenderPipeline<TArgs>(id, layout.Id, color);
+        return Register(id, pipeline, layout, bind, end);
     }
 
-    private IPipelineOwner<T> Register<T, TBind>(PipelineId id, T pipeline, TBind bind, TBind? end)
+    private IPipelineOwner<T> Register<T, TBind>(PipelineId id, T pipeline, ShaderLayout layout, TBind bind, TBind? end)
         where T : struct
         where TBind : Delegate
     {
-        var owner = new PipelineOwner<T>(this, id, pipeline, null, null, bind, end);
+        var owner = new PipelineOwner<T>(this, id, pipeline, layout, default, null, bind, end);
         _pipelines.Add(id.Slot, owner);
         return owner;
     }
@@ -129,7 +132,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
     }
 
     private sealed class PipelineOwner<T>(GraphicsDevice<TBuffer, TCommands, TTexture> device,
-        PipelineId id, T pipeline, ShaderArtifact? artifact, NativePipeline? native,
+        PipelineId id, T pipeline, ShaderLayout layout, ReadOnlyMemory<PhysicalBinding> bindings, NativePipeline? native,
         Delegate? bind = null, Delegate? end = null) : IPipelineOwner<T>, IPipelineStorage
         where T : struct
     {
@@ -137,9 +140,10 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         public Delegate? Bind => bind;
         public Delegate? End => end;
         public NativePipeline? Native => native;
-        public ReadOnlyMemory<PhysicalBinding> Bindings { get; } = artifact?.Bindings ?? default;
+        public ShaderLayout Layout => layout;
+        public ReadOnlyMemory<PhysicalBinding> Bindings { get; } = bindings;
         // The device serializes recording. Native encoders copy all borrowed data before Bind returns.
-        public BoundResource[] Resources { get; } = artifact == null ? [] : new BoundResource[artifact.Bindings.Length];
+        public BoundResource[] Resources { get; } = bindings.IsEmpty ? [] : new BoundResource[bindings.Length];
 
         public void Release() => native?.Dispose();
 

@@ -41,9 +41,14 @@ internal sealed record InlineInputs(string Key, InlineInputs.Source[] Sources)
     internal static Source Capture(string text, SyntaxTree tree, HashSet<MemberDeclarationSyntax> members)
     {
         var bodies = Bodies(tree);
-        var ignored = bodies.Index().Where(pair => !members.Contains(pair.Item.Member))
+        var ignored = bodies.Index().Where(pair => Ignore(pair.Item.Member))
             .Select(pair => pair.Index).ToArray();
         return new(Hash(text), Declarations(text, bodies, ignored), ignored);
+
+        // Adding 'field' in a previously computed property changes its owner's ABI.
+        bool Ignore(MemberDeclarationSyntax member) => !members.Contains(member)
+            && !(member is PropertyDeclarationSyntax { Parent: TypeDeclarationSyntax owner }
+                && owner is StructDeclarationSyntax or RecordDeclarationSyntax && members.Contains(owner));
     }
 
     internal static bool Matches(Source previous, string text, SyntaxTree tree)

@@ -6,16 +6,17 @@ public static partial class RenderGraphCompiler
     {
         ArgumentNullException.ThrowIfNull(definition);
 
-        return Compile(definition, BuildDependencies(definition), null);
+        var dependencies = BuildDependencies(definition, out var order, out var orderOnly);
+        return Compile(definition, dependencies, order, orderOnly, scheduled: false);
     }
 
     internal static CompiledRenderGraph Compile(
-        RenderGraphDefinition definition, HashSet<int>[] dependencies, int[]? topologicalOrder)
+        RenderGraphDefinition definition, HashSet<int>[] dependencies, int[] topologicalOrder,
+        HashSet<int>?[]? orderOnly, bool scheduled = true)
     {
         var livePasses = FindLivePasses(definition, dependencies);
-        var executionOrder = topologicalOrder is null
-            ? SortPasses(definition, dependencies, livePasses)
-            : topologicalOrder.Where(index => livePasses[index]).ToArray();
+        // History only adds edges from earlier to later passes in this order.
+        var executionOrder = topologicalOrder.Where(index => livePasses[index]).ToArray();
         var executionIndices = new int[definition.PassCount];
         Array.Fill(executionIndices, -1);
         for (var index = 0; index < executionOrder.Length; index++) {
@@ -30,6 +31,7 @@ public static partial class RenderGraphCompiler
         var passes = BuildCompiledPasses(
             definition,
             dependencies,
+            orderOnly,
             executionOrder,
             executionIndices);
         var buffers = BuildCompiledBuffers(
@@ -51,7 +53,7 @@ public static partial class RenderGraphCompiler
             passes,
             passGroups,
             passStatuses,
-            RenderGraphStructureHasher.Compute(definition, topologicalOrder is null ? null : executionOrder),
+            RenderGraphStructureHasher.Compute(definition, scheduled ? executionOrder : null),
             definition.PassCount);
     }
 
@@ -167,6 +169,7 @@ public static partial class RenderGraphCompiler
     private static CompiledRenderGraphPass[] BuildCompiledPasses(
         RenderGraphDefinition definition,
         HashSet<int>[] dependencies,
+        HashSet<int>?[]? orderOnly,
         int[] executionOrder,
         int[] executionIndices)
     {
@@ -180,6 +183,13 @@ public static partial class RenderGraphCompiler
             var passIndex = executionOrder[executionIndex];
             var pass = definition.Passes[passIndex];
             var sources = dependencies[passIndex];
+            // A write must follow surviving readers, but it does not consume their outputs.
+            if (orderOnly?[passIndex] is { Count: > 0 } readers) {
+                sources = [.. sources];
+                foreach (var reader in readers) {
+                    if (executionIndices[reader] >= 0) sources.Add(reader);
+                }
+            }
             var passDependencies = sources.Count == 0 ? [] : new RenderGraphPassHandle[sources.Count];
             var next = 0;
             foreach (var source in sources) {

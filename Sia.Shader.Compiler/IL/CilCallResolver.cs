@@ -76,10 +76,7 @@ public sealed class CilCallResolver(MetadataReader reader, IntrinsicCatalog intr
             var method = reader.GetMethodDefinition(handle);
             if (!reader.StringComparer.Equals(method.Name, name)) continue;
             var candidate = method.DecodeSignature(new KernelTypeProvider(), null);
-            if (candidate.Header.Equals(signature.Header) &&
-                candidate.GenericParameterCount == signature.GenericParameterCount &&
-                candidate.ReturnType == signature.ReturnType &&
-                candidate.ParameterTypes.SequenceEqual(signature.ParameterTypes))
+            if (KernelType.SignatureMatches(candidate, signature))
                 return handle;
         }
         throw new InvalidDataException($"Unknown shader member '{owner.Key}.{name}'.");

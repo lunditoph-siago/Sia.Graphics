@@ -10,11 +10,17 @@ internal sealed class ShaderCatalogWriter(bool graph)
 {
     private readonly StringBuilder _entries = new();
     private readonly StringBuilder _arguments = new();
+    private readonly Dictionary<string, string> _typeOwners = new(StringComparer.Ordinal);
 
-    internal readonly record struct Fragment(string Declaration, string Arguments);
+    internal readonly record struct Fragment(string Declaration, string Arguments, string[] TypeNames);
 
-    public void Add(Fragment fragment)
+    public void Add(string name, Fragment fragment)
     {
+        // Cached and newly generated programs share the same C# namespace.
+        foreach (var type in fragment.TypeNames) {
+            if (!_typeOwners.TryAdd(type, name))
+                throw new InvalidDataException($"Programs '{_typeOwners[type]}' and '{name}' both generate C# type '{type}'.");
+        }
         _entries.Append(fragment.Declaration);
         _arguments.Append(fragment.Arguments);
     }
@@ -27,8 +33,8 @@ internal sealed class ShaderCatalogWriter(bool graph)
             declaration += " = new(" + Environment.NewLine + "        " + string.Join(",\n        ", stages) + ");";
         declaration += Environment.NewLine;
         var arguments = new StringBuilder();
-        ArgumentWriter.Write(arguments, name, program, graph);
-        return new(declaration, arguments.ToString());
+        var typeNames = ArgumentWriter.Write(arguments, name, program, graph);
+        return new(declaration, arguments.ToString(), typeNames);
     }
 
     internal static string Artifact(string name, ShaderEntry entry, Target target, byte[] code, PhysicalBinding[] map)

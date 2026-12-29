@@ -8,7 +8,7 @@ namespace Sia.Shader.Compiler.IL;
 internal sealed partial class RuntimeShaderLowering
 {
     private void Instruction(CilInstruction instruction, Stack<Value> stack, Value[] arguments, Value[] locals, Block body,
-        Action<int, Value, Block, int> storeLocal, GenericContext? context)
+        Action<int, Value, Block, int> storeLocal)
     {
         var op = instruction.OpCode.Name!; var at = instruction.Offset;
         Expression Pop() => Read(stack.Pop(), body);
@@ -48,7 +48,6 @@ internal sealed partial class RuntimeShaderLowering
             stack.Push(new(Expression.I32(value))); return;
         }
         if (op == "ldc.r4") { stack.Push(new(new Expression.Literal(instruction.Operand.GetSingle(at), ShaderType.F32))); return; }
-        if (op is "call" or "callvirt" or "newobj") { Call(instruction, stack, body, context); return; }
         if (op.StartsWith("ldind", StringComparison.Ordinal) || op == "ldobj") { Push(Read(stack.Pop(), body)); return; }
         if (op.StartsWith("stind", StringComparison.Ordinal) || op == "stobj") { var value = Pop(); var pointer = stack.Pop(); if (!pointer.Place) throw Error(at, "Store requires a CIL place."); Store(pointer.Expression, value, body); return; }
         if (op is "ldfld" or "ldflda" or "stfld") {

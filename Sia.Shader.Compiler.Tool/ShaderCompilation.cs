@@ -26,7 +26,7 @@ internal static class ShaderCompilation
                 intrinsics, cache, inline?.Inputs, cancellation);
         }
         catch (ShaderCompilationException error) when (inline != null && error.Diagnostics.Count != 0) {
-            throw new InvalidDataException(inline.Describe(error), error);
+            throw new InvalidDataException(inline.Describe(error, image!), error);
         }
     }
 

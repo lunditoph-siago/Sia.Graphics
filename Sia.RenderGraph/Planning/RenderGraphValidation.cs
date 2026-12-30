@@ -199,6 +199,93 @@ public static class RenderGraphValidation
         };
     }
 
+    public static void ValidateBufferAliases<TState, TId>(
+        CompiledRenderGraph graph, TState state, Func<TState, RenderGraphBufferHandle, TId> identify)
+        where TId : notnull
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(identify);
+        Dictionary<RenderGraphBufferHandle, IEnumerable<RenderGraphBufferHandle>>? imports = null;
+        ILookup<RenderGraphBufferHandle, RenderGraphBufferAccess>? uses = null;
+        for (var i = 0; i < graph.Passes.Count; i++) {
+            var accesses = graph.Passes[i].Buffers;
+            for (var j = 0; j < accesses.Count; j++) {
+                var write = accesses[j];
+                if (write.Access == RenderGraphAccess.Read || !graph.IsImported(write.Buffer)) continue;
+                imports ??= IndexImports(graph.Buffers.Where(static b => b.IsImported && b.Lifetime.IsUsed)
+                    .Select(static b => b.Handle), state, identify);
+                if (!imports.TryGetValue(write.Buffer, out var aliases)) continue;
+                uses ??= graph.Passes.SelectMany(static p => p.Buffers).ToLookup(static u => u.Buffer);
+                foreach (var alias in aliases) {
+                    if (alias == write.Buffer) continue;
+                    if (graph.IsExported(alias) || Overlaps(write.Range, uses[alias]))
+                        throw new InvalidOperationException(
+                            $"Conflicting buffer imports '{graph.GetName(write.Buffer)}' and '{graph.GetName(alias)}'.");
+                }
+            }
+        }
+    }
+
+    public static void ValidateTextureAliases<TState, TId>(
+        CompiledRenderGraph graph, TState state, Func<TState, RenderGraphTextureHandle, TId> identify)
+        where TId : notnull
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(identify);
+        Dictionary<RenderGraphTextureHandle, IEnumerable<RenderGraphTextureHandle>>? imports = null;
+        ILookup<RenderGraphTextureHandle, RenderGraphTextureAccess>? uses = null;
+        for (var i = 0; i < graph.Passes.Count; i++) {
+            var accesses = graph.Passes[i].Textures;
+            for (var j = 0; j < accesses.Count; j++) {
+                var write = accesses[j];
+                if (write.Access == RenderGraphAccess.Read || !graph.IsImported(write.Texture)) continue;
+                imports ??= IndexImports(graph.Textures.Where(static t => t.IsImported && t.Lifetime.IsUsed)
+                    .Select(static t => t.Handle), state, identify);
+                if (!imports.TryGetValue(write.Texture, out var aliases)) continue;
+                uses ??= graph.Passes.SelectMany(static p => p.Textures).ToLookup(static u => u.Texture);
+                foreach (var alias in aliases) {
+                    if (alias == write.Texture) continue;
+                    var other = graph.GetTexture(alias);
+                    if (other.IsExported || Overlaps(other.Descriptor.Format, write.Subresources, uses[alias]))
+                        throw new InvalidOperationException(
+                            $"Conflicting texture imports '{graph.GetName(write.Texture)}' and '{graph.GetName(alias)}'.");
+                }
+            }
+        }
+    }
+
+    private static Dictionary<THandle, IEnumerable<THandle>> IndexImports<TState, THandle, TId>(
+        IEnumerable<THandle> imports, TState state, Func<TState, THandle, TId> identify)
+        where THandle : notnull
+        where TId : notnull
+    {
+        var aliases = new Dictionary<THandle, IEnumerable<THandle>>();
+        foreach (var group in imports.ToLookup(handle => identify(state, handle))) {
+            var count = group.Count();
+            if (count == 1) continue;
+            aliases.EnsureCapacity(aliases.Count + count);
+            foreach (var handle in group) aliases.Add(handle, group);
+        }
+        return aliases;
+    }
+
+    private static bool Overlaps(RenderGraphBufferRange range, IEnumerable<RenderGraphBufferAccess> uses)
+    {
+        foreach (var use in uses) {
+            if (Overlaps(range, use.Range)) return true;
+        }
+        return false;
+    }
+
+    private static bool Overlaps(RenderGraphTextureFormat format, RenderGraphTextureSubresourceRange range,
+        IEnumerable<RenderGraphTextureAccess> uses)
+    {
+        foreach (var use in uses) {
+            if (Overlaps(format, range, use.Subresources)) return true;
+        }
+        return false;
+    }
+
     public static bool Overlaps(
         RenderGraphBufferRange first,
         RenderGraphBufferRange second) =>

@@ -1,21 +1,27 @@
+using System.Collections.Immutable;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Sia.Shader.Compiler.Diagnostics;
+using Sia.Shader.Compiler.IL;
+using Sia.Shader.Compiler.Metadata;
 
 namespace Sia.Shader.Compiler.Tool;
 
 internal sealed class InlineShaders
 {
     private readonly Dictionary<string, FileLinePositionSpan> _locations = [];
-    private readonly Dictionary<(string Method, IntrinsicKind Operation, string? Element), FileLinePositionSpan> _atomicSites = [];
+    private readonly Dictionary<(string Method, IntrinsicKind Operation), List<(string Element, FileLinePositionSpan Span)>> _atomicSites = [];
     private readonly HashSet<MemberDeclarationSyntax> _members = [];
-    private readonly HashSet<ISymbol> _interfaces = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<INamedTypeSymbol, HashSet<INamedTypeSymbol>> _interfaces = new(SymbolEqualityComparer.Default);
     private readonly Queue<MemberDeclarationSyntax> _pending = [];
     private readonly CSharpCommandLineArguments _args;
     private readonly string[] _texts;
     private readonly SyntaxTree?[] _trees;
-    private readonly string _key;
+    private readonly string? _key;
 
     public InlineShaders(BuildRequest request)
     {
@@ -32,7 +38,7 @@ internal sealed class InlineShaders
 
     public bool Matches(InlineInputs inputs, CancellationToken cancellation)
     {
-        if (inputs.Key != _key || inputs.Sources.Length != _texts.Length) return false;
+        if (_key == null || inputs.Key != _key || inputs.Sources.Length != _texts.Length) return false;
         for (var i = 0; i < _texts.Length; i++) {
             cancellation.ThrowIfCancellationRequested();
             var source = inputs.Sources[i];
@@ -46,7 +52,6 @@ internal sealed class InlineShaders
 
     public byte[]? Emit(CancellationToken cancellation)
     {
-        // Bind the whole host to resolve symbols, then emit only the shader dependencies.
         var trees = _texts.Index().Select(pair => Parse(pair.Index, cancellation)).ToArray();
         var candidates = trees.SelectMany(tree => tree.GetRoot(cancellation).DescendantNodes(
                 node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax))
@@ -72,16 +77,58 @@ internal sealed class InlineShaders
 
         void Reference(ISymbol symbol)
         {
-            if (symbol is INamedTypeSymbol { TypeKind: TypeKind.Interface }) _interfaces.Add(symbol.OriginalDefinition);
             foreach (var reference in symbol.OriginalDefinition.DeclaringSyntaxReferences) {
                 if (reference.GetSyntax(cancellation).FirstAncestorOrSelf<MemberDeclarationSyntax>() is { } member)
                     Include(member);
             }
         }
 
+        void RequireInterface(INamedTypeSymbol value, INamedTypeSymbol constraint)
+        {
+            var owner = value.OriginalDefinition;
+            for (var i = 0; i < value.Interfaces.Length; i++) {
+                var direct = value.Interfaces[i];
+                if (!SymbolEqualityComparer.Default.Equals(direct, constraint)
+                    && !direct.AllInterfaces.Contains(constraint, SymbolEqualityComparer.Default)) continue;
+                if (!_interfaces.TryGetValue(owner, out var retained))
+                    _interfaces.Add(owner, retained = new(SymbolEqualityComparer.Default));
+                var declaration = owner.Interfaces[i];
+                if (!retained.Add(declaration)) continue;
+                Implement(declaration);
+                foreach (var parent in declaration.AllInterfaces) Implement(parent);
+            }
+
+            void Implement(INamedTypeSymbol contract)
+            {
+                Reference(contract);
+                foreach (var member in contract.GetMembers()) {
+                    if (!member.IsAbstract || owner.FindImplementationForInterfaceMember(member) is not { } target) continue;
+                    Reference(member);
+                    Reference(target);
+                }
+            }
+        }
+
+        void RequireConstraints(ImmutableArray<ITypeParameterSymbol> parameters, ImmutableArray<ITypeSymbol> arguments)
+        {
+            for (var i = 0; i < parameters.Length; i++) {
+                if (arguments[i] is not INamedTypeSymbol { TypeKind: TypeKind.Struct } value
+                    || value.DeclaringSyntaxReferences.IsEmpty) continue;
+                foreach (var constraint in parameters[i].ConstraintTypes) {
+                    if (Substitute(constraint) is INamedTypeSymbol { TypeKind: TypeKind.Interface } contract)
+                        RequireInterface(value, contract);
+                }
+            }
+
+            ITypeSymbol Substitute(ITypeSymbol type) => type switch {
+                ITypeParameterSymbol p when parameters.Contains(p, SymbolEqualityComparer.Default) => arguments[p.Ordinal],
+                INamedTypeSymbol { Arity: > 0 } t => t.ConstructedFrom.Construct(t.TypeArguments.Select(Substitute).ToArray()),
+                _ => type
+            };
+        }
+
         void RecordAtomic(SemanticModel model, IMethodSymbol operation, InvocationExpressionSyntax invocation)
         {
-            // Keep the call site until the selected entry determines the concrete element type.
             if (!SymbolEqualityComparer.Default.Equals(operation.ContainingType.OriginalDefinition, storage)
                 || operation.ContainingType.TypeArguments is not [var element]
                 || element.SpecialType is SpecialType.System_Int32 or SpecialType.System_UInt32
@@ -95,26 +142,26 @@ internal sealed class InlineShaders
                 var method = $"{MetadataName(caller.ContainingType)}.{caller.MetadataName}";
                 var key = AtomicCallerKey(method, caller.Arity, caller.Parameters.Select(static p =>
                     TypeKey(p.Type) + (p.RefKind == RefKind.None ? "" : "&")));
-                var type = element is ITypeParameterSymbol ? null : TypeKey(element);
-                _atomicSites.TryAdd((key, (IntrinsicKind)kind, type), invocation.GetLocation().GetMappedLineSpan());
+                if (!_atomicSites.TryGetValue((key, (IntrinsicKind)kind), out var sites))
+                    _atomicSites.Add((key, (IntrinsicKind)kind), sites = []);
+                sites.Add((TypeKey(element), invocation.GetLocation().GetMappedLineSpan()));
             }
         }
 
-        var structs = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         while (_pending.TryDequeue(out var declaration)) {
             cancellation.ThrowIfCancellationRequested();
             var model = models[declaration.SyntaxTree];
-            // Even unread fields, including property backing fields, affect layout.
+            // Unread fields still affect layout.
             if (declaration is StructDeclarationSyntax or RecordDeclarationSyntax or EnumDeclarationSyntax
                 && model.GetDeclaredSymbol(declaration, cancellation) is INamedTypeSymbol type) {
-                if (!type.Interfaces.IsEmpty && type.TypeKind == TypeKind.Struct) structs.Add(type);
                 foreach (var field in type.GetMembers().OfType<IFieldSymbol>()) {
                     if (!field.IsStatic || type.TypeKind == TypeKind.Enum) Reference(field.AssociatedSymbol ?? field);
                 }
             }
             if (declaration is PropertyDeclarationSyntax { ExplicitInterfaceSpecifier: not null } implementation
                 && model.GetDeclaredSymbol(implementation, cancellation) is { } propertySymbol) {
-                foreach (var contract in propertySymbol.ExplicitInterfaceImplementations) Reference(contract);
+                foreach (var contract in propertySymbol.ExplicitInterfaceImplementations)
+                    RequireInterface(propertySymbol.ContainingType, contract.ContainingType);
             }
             foreach (var node in declaration.DescendantNodes(n =>
                 n == declaration || n is not MemberDeclarationSyntax && !StructBases(n))) {
@@ -122,31 +169,16 @@ internal sealed class InlineShaders
                     or BinaryExpressionSyntax or PrefixUnaryExpressionSyntax or PostfixUnaryExpressionSyntax
                     or CastExpressionSyntax or AttributeSyntax or ConstructorInitializerSyntax)) continue;
                 var symbol = model.GetSymbolInfo(node, cancellation).Symbol;
+                if (symbol is IMethodSymbol { IsGenericMethod: true } method)
+                    RequireConstraints(method.TypeParameters, method.TypeArguments);
+                if (symbol is INamedTypeSymbol { Arity: > 0 } generic)
+                    RequireConstraints(generic.TypeParameters, generic.TypeArguments);
                 if (symbol is IMethodSymbol { Name: "AtomicAdd" or "AtomicExchange" } operation
                     && node.Parent is MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax invocation })
                     RecordAtomic(model, operation, invocation);
                 if (symbol is IMethodSymbol { ReducedFrom: { } extension }) symbol = extension;
                 if (symbol is not (IMethodSymbol or IFieldSymbol or IPropertySymbol or INamedTypeSymbol)) continue;
                 Reference(symbol);
-            }
-            // Late constraints can require interface implementations on an earlier struct.
-            if (_pending.Count != 0 || _interfaces.Count == 0) continue;
-            foreach (var value in structs) {
-                foreach (var direct in value.Interfaces) {
-                    if (!_interfaces.Contains(direct.OriginalDefinition) &&
-                        !direct.AllInterfaces.Any(parent => _interfaces.Contains(parent.OriginalDefinition))) continue;
-                    Reference(direct);
-                    foreach (var parent in direct.AllInterfaces) Reference(parent);
-                }
-                foreach (var contract in value.AllInterfaces) {
-                    if (!_interfaces.Contains(contract.OriginalDefinition)) continue;
-                    foreach (var member in contract.GetMembers()) {
-                        if (!member.IsAbstract || value.FindImplementationForInterfaceMember(member) is not { } target)
-                            continue;
-                        Reference(member);
-                        Reference(target);
-                    }
-                }
             }
         }
 
@@ -158,7 +190,7 @@ internal sealed class InlineShaders
                 Check(models[member.SyntaxTree].GetDiagnostics(member.Span, cancellation));
             Check(result.Diagnostics);
         }
-        if (!trees.Any(static tree => tree.GetRoot().ContainsDiagnostics))
+        if (_key != null && !trees.Any(static tree => tree.GetRoot().ContainsDiagnostics))
             Inputs = new(_key, trees.Select((tree, i) => InlineInputs.Capture(_texts[i], tree, _members)).ToArray());
         return image.ToArray();
     }
@@ -178,17 +210,15 @@ internal sealed class InlineShaders
     {
         var tree = model.SyntaxTree;
         var root = tree.GetCompilationUnitRoot();
-        bool Unused(BaseTypeSyntax entry) => model.GetTypeInfo(entry.Type).Type is not { } type
-            || !_interfaces.Contains(type.OriginalDefinition);
+        bool Unused(BaseTypeSyntax entry) => model.GetDeclaredSymbol((TypeDeclarationSyntax)entry.Parent!.Parent!) is not { } owner
+            || !_interfaces.TryGetValue(owner, out var retained)
+            || model.GetTypeInfo(entry.Type).Type is not INamedTypeSymbol type || !retained.Contains(type);
         bool Drop(SyntaxNode node)
         {
-            // Host interfaces may require instance methods omitted from the shader projection.
             if (node is BaseListSyntax { Parent: ClassDeclarationSyntax }) return true;
-            // Structs retain interfaces required by shader constraints.
             if (node is BaseListSyntax bases && StructBases(bases)) return bases.Types.All(Unused);
             if (node is BaseTypeSyntax entry) return Unused(entry);
             if (node is UsingDirectiveSyntax { Name: { } name }) {
-                // A host-only alias or static import may name a type excluded from this image.
                 var target = model.GetSymbolInfo(name).Symbol;
                 return target is null or IErrorTypeSymbol || target is INamedTypeSymbol type
                     && !type.DeclaringSyntaxReferences.IsEmpty
@@ -226,16 +256,39 @@ internal sealed class InlineShaders
     private static string AtomicCallerKey(string method, int arity, IEnumerable<string> parameters)
         => $"{method}`{arity}({string.Join(",", parameters)})";
 
-    public string Describe(ShaderCompilationException error)
+    private static string? GetAtomicElementAtOffset(byte[] assembly, string method, int offset)
+    {
+        using var pe = new PEReader(new MemoryStream(assembly, writable: false));
+        var reader = pe.GetMetadataReader();
+        var name = method[(method.LastIndexOf('.') + 1)..];
+        var matches = reader.MethodDefinitions.Select(reader.GetMethodDefinition)
+            .Where(m => reader.StringComparer.Equals(m.Name, name) &&
+                KernelType.Decode(reader, MetadataTokens.GetToken(m.GetDeclaringType())).Name + "." + name == method)
+            .Take(2).ToArray();
+        if (matches is not [var caller] || caller.RelativeVirtualAddress == 0
+            || pe.GetMethodBody(caller.RelativeVirtualAddress).GetILBytes() is not { } body) return null;
+        var call = CilInstructionDecoder.Decode(body).FirstOrDefault(i => i.Offset == offset);
+        if (call?.OpCode.Name is not ("call" or "callvirt")) return null;
+        var token = MetadataTokens.EntityHandle(call.Operand.GetInt32(offset));
+        if (token.Kind != HandleKind.MemberReference) return null;
+        var owner = reader.GetMemberReference((MemberReferenceHandle)token).Parent;
+        return KernelType.Decode(reader, MetadataTokens.GetToken(owner)).ElementType?.Name;
+    }
+
+    public string Describe(ShaderCompilationException error, byte[] assembly)
     {
         static string At(FileLinePositionSpan span, CompilationDiagnostic diagnostic) =>
             $"{span.Path}({span.StartLinePosition.Line + 1},{span.StartLinePosition.Character + 1}): error {diagnostic.Id}: {diagnostic.Message}";
 
         if (error.Diagnostics is [var diagnostic] && diagnostic.Atomic is { } atomic) {
             var key = AtomicCallerKey(diagnostic.Method, atomic.CallerArity, atomic.ParameterTypes);
-            return _atomicSites.TryGetValue((key, atomic.Operation, atomic.Element), out var site)
-                || _atomicSites.TryGetValue((key, atomic.Operation, null), out site)
-                ? At(site, diagnostic) : error.Message;
+            if (!_atomicSites.TryGetValue((key, atomic.Operation), out var sites)) return error.Message;
+            var matches = sites.Where(s => s.Element == atomic.Element || s.Element.StartsWith('!')).ToArray();
+            if (matches.Length > 1 && diagnostic.IlOffset is int at) {
+                var element = GetAtomicElementAtOffset(assembly, diagnostic.Method, at);
+                matches = matches.Where(s => s.Element == element).ToArray();
+            }
+            return matches is [var match] ? At(match.Span, diagnostic) : error.Message;
         }
         return string.Join(Environment.NewLine, error.Diagnostics.Select(d =>
             _locations.TryGetValue(d.Method, out var span) ? At(span, d) : d.ToString()));

@@ -44,7 +44,7 @@ public sealed class ShaderLayoutEngine : IShaderLayoutEngine
             structAlignment,
             sizeAligned,
             sizeAligned,
-            members);
+            members.AsReadOnly());
     }
 
     private static void AddPadding(

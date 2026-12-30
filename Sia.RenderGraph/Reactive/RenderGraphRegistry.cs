@@ -14,7 +14,7 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
     private readonly List<(List<RenderGraphBufferRange> Initialized,
         RenderGraphBufferRange Required, string Name)> _bufferExports = [];
     private readonly Dictionary<RenderGraphTextureHandle, BoundTexture> _boundTextures = [];
-    private ILookup<TextureId, RenderGraphTextureHandle>? _textureImports;
+    private HashSet<TextureId>? _textureImports;
     private RenderGraphTextureHandle _frameHandle;
     private PassBindings[]? _orderedHandlers;
     private IGraphicsDevice? _device;

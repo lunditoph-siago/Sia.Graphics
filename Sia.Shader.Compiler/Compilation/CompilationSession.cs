@@ -13,6 +13,8 @@ public sealed partial class CompilationSession : IDisposable
     private readonly PEReader _reader;
     private readonly IntrinsicCatalog _intrinsics;
     private CilCallResolver? _dependencyCalls;
+    private CilFrontendResult? _analysis;
+    private HashSet<ShaderKernel>? _entries;
     private bool _disposed;
 
     public ReadOnlyMemory<byte> AssemblyImage { get; }
@@ -36,7 +38,21 @@ public sealed partial class CompilationSession : IDisposable
     public CilFrontendResult Analyze()
     {
         ThrowIfDisposed();
-        return CilFrontend.Analyze(_reader, _intrinsics, "<memory>");
+        if (_analysis == null) {
+            _analysis = CilFrontend.Analyze(_reader, _intrinsics, "<memory>");
+            _entries = new(_analysis.Kernels, ReferenceEqualityComparer.Instance);
+        }
+        return _analysis;
+    }
+
+    internal void ValidateEntries(ShaderKernel entry, ShaderKernel? fragment)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(entry);
+        if (_entries?.Contains(entry) != true)
+            throw new ArgumentException("Expected an entry returned by this session's Analyze().", nameof(entry));
+        if (fragment != null && !_entries.Contains(fragment))
+            throw new ArgumentException("Expected a fragment returned by this session's Analyze().", nameof(fragment));
     }
 
     internal CanonicalModule Prepare(ShaderKernel kernel, KernelAbiLayout layout)
@@ -52,6 +68,8 @@ public sealed partial class CompilationSession : IDisposable
         if (_disposed) return;
         _disposed = true;
         _dependencyCalls = null;
+        _analysis = null;
+        _entries = null;
         _intrinsics.Dispose();
         _reader.Dispose();
     }

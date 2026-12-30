@@ -47,6 +47,8 @@ public sealed class CompiledComputeCoroutine
                     throw new ArgumentException("Unknown coroutine binding.", nameof(compilation));
         }
         if (Compilation.Wavefront is null) return;
+        if (Compilation.Wavefront.PipelineCount == 0 || Compilation.Wavefront.PipelineCount > _stages.Length)
+            throw new ArgumentException("Invalid wavefront pipeline count.", nameof(compilation));
         var parameters = new ComputeParameter[slots.Count + 1];
         foreach (var group in _stages.SelectMany(static s => s.Bindings.SkipLast(1)).GroupBy(static b => b.Binding)) {
             var first = group.First();
@@ -99,7 +101,7 @@ public sealed class CompiledComputeCoroutine
             }
             else {
                 graph.Dispatch(WavefrontKernel, [.. bindings, frame]);
-                dispatch = new(frame, first, graph.Count, workgroups);
+                dispatch = new(graph, frame.Buffer, first, workgroups);
             }
             if (!slot.IsValid) frames.Add(first, frame.Buffer);
             recording.Commit();
@@ -138,32 +140,37 @@ public sealed class CompiledComputeCoroutine
             resources[arguments.Length] = frame;
             graph.Dispatch(_stages[i].Kernel, resources[..(arguments.Length + 1)]);
         }
-        return new(frame, first, graph.Count, workgroups);
+        return new(graph, frame.Buffer, first, workgroups);
     }
 }
 
 public readonly struct ComputeCoroutineDispatch
 {
-    private readonly ComputeBinding _frame;
+    private readonly RenderGraphBufferHandle _frame;
+    private readonly ComputeGraph.CommandSnapshot _stages;
     private readonly int _first;
-    private readonly int _end;
     private readonly WorkgroupSize _workgroups;
 
-    internal ComputeCoroutineDispatch(ComputeBinding frame, int first, int end, WorkgroupSize workgroups)
-        => (_frame, _first, _end, _workgroups) = (frame, first, end, workgroups);
+    internal ComputeCoroutineDispatch(ComputeGraph graph, RenderGraphBufferHandle frame, int first, WorkgroupSize workgroups)
+    {
+        _frame = frame;
+        _stages = new(graph, first);
+        _first = first;
+        _workgroups = workgroups;
+    }
 
     public void Configure(ComputeBatch batch)
     {
         ArgumentNullException.ThrowIfNull(batch);
         var graph = batch.Plan.Graph;
-        if (!_frame.Buffer.IsValid || _end > graph.PassStatuses.Count)
+        var recording = batch.Plan.Recording;
+        if (!_frame.IsValid || _frame.Index >= graph.Buffers.Count || graph.Buffers[_frame.Index].Handle != _frame ||
+            _first + _stages.Count > recording.Count)
             throw new ArgumentException("Missing coroutine dispatch.", nameof(batch));
-        for (var i = _first; i < _end; ++i) {
-            var status = graph.PassStatuses[i];
-            if (!status.IsLive) continue;
-            var buffers = graph.GetPass(status.Handle).Buffers;
-            if (buffers.Count == 0 || buffers[^1].Buffer != _frame.Buffer || buffers[^1].Range != _frame.Range)
-                throw new ArgumentException("Mismatched coroutine frame.", nameof(batch));
+        if (!recording.Matches(_first, _stages))
+            throw new ArgumentException("Mismatched coroutine dispatch.", nameof(batch));
+        for (var i = _first; i < _first + _stages.Count; ++i) {
+            if (!graph.PassStatuses[i].IsLive) continue;
             batch.SetWorkgroups(i, _workgroups.X, _workgroups.Y, _workgroups.Z);
         }
     }

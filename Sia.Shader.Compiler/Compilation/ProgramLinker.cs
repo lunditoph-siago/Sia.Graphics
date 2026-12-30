@@ -49,7 +49,7 @@ public sealed class ProgramLinker(
     public PortableProgram Link(ShaderKernel entry, ShaderKernel? fragment = null)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        _session?.ThrowIfDisposed();
+        _session?.ValidateEntries(entry, fragment);
         if (fragment is null ? entry.Stage != ShaderStage.Compute :
             entry.Stage != ShaderStage.Vertex || fragment.Stage != ShaderStage.Fragment)
             throw new ArgumentException("Expected one compute entry or a vertex and fragment pair.");
@@ -68,7 +68,7 @@ public sealed class ProgramLinker(
         void Add(LoweredStage stage, ShaderVisibility visibility)
         {
             var (kernel, abi, source, function) = stage;
-            // Each pairing owns its binding map. Only global declarations are rebased.
+            // Each pairing needs its own binding map.
             var module = source.WithFunctions(source.Functions);
             var group = kernel.WorkgroupSize;
             var shaderEntry = new ShaderEntry(

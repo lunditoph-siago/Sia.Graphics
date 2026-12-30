@@ -55,9 +55,15 @@
                                        @(_SiaShaderTool->'%(RootDir)%(Directory)Microsoft.CodeAnalysis.dll');
                                        @(_SiaShaderTool->'%(RootDir)%(Directory)Microsoft.CodeAnalysis.CSharp.dll')" />
     </ItemGroup>
+    <!-- Nested response files are missing from the target's Inputs. -->
+    <PropertyGroup>
+      <_SiaShaderOptionText>@(_SiaShaderOptions)</_SiaShaderOptionText>
+      <_SiaShaderDirectOptions>true</_SiaShaderDirectOptions>
+      <_SiaShaderDirectOptions Condition="$(_SiaShaderOptionText.Contains('@'))">false</_SiaShaderDirectOptions>
+    </PropertyGroup>
     <WriteLinesToFile File="$(_SiaShaderOutput)/Inline.rsp" Condition="'@(_SiaShaderOptions)' != ''"
                       Lines="@(_SiaShaderOptions);@(ReferencePath->'-r:&quot;%(FullPath)&quot;');@(Compile->'&quot;%(FullPath)&quot;')"
-                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+                      Overwrite="true" WriteOnlyWhenDifferent="$(_SiaShaderDirectOptions)" />
     <WriteLinesToFile File="$(_SiaShaderOutput)/Selection.cache" Condition="'$(DesignTimeBuild)' != 'true' Or '$(_SiaShaderDeclarations)' != ''"
                       Lines="$(_SiaShaderSelection);@(_SiaShaderTool);$(_SiaShaderInput)"
                       Overwrite="true" WriteOnlyWhenDifferent="true" />

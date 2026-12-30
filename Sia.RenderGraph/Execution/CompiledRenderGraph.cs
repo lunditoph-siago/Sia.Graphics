@@ -6,12 +6,14 @@ public sealed class CompiledRenderGraph
 {
     private readonly int _graphId;
     private readonly int _passGraphId;
+    private readonly ComputeBinding[] _initialBufferClears;
     private readonly CompiledRenderGraphPass?[] _passesByDeclaration;
 
     internal CompiledRenderGraph(
         int graphId,
         int passGraphId,
         CompiledRenderGraphBuffer[] buffers,
+        ComputeBinding[] initialBufferClears,
         CompiledRenderGraphTexture[] textures,
         CompiledRenderGraphPass[] passes,
         RenderGraphPassGroup[] passGroups,
@@ -22,6 +24,7 @@ public sealed class CompiledRenderGraph
         _graphId = graphId;
         _passGraphId = passGraphId;
         Buffers = Array.AsReadOnly(buffers);
+        _initialBufferClears = initialBufferClears;
         Textures = Array.AsReadOnly(textures);
         Passes = Array.AsReadOnly(passes);
         PassGroups = Array.AsReadOnly(passGroups);
@@ -34,6 +37,8 @@ public sealed class CompiledRenderGraph
     }
 
     public IReadOnlyList<CompiledRenderGraphBuffer> Buffers { get; }
+
+    public ReadOnlySpan<ComputeBinding> InitialBufferClears => _initialBufferClears;
 
     public IReadOnlyList<CompiledRenderGraphTexture> Textures { get; }
 

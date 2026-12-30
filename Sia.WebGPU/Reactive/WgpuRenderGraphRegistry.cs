@@ -15,7 +15,7 @@ public sealed partial class WgpuRenderGraphRegistry : RenderGraphDeclarations
     private WgpuRenderGraphPlan? _plan;
     private WgpuRenderGraphBindings? _bindings;
     private WgpuRenderGraphExports? _exports;
-    private WgpuRenderGraphPlan? _executedPlan;
+    private long _executedVersion = -1;
     private readonly WgpuRenderGraphViewCache _viewCache = new();
     private readonly WgpuRenderGraphResourcePool _resourcePool = new();
     private readonly WgpuRenderGraphExecutionScratch _executionScratch = new();
@@ -49,7 +49,6 @@ public sealed partial class WgpuRenderGraphRegistry : RenderGraphDeclarations
         if (_device != device || _queue != queue) {
             _exports?.Dispose();
             _exports = null;
-            _executedPlan = null;
             _viewCache.Clear();
             _resourcePool.Clear();
             LastRenderPassCount = 0;
@@ -100,29 +99,25 @@ public sealed partial class WgpuRenderGraphRegistry : RenderGraphDeclarations
             captureExports);
         _exports?.Dispose();
         _exports = nextExports;
-        _executedPlan = bindings.Plan;
+        _executedVersion = bindings.Version;
         LastRenderPassCount = renderPassCount;
         ExecutionCount++;
     }
 
     public WgpuHandle<WGPUBuffer> GetExportedBuffer(RenderGraphBufferKey key)
-    {
-        var plan = PreparePlan();
-        if (_exports == null || !ReferenceEquals(_executedPlan, plan)) {
-            throw new InvalidOperationException(
-                "The current reactive render graph has not been executed.");
-        }
-        return _exports.GetBuffer(GetBufferHandle(key));
-    }
+        => CurrentExports().GetBuffer(GetBufferHandle(key));
 
     public WgpuHandle<WGPUTexture> GetExportedTexture(RenderGraphTextureKey key)
+        => CurrentExports().GetTexture(GetTextureHandle(key));
+
+    private WgpuRenderGraphExports CurrentExports()
     {
-        var plan = PreparePlan();
-        if (_exports == null || !ReferenceEquals(_executedPlan, plan)) {
+        ThrowIfDisposed();
+        if (_exports == null || _bindings?.Version != _executedVersion) {
             throw new InvalidOperationException(
                 "The current reactive render graph has not been executed.");
         }
-        return _exports.GetTexture(GetTextureHandle(key));
+        return _exports;
     }
 
     protected override void CheckMutable()
@@ -136,6 +131,7 @@ public sealed partial class WgpuRenderGraphRegistry : RenderGraphDeclarations
         _plan = null;
         _bindings = null;
         _preparedBindingVersion = -1;
+        _executedVersion = -1;
         _passAdapters.Clear();
         _viewCache.Clear();
     }
@@ -144,7 +140,6 @@ public sealed partial class WgpuRenderGraphRegistry : RenderGraphDeclarations
     {
         _exports?.Dispose();
         _exports = null;
-        _executedPlan = null;
         _viewCache.Dispose();
         _resourcePool.Dispose();
         _executionScratch.Clear();

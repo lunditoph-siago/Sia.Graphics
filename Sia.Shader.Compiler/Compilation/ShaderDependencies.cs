@@ -15,8 +15,7 @@ public sealed partial class CompilationSession
 
     public string? GetIlDependencyFingerprint(ShaderKernel entry, ShaderKernel? fragment = null)
     {
-        ThrowIfDisposed();
-        ArgumentNullException.ThrowIfNull(entry);
+        ValidateEntries(entry, fragment);
         var reader = _reader.GetMetadataReader();
         var calls = _dependencyCalls ??= new CilCallResolver(reader, _intrinsics);
         using var buffer = new MemoryStream();
@@ -29,7 +28,6 @@ public sealed partial class CompilationSession
             if (fragment != null) Visit(fragment.MetadataToken, null, root: true);
         }
         catch (Exception e) when (e is InvalidDataException or BadImageFormatException or NotSupportedException) {
-            // Dependency discovery is optional. Leave validation and diagnostics to the compiler.
             return null;
         }
         return Convert.ToHexString(SHA256.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length)));
@@ -51,7 +49,7 @@ public sealed partial class CompilationSession
             foreach (var type in arguments) Type(type);
             var handle = MetadataTokens.EntityHandle(call.MetadataToken);
             if (handle.Kind != HandleKind.MethodDefinition || (!root && call.Intrinsic != null)) return;
-            // Check the open method too. F<T> calling F<Pair<T>> never repeats a closed key.
+            // F<T> calling F<Pair<T>> never repeats a closed key.
             if (active.Contains(call.MetadataToken)) throw new InvalidDataException("Recursive shader helper.");
             var id = (call.MetadataToken, call.Owner.Key, string.Join(",", arguments.Select(t => t.Key)));
             if (!methods.Add(id)) return;

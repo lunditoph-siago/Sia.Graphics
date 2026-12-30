@@ -7,12 +7,12 @@ public static partial class RenderGraphCompiler
         ArgumentNullException.ThrowIfNull(definition);
 
         var dependencies = BuildDependencies(definition, out var order, out var orderOnly);
-        return Compile(definition, dependencies, order, orderOnly, scheduled: false);
+        return Compile(definition, dependencies, order, orderOnly, compute: false);
     }
 
     internal static CompiledRenderGraph Compile(
         RenderGraphDefinition definition, HashSet<int>[] dependencies, int[] topologicalOrder,
-        HashSet<int>?[]? orderOnly, bool scheduled = true)
+        HashSet<int>?[]? orderOnly, bool compute = true)
     {
         var livePasses = FindLivePasses(definition, dependencies);
         // History adds only forward edges in this order.
@@ -24,6 +24,7 @@ public static partial class RenderGraphCompiler
         }
 
         var bufferUsage = BuildBufferUsage(definition, livePasses);
+        var clears = compute ? InitialBufferClears(definition, executionOrder, bufferUsage) : [];
         var textureUsage = BuildTextureUsage(definition, livePasses);
         ValidateImportedUsage(definition, bufferUsage, textureUsage);
 
@@ -40,12 +41,55 @@ public static partial class RenderGraphCompiler
             definition.GraphId,
             definition.PassGraphId,
             buffers,
+            clears,
             textures,
             passes,
             passGroups,
             passStatuses,
-            ComputeStructureHash(definition, scheduled ? executionOrder : null),
+            ComputeStructureHash(definition, compute ? executionOrder : null),
             definition.PassCount);
+    }
+
+    private static ComputeBinding[] InitialBufferClears(
+        RenderGraphDefinition definition, int[] order, RenderGraphBufferUsage[] usage)
+    {
+        var covered = new List<RenderGraphBufferRange>?[definition.BufferCount];
+        List<ComputeBinding>? clears = null;
+        foreach (var index in order) {
+            foreach (ref readonly var use in definition.Passes[index].Buffers.AsSpan()) {
+                if (definition.Buffers[use.BufferIndex].IsImported) continue;
+                // A dispatch can run zero workgroups or write only part of its range.
+                if (Reads(use.Access))
+                    Require(use.BufferIndex, use.Range);
+                else if (use.Usage == RenderGraphBufferUsage.CopyDestination)
+                    BufferHistory.AddInitializedBufferRange(covered[use.BufferIndex] ??= [], use.Range);
+            }
+        }
+        for (var i = 0; i < definition.BufferCount; i++) {
+            ref readonly var buffer = ref definition.Buffers[i];
+            if (buffer.IsExported && !buffer.IsImported)
+                Require(i, new(0, buffer.Descriptor.Size));
+        }
+        return clears?.ToArray() ?? [];
+
+        void Require(int index, RenderGraphBufferRange range)
+        {
+            var ranges = covered[index] ??= [];
+            if (BufferHistory.IsBufferCovered(ranges, range)) return;
+            var start = range.Offset;
+            var end = start + range.Size;
+            var handle = new RenderGraphBufferHandle(definition.GraphId, index);
+            for (var i = FirstEndingAtOrAfter(ranges, start); i < ranges.Count; i++) {
+                var part = ranges[i];
+                if (part.Offset >= end) break;
+                if (part.Offset > start) (clears ??= []).Add(new(handle, new(start, part.Offset - start)));
+                start = Math.Max(start, part.Offset + part.Size);
+                if (start >= end) break;
+            }
+            if (start < end) (clears ??= []).Add(new(handle, new(start, end - start)));
+            usage[index] |= RenderGraphBufferUsage.CopyDestination;
+            BufferHistory.AddInitializedBufferRange(ranges, range);
+        }
     }
 
     private static RenderGraphPassStatus[] BuildPassStatuses(

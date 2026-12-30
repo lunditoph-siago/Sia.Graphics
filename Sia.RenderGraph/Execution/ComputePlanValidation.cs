@@ -21,8 +21,10 @@ public static class ComputePlanValidation
             if (shader.Wavefront is { } coroutine && kernel == coroutine.WavefrontKernel) {
                 for (var stage = 0; stage < coroutine.Stages.Length; ++stage) {
                     var arguments = coroutine.Arguments(stage);
+                    var bindings = coroutine.Stages[stage].Bindings;
                     for (var i = 0; i < arguments.Length; i++)
-                        Validate(coroutine.Stages[stage].Bindings[i], arguments[i]);
+                        Validate(bindings[i], arguments[i]);
+                    Validate(bindings[^1], kernel.Parameters.Count - 1);
                 }
             }
             else for (var i = 0; i < shader.Bindings.Count; ++i) Validate(shader.Bindings[i], i);

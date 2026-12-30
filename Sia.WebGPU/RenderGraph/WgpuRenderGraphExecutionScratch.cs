@@ -42,10 +42,10 @@ public sealed class WgpuRenderGraphExecutionScratch
     {
         bindings.CheckMutable();
         Clear();
+        bindings.SetExecuting(true);
         Device = device;
         ResourcePool = resourcePool;
         _bindings = bindings;
-        bindings.IsExecuting = true;
     }
 
     internal void EndExecution()
@@ -54,7 +54,7 @@ public sealed class WgpuRenderGraphExecutionScratch
         ResourcePool = null;
         _loopStatus = default;
         _firstIteration = false;
-        _bindings!.IsExecuting = false;
+        _bindings!.SetExecuting(false);
         _bindings = null;
     }
 

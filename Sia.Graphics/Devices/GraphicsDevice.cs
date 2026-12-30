@@ -122,6 +122,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
             // Browser GPU objects belong to the JavaScript realm that created them.
             await WaitForTicketAsync(ready, cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
             await ReadBufferAsync(owner.Buffer, view.First, destination, cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
+            Collect();
         }
         finally {
             _state = StreamState.Idle;
@@ -176,6 +177,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         _state = StreamState.Busy;
         try {
             await WaitForTicketAsync(ticket, cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
+            Collect();
         }
         finally {
             _state = StreamState.Idle;

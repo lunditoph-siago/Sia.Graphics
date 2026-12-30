@@ -229,8 +229,11 @@ internal sealed partial class RuntimeShaderLowering
         };
         if (builtin is not null) { Push(new Expression.Call(builtin, values, Type(call.Signature.ReturnType), CallBinding.Builtin)); return; }
         if (call.Intrinsic is not null) throw Error(at, $"Runtime intrinsic {call.Intrinsic} requires further lowering.");
-        if (MetadataTokens.EntityHandle(call.MetadataToken).Kind != HandleKind.MethodDefinition)
-            throw Error(at, $"Runtime helper {call.DeclaringType}.{call.Name} needs explicit supported shader metadata.");
+        if (MetadataTokens.EntityHandle(call.MetadataToken).Kind != HandleKind.MethodDefinition) {
+            var hint = call.DeclaringType.StartsWith("Sia.Shader.", StringComparison.Ordinal)
+                ? " Supply the matching Sia.Shader.dll image as intrinsics." : "";
+            throw Error(at, $"Runtime helper {call.DeclaringType}.{call.Name} needs explicit supported shader metadata.{hint}");
+        }
         if (calls.IsValueConstructor(call) && Type(call.Owner) is ShaderType.Structure constructed) {
             var arguments = values.Select((v, i) => Convert(v, Type(call.Signature.ParameterTypes[i]), true)).ToArray();
             if (DirectConstructor(call, constructed)) {

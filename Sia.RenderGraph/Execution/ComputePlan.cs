@@ -91,11 +91,14 @@ public sealed class ComputePlan
 {
     private static long s_NextId;
 
-    internal ComputePlan(CompiledRenderGraph graph, ComputeCommand[] commands)
+    internal ComputePlan(CompiledRenderGraph graph, ComputeCommand[] commands, ComputeGraph.CommandSnapshot recording)
     {
         Graph = graph;
         Commands = Array.AsReadOnly(commands);
+        Recording = recording;
     }
+
+    internal ComputeGraph.CommandSnapshot Recording { get; }
 
     public ComputePlanId Id { get; } = new(Interlocked.Increment(ref s_NextId));
     public CompiledRenderGraph Graph { get; }

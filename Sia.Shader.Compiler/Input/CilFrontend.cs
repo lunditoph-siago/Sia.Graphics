@@ -124,7 +124,7 @@ public sealed class CilFrontend
             }
         }
 
-        return new CilFrontendResult(kernels, diagnostics);
+        return new CilFrontendResult(kernels.AsReadOnly(), diagnostics.AsReadOnly());
     }
 
     private static bool TryGetShaderDeclaration(
@@ -270,7 +270,7 @@ public sealed class CilFrontend
             parameter.Kind == KernelParameterKind.StageInput) > 1) {
             throw new InvalidDataException("A raster shader can declare only one stage-input parameter.");
         }
-        return parameters;
+        return Array.AsReadOnly(parameters);
     }
 
     private static int? DecodeBufferLength(
@@ -500,7 +500,7 @@ public sealed class CilFrontend
             throw new InvalidDataException(
                 $"Vertex output '{typeName}' must declare one Position field.");
         }
-        layout = new StageIoLayout(typeName, fields);
+        layout = new StageIoLayout(typeName, fields.AsReadOnly());
         return true;
     }
 
@@ -623,7 +623,7 @@ public sealed class CilFrontend
             fields.Add(new(name, scalarType));
         }
         path.Remove(type.Key);
-        return new ShaderStructType(type.Key, fields);
+        return new ShaderStructType(type.Key, fields.AsReadOnly());
     }
 
     private static ShaderScalarType DecodePushConstantType(MetadataReader reader, KernelType type)

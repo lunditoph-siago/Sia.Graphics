@@ -9,14 +9,21 @@ public sealed class ComputeGraph
     private readonly List<RenderGraphBufferDefinition> _buffers = [];
     private readonly List<RenderGraphCompiler.BufferHistory> _history = [];
     private readonly List<Node> _nodes = [];
-    private readonly List<(Node[] Nodes, ComputePlan Plan)> _cache = [];
+    private readonly List<ComputePlan> _cache = [];
     private readonly int _capacity;
     private ComputePlan? _current;
 
-    private sealed record Node(
+    private readonly record struct Declaration(
         ComputeCommandKind Kind,
         ComputeKernel? Kernel,
-        RenderGraphBufferUse[] Uses,
+        RenderGraphBufferUse[] Uses)
+    {
+        public bool Matches(in Declaration other) =>
+            Kind == other.Kind && Kernel == other.Kernel && Uses.AsSpan().SequenceEqual(other.Uses);
+    }
+
+    private sealed record Node(
+        Declaration Declaration,
         HashSet<int> Dependencies,
         HashSet<int>? Ordering,
         int Level);
@@ -68,7 +75,7 @@ public sealed class ComputeGraph
     public void Reset()
     {
         _nodes.Clear();
-        foreach (ref readonly var history in CollectionsMarshal.AsSpan(_history))
+        foreach (ref var history in CollectionsMarshal.AsSpan(_history))
             history.Reset();
         _current = null;
     }
@@ -105,7 +112,6 @@ public sealed class ComputeGraph
                     };
                 }
             }
-            // The shader must see the requested range, never spare capacity.
             Frame = new(frame, new(0, size));
         }
 
@@ -124,11 +130,10 @@ public sealed class ComputeGraph
                 _graph._buffers[Frame.Buffer.Index] = _previous;
             }
             if (_graph.Count == _start) return;
-            // Rebuild resource history only when a coroutine fails partway through recording.
             var prefix = _graph._nodes.GetRange(0, _start);
             _graph.Reset();
             foreach (var node in prefix)
-                _graph.Append(node.Kind, node.Kernel, node.Uses);
+                _graph.Append(node.Declaration);
             _graph._current = _plan;
         }
     }
@@ -139,7 +144,7 @@ public sealed class ComputeGraph
         var uses = new RenderGraphBufferUse[destinations.Length];
         for (var i = 0; i < destinations.Length; ++i)
             uses[i] = Use(destinations[i], RenderGraphAccess.Write, Usage.CopyDestination);
-        return Append(ComputeCommandKind.Clear, null, uses);
+        return Append(new(ComputeCommandKind.Clear, null, uses));
     }
 
     public int Copy(ComputeBinding source, ComputeBinding destination)
@@ -149,7 +154,7 @@ public sealed class ComputeGraph
         if (read.Range.Size != write.Range.Size || (read.BufferIndex == write.BufferIndex &&
             RenderGraphValidation.Overlaps(read.Range, write.Range)))
             throw new ArgumentException("Copy ranges must be equal in length and disjoint.");
-        return Append(ComputeCommandKind.Copy, null, [read, write]);
+        return Append(new(ComputeCommandKind.Copy, null, [read, write]));
     }
 
     public int Dispatch(ComputeKernel kernel, params ReadOnlySpan<ComputeBinding> bindings)
@@ -188,9 +193,9 @@ public sealed class ComputeGraph
         }
         if (arguments is { } indirect) {
             uses[^1] = Use(indirect, RenderGraphAccess.Read, Usage.Indirect);
-            return Append(ComputeCommandKind.DispatchIndirect, kernel, uses);
+            return Append(new(ComputeCommandKind.DispatchIndirect, kernel, uses));
         }
-        return Append(ComputeCommandKind.Dispatch, kernel, uses);
+        return Append(new(ComputeCommandKind.Dispatch, kernel, uses));
     }
 
     private RenderGraphBufferDefinition GetBuffer(RenderGraphBufferHandle buffer)
@@ -212,12 +217,10 @@ public sealed class ComputeGraph
         return new(view.Buffer.Index, access, usage, range);
     }
 
-    private int Append(
-        ComputeCommandKind kind,
-        ComputeKernel? kernel,
-        RenderGraphBufferUse[] uses)
+    private int Append(Declaration declaration)
     {
         var index = _nodes.Count;
+        var (kind, kernel, uses) = declaration;
         var name = kernel?.Name ?? kind.ToString();
         var history = CollectionsMarshal.AsSpan(_history);
         var buffers = CollectionsMarshal.AsSpan(_buffers);
@@ -236,7 +239,7 @@ public sealed class ComputeGraph
             foreach (var reader in ordering)
                 level = Math.Max(level, _nodes[reader].Level + 1);
         }
-        _nodes.Add(new(kind, kernel, uses, dependencies, ordering, level));
+        _nodes.Add(new(declaration, dependencies, ordering, level));
         _current = null;
         return index;
     }
@@ -249,52 +252,70 @@ public sealed class ComputeGraph
         }
         for (var i = _cache.Count - 1; i >= 0; --i) {
             var entry = _cache[i];
-            if (!Matches(entry.Nodes)) continue;
+            if (!entry.Recording.Matches(this)) continue;
             _cache.RemoveAt(i);
             _cache.Add(entry);
             CacheHits++;
-            return _current = entry.Plan;
+            return _current = entry;
         }
 
-        var nodes = _nodes.ToArray();
-        var passes = new RenderGraphPassDefinition[nodes.Length];
-        var dependencies = new HashSet<int>[nodes.Length];
+        var passes = new RenderGraphPassDefinition[Count];
+        var dependencies = new HashSet<int>[Count];
         HashSet<int>?[]? orderOnly = null;
-        for (var i = 0; i < nodes.Length; i++) {
-            var node = nodes[i];
-            passes[i] = new(node.Kernel?.Name ?? node.Kind.ToString(), RenderGraphPassKind.Compute, node.Uses, [], [], false);
+        for (var i = 0; i < Count; i++) {
+            var node = _nodes[i];
+            var (kind, kernel, uses) = node.Declaration;
+            passes[i] = new(kernel?.Name ?? kind.ToString(), RenderGraphPassKind.Compute, uses, [], [], false);
             dependencies[i] = node.Dependencies;
-            if (node.Ordering is not null)
-                (orderOnly ??= new HashSet<int>?[nodes.Length])[i] = node.Ordering;
+            if (node.Ordering is { } readers)
+                (orderOnly ??= new HashSet<int>?[Count])[i] = readers;
         }
         var definition = new RenderGraphDefinition(_id, [.. _buffers], [], passes) {
             PassGraphId = RenderGraphBuilder.NextGraphId()
         };
-        var order = Enumerable.Range(0, nodes.Length)
-            .OrderBy(i => nodes[i].Level)
-            .ThenBy(i => nodes[i].Kind == ComputeCommandKind.Clear ? 0 : 1)
-            .ThenBy(i => nodes[i].Kernel?.Name, StringComparer.Ordinal)
+        var order = Enumerable.Range(0, Count)
+            .OrderBy(i => _nodes[i].Level)
+            .ThenBy(i => _nodes[i].Declaration.Kind == ComputeCommandKind.Clear ? 0 : 1)
+            .ThenBy(i => _nodes[i].Declaration.Kernel?.Name, StringComparer.Ordinal)
             .ToArray();
         var graph = RenderGraphCompiler.Compile(definition, dependencies, order, orderOnly);
         var commands = graph.Passes.Select(pass => {
-            var node = nodes[pass.DeclarationIndex];
-            return new ComputeCommand(node.Kind, node.Kernel, pass, node.Level);
+            var node = _nodes[pass.DeclarationIndex];
+            return new ComputeCommand(node.Declaration.Kind, node.Declaration.Kernel, pass, node.Level);
         }).ToArray();
-        var plan = new ComputePlan(graph, commands);
+        var plan = new ComputePlan(graph, commands, new(this, 0));
         if (_cache.Count == _capacity) _cache.RemoveAt(0);
-        _cache.Add((nodes, plan));
+        _cache.Add(plan);
         CacheMisses++;
         return _current = plan;
     }
 
-    private bool Matches(Node[] previous)
+    internal readonly struct CommandSnapshot
     {
-        if (previous.Length != _nodes.Count) return false;
-        for (var i = 0; i < previous.Length; ++i) {
-            var node = _nodes[i];
-            if (node.Kind != previous[i].Kind || node.Kernel != previous[i].Kernel ||
-                !node.Uses.AsSpan().SequenceEqual(previous[i].Uses)) return false;
+        private readonly Declaration[] _entries;
+
+        public int Count => _entries.Length;
+
+        public CommandSnapshot(ComputeGraph graph, int first)
+        {
+            _entries = new Declaration[graph.Count - first];
+            for (var i = 0; i < _entries.Length; ++i)
+                _entries[i] = graph._nodes[first + i].Declaration;
         }
-        return true;
+
+        public bool Matches(ComputeGraph graph)
+        {
+            if (Count != graph.Count) return false;
+            for (var i = 0; i < Count; ++i)
+                if (!_entries[i].Matches(graph._nodes[i].Declaration)) return false;
+            return true;
+        }
+
+        public bool Matches(int first, CommandSnapshot stages)
+        {
+            for (var i = 0; i < stages.Count; ++i)
+                if (!_entries[first + i].Matches(stages._entries[i])) return false;
+            return true;
+        }
     }
 }

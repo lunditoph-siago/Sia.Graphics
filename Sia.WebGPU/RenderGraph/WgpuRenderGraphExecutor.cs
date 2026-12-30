@@ -90,14 +90,15 @@ public static class WgpuRenderGraphExecutor
             throw new ArgumentException("The WebGPU queue is null.", nameof(queue));
         }
         foreach (var pass in plan.Graph.Passes) {
-            if (!bindings.TryGetHandler(pass.Handle, out var handler) || handler is null) {
+            if (!bindings.TryGetHandler(pass.Handle, out _)) {
                 throw new InvalidOperationException($"Render graph pass '{pass.Name}' has no execution handler.");
             }
         }
         scratch.BeginExecution(device, bindings, resourcePool);
         try {
             CreateResources(bindings, scratch);
-            if (plan.Graph.Passes.Count != 0)
+            var clears = plan.Graph.InitialBufferClears;
+            if (plan.Graph.Passes.Count != 0 || readbacks is { Count: > 0 } || !clears.IsEmpty)
                 physicalRenderPassCount = SubmitGroups(
                     queue,
                     bindings,
@@ -105,6 +106,7 @@ public static class WgpuRenderGraphExecutor
                     scratch,
                     0,
                     plan.Graph.PassGroups.Count,
+                    clears,
                     readbacks);
 
             if (!captureExports) return null;
@@ -152,6 +154,7 @@ public static class WgpuRenderGraphExecutor
         WgpuRenderGraphExecutionScratch scratch,
         int start,
         int end,
+        ReadOnlySpan<ComputeBinding> initialBufferClears,
         IReadOnlyDictionary<RenderGraphBufferHandle, WgpuHandle<WGPUBuffer>>? readbacks = null)
     {
         var plan = bindings.Plan;
@@ -161,6 +164,9 @@ public static class WgpuRenderGraphExecutor
             throw new InvalidOperationException("WebGPU could not create the render graph command encoder.");
         var commandBuffer = default(WgpuHandle<WGPUCommandBuffer>);
         try {
+            foreach (var (buffer, range) in initialBufferClears)
+                Wgpu.ClearBuffer(commandEncoder, scratch._buffers[buffer], range.Offset, range.Size);
+
             for (var groupIndex = start; groupIndex < end; groupIndex++) {
                 var group = plan.Graph.PassGroups[groupIndex];
                 var groupRenderPass = scratch.GroupRenderPass;
@@ -168,7 +174,7 @@ public static class WgpuRenderGraphExecutor
                 try {
                     for (var offset = 0; offset < group.Count; offset++) {
                         var pass = plan.Graph.Passes[group.StartExecutionIndex + offset];
-                        if (!bindings.TryGetHandler(pass.Handle, out var handler) || handler is null)
+                        if (!bindings.TryGetHandler(pass.Handle, out var handler))
                             throw new InvalidOperationException($"Render graph pass '{pass.Name}' has no execution handler.");
 
                         scratch.InvokePass(plan, pass, commandEncoder, viewCache, handler);

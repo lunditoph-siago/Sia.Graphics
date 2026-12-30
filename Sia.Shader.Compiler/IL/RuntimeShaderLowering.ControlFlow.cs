@@ -75,8 +75,7 @@ internal sealed partial class RuntimeShaderLowering
         while (queue.TryDequeue(out var id)) {
             var inputs = incoming[id];
             if (inputs.Length != 0 && id != start && outgoing != null) {
-                // Later arguments can branch while a literal IO location remains on the stack.
-                // Limit the wait for incoming values to one queue pass so cycles can progress.
+                // Defer at most one queue pass so cycles can progress.
                 predecessors ??= graph.Blocks.SelectMany(b => b.Successors.Select(target => (target, b.Id)))
                     .ToLookup(edge => edge.target, edge => edge.Id);
                 var parents = predecessors[id];
@@ -107,7 +106,6 @@ internal sealed partial class RuntimeShaderLowering
                         outgoing ??= new Value[graph.Blocks.Count][];
                         outgoing[id] = values;
                     }
-                    // Preserve a receiver across a branch only if every edge carries the same address.
                     edgeValues = values.Select(v => v.Place ? v : Snapshot(Read(v, output), output)).ToArray();
                 }
                 if (!incoming.TryGetValue(target, out var parameters)) {
@@ -140,7 +138,9 @@ internal sealed partial class RuntimeShaderLowering
                 }
                 if (op == "switch") {
                     var selector = Convert(Read(stack.Pop(), output), ShaderType.I32, true);
-                    var edges = instruction.Operand.GetSwitchTargets(at).Select(t => Edge(byOffset[t].Id)).ToArray();
+                    var targets = CilOperand.SwitchTargets.Read(instruction.Operand, at);
+                    var edges = new CilEdge[targets.Length];
+                    for (var i = 0; i < targets.Length; ++i) edges[i] = Edge(byOffset[targets[i]].Id);
                     var fallback = Edge(byOffset[instruction.EndOffset].Id);
                     terminator = new CilTerminator.Switch(selector, edges, fallback);
                     break;

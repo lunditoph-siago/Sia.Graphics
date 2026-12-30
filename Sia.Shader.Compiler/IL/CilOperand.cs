@@ -31,10 +31,7 @@ public abstract record CilOperand
         _ => throw Unexpected("Single", offset)
     };
 
-    public int[] GetSwitchTargets(int offset) => this switch {
-        SwitchTargets { Value: var targets } => targets,
-        _ => throw Unexpected("switch targets", offset)
-    };
+    public int[] GetSwitchTargets(int offset) => SwitchTargets.Read(this, offset).ToArray();
 
     public sealed record None : CilOperand
     {
@@ -55,13 +52,18 @@ public abstract record CilOperand
 
     public sealed record SwitchTargets : CilOperand
     {
+        private readonly int[] _offsets;
+
         public SwitchTargets(int[] value)
         {
             ArgumentNullException.ThrowIfNull(value);
-            Value = value;
+            _offsets = value;
         }
 
-        public int[] Value { get; }
+        public int[] Value => _offsets.AsSpan().ToArray();
+
+        internal static ReadOnlySpan<int> Read(CilOperand operand, int offset)
+            => operand is SwitchTargets targets ? targets._offsets : throw Unexpected("switch targets", offset);
     }
 
     private static InvalidDataException Unexpected(string expected, int offset) =>

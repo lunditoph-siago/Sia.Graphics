@@ -268,7 +268,8 @@ public sealed class WgpuComputeDevice : IDisposable
                             _views,
                             _scratch,
                             start,
-                            index + 1);
+                            index + 1,
+                            start == 0 && _scratch._firstIteration ? _plan.Graph.InitialBufferClears : default);
                         completion = ReadAsync(_scratch._loopStatus, status);
                     }
                     await WaitAsync(completion);
@@ -287,6 +288,7 @@ public sealed class WgpuComputeDevice : IDisposable
                     _scratch,
                     start,
                     groups.Count,
+                    initialBufferClears: default,
                     slot.Readbacks);
                 completion = BeginCompletion(slot, batch);
             }

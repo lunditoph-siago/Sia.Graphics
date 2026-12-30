@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Sia.RenderGraph;
 
 namespace Sia.WebGPU;
@@ -7,17 +8,37 @@ public sealed class WgpuRenderGraphBindings(WgpuRenderGraphPlan plan)
     private readonly Dictionary<RenderGraphBufferHandle, Binding<WGPUBuffer>> _buffers = [];
     private readonly Dictionary<RenderGraphTextureHandle, Binding<WGPUTexture>> _textures = [];
     private readonly Dictionary<RenderGraphPassHandle, WgpuRenderGraphPassHandler> _handlers = [];
+    private long _validatedVersion = -1;
+    private bool _executing;
 
     private readonly record struct Binding<T>(WgpuHandle<T> Handle, bool Validated = false)
         where T : unmanaged;
 
     public WgpuRenderGraphPlan Plan { get; } = plan ?? throw new ArgumentNullException(nameof(plan));
 
-    internal bool IsExecuting { get; set; }
+    internal long Version { get; private set; }
 
     internal void CheckMutable()
     {
-        if (IsExecuting) throw new InvalidOperationException("Cannot change or re-enter an executing graph.");
+        if (_executing) throw new InvalidOperationException("Cannot change or re-enter an executing graph.");
+    }
+
+    internal void SetExecuting(bool executing)
+    {
+        if (executing) ValidateImportAliases();
+        _executing = executing;
+    }
+
+    private void ValidateImportAliases()
+    {
+        if (_validatedVersion == Version) return;
+        if (_buffers.Count > 1)
+            RenderGraphValidation.ValidateBufferAliases(Plan.Graph, this,
+                static (b, h) => b.GetImported(b.Plan.Buffers[h.Index]));
+        if (_textures.Count > 1)
+            RenderGraphValidation.ValidateTextureAliases(Plan.Graph, this,
+                static (b, h) => b.GetImported(b.Plan.Textures[h.Index]));
+        _validatedVersion = Version;
     }
 
     public void Bind(
@@ -38,6 +59,7 @@ public sealed class WgpuRenderGraphBindings(WgpuRenderGraphPlan plan)
         }
 
         _buffers[buffer] = new(handle);
+        Version++;
     }
 
     public void Bind(
@@ -58,6 +80,7 @@ public sealed class WgpuRenderGraphBindings(WgpuRenderGraphPlan plan)
         }
 
         _textures[texture] = new(handle);
+        Version++;
     }
 
     public void SetPassHandler(
@@ -68,6 +91,7 @@ public sealed class WgpuRenderGraphBindings(WgpuRenderGraphPlan plan)
         Plan.Graph.GetPass(pass);
         ArgumentNullException.ThrowIfNull(handler);
         _handlers[pass] = handler;
+        Version++;
     }
 
     public void SetComputeHandlers(
@@ -218,7 +242,7 @@ public sealed class WgpuRenderGraphBindings(WgpuRenderGraphPlan plan)
 
     public bool TryGetHandler(
         RenderGraphPassHandle pass,
-        out WgpuRenderGraphPassHandler? handler)
+        [NotNullWhen(true)] out WgpuRenderGraphPassHandler? handler)
         => _handlers.TryGetValue(pass, out handler);
 
     public void Clear()
@@ -227,5 +251,6 @@ public sealed class WgpuRenderGraphBindings(WgpuRenderGraphPlan plan)
         _buffers.Clear();
         _textures.Clear();
         _handlers.Clear();
+        Version++;
     }
 }

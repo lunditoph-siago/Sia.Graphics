@@ -46,5 +46,6 @@ public sealed partial class WgpuRenderGraphRegistry
     {
         _bindingVersion++;
         _preparedBindingVersion = -1;
+        _executedVersion = -1;
     }
 }

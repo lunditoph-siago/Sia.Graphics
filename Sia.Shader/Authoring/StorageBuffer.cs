@@ -2,25 +2,17 @@ using System.Runtime.CompilerServices;
 
 namespace Sia.Shader;
 
-public readonly struct StorageBuffer<T>
+public readonly struct StorageBuffer<T>(Memory<T> memory)
     where T : unmanaged
 {
-    private readonly Memory<T> _memory;
-
-    public StorageBuffer(Memory<T> memory)
-    {
-        _memory = memory;
-    }
-
     public StorageBuffer(T[] array)
+        : this((array ?? throw new ArgumentNullException(nameof(array))).AsMemory())
     {
-        ArgumentNullException.ThrowIfNull(array);
-        _memory = array;
     }
 
     public ref T this[uint index] {
         [Intrinsic(IntrinsicKind.BufferIndex)]
-        get => ref _memory.Span[unchecked((int)index)];
+        get => ref memory.Span[unchecked((int)index)];
     }
 
     [Intrinsic(IntrinsicKind.AtomicAdd)]

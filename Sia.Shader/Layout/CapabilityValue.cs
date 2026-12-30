@@ -9,7 +9,11 @@ public readonly record struct CapabilityValue
     public ulong Number { get; }
     public string? Text { get; }
 
-    private CapabilityValue(CapabilityValueKind kind, bool isKnown, ulong number, string? text)
+    private CapabilityValue(
+        CapabilityValueKind kind,
+        ulong number = 0,
+        string? text = null,
+        bool isKnown = true)
     {
         Kind = kind;
         IsKnown = isKnown;
@@ -17,13 +21,14 @@ public readonly record struct CapabilityValue
         Text = text;
     }
 
-    public static CapabilityValue Boolean(bool value) => new(CapabilityValueKind.Boolean, true, value ? 1ul : 0ul, null);
-    public static CapabilityValue UInt32(uint value) => new(CapabilityValueKind.UInt32, true, value, null);
-    public static CapabilityValue UInt64(ulong value) => new(CapabilityValueKind.UInt64, true, value, null);
+    public static CapabilityValue Boolean(bool value) => new(CapabilityValueKind.Boolean, value ? 1ul : 0ul);
+    public static CapabilityValue UInt32(uint value) => new(CapabilityValueKind.UInt32, value);
+    public static CapabilityValue UInt64(ulong value) => new(CapabilityValueKind.UInt64, value);
+
     public static CapabilityValue String(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        return new(CapabilityValueKind.String, true, 0, value);
+        return new(CapabilityValueKind.String, text: value);
     }
 
     public static CapabilityValue Unknown(CapabilityValueKind kind)
@@ -31,7 +36,7 @@ public readonly record struct CapabilityValue
         if (!Enum.IsDefined(kind)) {
             throw new ArgumentOutOfRangeException(nameof(kind));
         }
-        return new(kind, false, 0, null);
+        return new(kind, isKnown: false);
     }
 
     public bool IsInteger => Kind is CapabilityValueKind.UInt32 or CapabilityValueKind.UInt64;
@@ -41,5 +46,4 @@ public readonly record struct CapabilityValue
         CapabilityValueKind.UInt32 or CapabilityValueKind.UInt64 => Number.ToString(CultureInfo.InvariantCulture),
         _ => Text ?? ""
     };
-
 }

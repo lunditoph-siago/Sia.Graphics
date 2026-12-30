@@ -8,10 +8,9 @@ namespace Sia.Shader.Compiler.Translation.Proc;
 
 public static class KernelAccess
 {
-    public static IReadOnlyDictionary<ResourceBinding, StorageAccess> Analyze(Module module)
-        => Analyze(module, false);
-
-    public static IReadOnlyDictionary<ResourceBinding, StorageAccess> Analyze(Module module, bool allowUnused,
+    public static IReadOnlyDictionary<ResourceBinding, StorageAccess> Analyze(
+        Module module,
+        bool allowUnused = false,
         bool includeSampledResources = false)
     {
         ArgumentNullException.ThrowIfNull(module);

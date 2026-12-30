@@ -2,9 +2,9 @@ using System.Runtime.InteropServices;
 
 namespace Sia.Graphics;
 
-public interface IGraphicsDevice : IBufferDevice, ITransferDevice, ITextureDevice, IPipelineDevice;
+public interface IGraphicsDevice : IBufferDevice, ITransferDevice, ITextureDevice, IPipelineDevice, IQueue;
 
-public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGraphicsDevice, IQueue
+public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGraphicsDevice
 {
     private readonly Dictionary<int, BufferOwner> _buffers = [];
     private int _nextSlot;
@@ -19,18 +19,24 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
     public DeviceId Id { get; } = DeviceId.Create();
     public abstract Limits Limits { get; }
     public virtual bool IsLost => false;
-    public IQueue Queue => this;
-    DeviceId IQueue.Device => Id;
 
-    protected abstract TBuffer CreateBufferCore(in BufferDesc desc);
-    protected abstract void DestroyBufferCore(TBuffer buffer);
-    protected abstract void UploadCore(TBuffer buffer, ulong byteOffset, scoped ReadOnlySpan<byte> data);
-    protected abstract ValueTask ReadCoreAsync<T>(TBuffer buffer, ulong byteOffset, Memory<T> data, CancellationToken cancellation) where T : unmanaged;
-    protected abstract void DisposeCore();
+    protected abstract TBuffer CreateNativeBuffer(in BufferDesc desc);
+    protected abstract void DestroyBuffer(TBuffer buffer);
+    protected abstract void WriteBuffer(
+        TBuffer buffer,
+        ulong byteOffset,
+        scoped ReadOnlySpan<byte> data);
+    protected abstract ValueTask ReadBufferAsync<T>(
+        TBuffer buffer,
+        ulong byteOffset,
+        Memory<T> data,
+        CancellationToken cancellation)
+        where T : unmanaged;
+    protected abstract void ReleaseDevice();
 
-    protected virtual Task CompletionCore() => Task.CompletedTask;
-    protected virtual void PollCore() { }
-    protected virtual Task WaitCoreAsync(Task completion, CancellationToken cancellation)
+    protected virtual Task CaptureQueueCompletion() => Task.CompletedTask;
+    protected virtual void PollQueue() { }
+    protected virtual Task WaitForSubmissionAsync(Task completion, CancellationToken cancellation)
         => completion.WaitAsync(cancellation);
 
     public IBufferOwner CreateBuffer(in BufferDesc desc)
@@ -45,14 +51,14 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
             throw new ArgumentOutOfRangeException(nameof(desc));
 
         var id = new BufferId(Id, checked(++_nextSlot), 1);
-        var buffer = CreateBufferCore(in desc);
+        var buffer = CreateNativeBuffer(in desc);
         try {
             var owner = new BufferOwner(this, id, desc, buffer);
             _buffers.Add(id.Slot, owner);
             return owner;
         }
         catch {
-            DestroyBufferCore(buffer);
+            DestroyBuffer(buffer);
             throw;
         }
     }
@@ -95,7 +101,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         var data = MemoryMarshal.AsBytes(source);
         var owner = ValidateUpload(view, data);
         var ticket = NextTicket();
-        UploadCore(owner.Buffer, view.First, data);
+        WriteBuffer(owner.Buffer, view.First, data);
         TrackSubmission(ticket);
         return ticket;
     }
@@ -115,7 +121,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         try {
             // Browser GPU objects belong to the JavaScript realm that created them.
             await WaitForTicketAsync(ready, cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
-            await ReadCoreAsync(owner.Buffer, view.First, destination, cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
+            await ReadBufferAsync(owner.Buffer, view.First, destination, cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
         }
         finally {
             _state = StreamState.Idle;
@@ -133,7 +139,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         _state = StreamState.Busy;
         Task completion;
         try {
-            completion = CompletionCore();
+            completion = CaptureQueueCompletion();
         }
         finally {
             _state = state;
@@ -160,7 +166,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         if (_needsCompletion && ticket.Value == _submitted) return false;
         if (!_pending.TryGetValue(ticket.Value, out var completion) || completion.IsCompleted) return true;
         // An explicit wait or read may already be polling on a worker.
-        if (_state != StreamState.Busy) PollCore();
+        if (_state != StreamState.Busy) PollQueue();
         return completion.IsCompleted;
     }
 
@@ -181,7 +187,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         ValidateTicket(ticket);
         cancellation.ThrowIfCancellationRequested();
         return _pending.TryGetValue(ticket.Value, out var task)
-            ? new(WaitCoreAsync(task, cancellation))
+            ? new(WaitForSubmissionAsync(task, cancellation))
             : ValueTask.CompletedTask;
     }
 
@@ -223,7 +229,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
 
             if (_needsCompletion) {
                 // A new queue marker covers all work preceding the failed notification.
-                var marker = CompletionCore();
+                var marker = CaptureQueueCompletion();
                 _pending.Clear();
                 _pending.Add(_submitted, marker);
                 _needsCompletion = false;
@@ -232,7 +238,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
             var pending = Task.WhenAll(_pending.Values);
             try {
                 if (!pending.IsCompletedSuccessfully)
-                    await WaitCoreAsync(pending, default).ConfigureAwait(OperatingSystem.IsBrowser());
+                    await WaitForSubmissionAsync(pending, default).ConfigureAwait(OperatingSystem.IsBrowser());
             }
             finally {
                 // A failed wait leaves the device sealed and its leases live for a disposal retry.
@@ -253,19 +259,19 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
         try {
             _pending.Clear();
             foreach (var owner in _buffers.Values)
-                DestroyBufferCore(owner.Buffer);
+                DestroyBuffer(owner.Buffer);
             _buffers.Clear();
             foreach (var owner in _textures.Values) {
                 owner.Discarded = null;
-                DestroyTextureCore(owner.Texture);
+                DestroyTexture(owner.Texture);
             }
             _textures.Clear();
-            foreach (var owner in _pipelines.Values) owner.Release();
+            foreach (var owner in _pipelines) owner.Release();
             _pipelines.Clear();
             Collect();
         }
         finally {
-            DisposeCore();
+            ReleaseDevice();
         }
     }
 
@@ -282,7 +288,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : IGr
             if (device._disposed || !device._buffers.ContainsKey(id.Slot)) return;
             device.CheckIdle();
             device._buffers.Remove(id.Slot);
-            device.Retire(() => device.DestroyBufferCore(buffer));
+            device.Retire(() => device.DestroyBuffer(buffer));
         }
     }
 }

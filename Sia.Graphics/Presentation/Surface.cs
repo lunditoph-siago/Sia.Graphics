@@ -17,9 +17,9 @@ public abstract class Surface : ISurface
 
     public IGraphicsDevice Device { get; }
 
-    protected abstract SurfaceCapabilities QueryCapabilitiesCore();
-    protected abstract SwapChain CreateSwapChainCore(Format format, PresentMode mode, TextureUsage usage);
-    protected abstract void DisposeCore();
+    protected abstract SurfaceCapabilities QueryCapabilities();
+    protected abstract SwapChain OpenSwapChain(Format format, PresentMode mode, TextureUsage usage);
+    protected abstract void ReleaseSurface();
 
     internal void Attach()
     {
@@ -33,7 +33,7 @@ public abstract class Surface : ISurface
     {
         CheckAvailable();
         Attach();
-        return QueryCapabilitiesCore();
+        return QueryCapabilities();
     }
 
     public ISwapChain CreateSwapChain(SwapChainDesc desc = default)
@@ -43,7 +43,7 @@ public abstract class Surface : ISurface
         if (_chain != null)
             throw new InvalidOperationException("Dispose the existing swap chain before replacing it.");
 
-        var caps = QueryCapabilitiesCore();
+        var caps = QueryCapabilities();
         var formats = caps.Formats.Span;
         var modes = caps.PresentModes.Span;
         if (formats.IsEmpty || modes.IsEmpty)
@@ -55,7 +55,7 @@ public abstract class Surface : ISurface
         if (format == Format.Depth32Float || !formats.Contains(format)
             || mode == PresentMode.Auto || !modes.Contains(mode) || (usage & ~caps.Usages) != 0)
             throw new NotSupportedException($"Unsupported swap chain configuration: {format}, {mode}, {usage}.");
-        return _chain = CreateSwapChainCore(format, mode, usage);
+        return _chain = OpenSwapChain(format, mode, usage);
     }
 
     private void CheckAvailable()
@@ -88,6 +88,6 @@ public abstract class Surface : ISurface
             throw new InvalidOperationException("Dispose the swap chain before disposing its surface.");
         _disposed = true;
         if (_attached) _owner?.DetachSurface();
-        DisposeCore();
+        ReleaseSurface();
     }
 }

@@ -4,8 +4,8 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 {
     private readonly Dictionary<int, TextureOwner> _textures = [];
 
-    protected abstract TTexture CreateTextureCore(in TextureDesc desc);
-    protected abstract void DestroyTextureCore(TTexture texture);
+    protected abstract TTexture CreateNativeTexture(in TextureDesc desc);
+    protected abstract void DestroyTexture(TTexture texture);
 
     public ITextureOwner CreateTexture(in TextureDesc desc)
     {
@@ -17,14 +17,14 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             throw new ArgumentOutOfRangeException(nameof(desc));
 
         var id = new TextureId(Id, checked(++_nextSlot), 1);
-        var texture = CreateTextureCore(in desc);
+        var texture = CreateNativeTexture(in desc);
         try {
-            var owner = new TextureOwner(this, id, desc, texture);
+            var owner = new TextureOwner(this) { Id = id, Desc = desc, Texture = texture };
             _textures.Add(id.Slot, owner);
             return owner;
         }
         catch {
-            DestroyTextureCore(texture);
+            DestroyTexture(texture);
             throw;
         }
     }
@@ -54,12 +54,14 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         return color;
     }
 
-    private sealed class TextureOwner(GraphicsDevice<TBuffer, TCommands, TTexture> device,
-        TextureId id, TextureDesc desc, TTexture texture, SwapChainBase? chain = null) : ITextureOwner
+    private sealed class TextureOwner(
+        GraphicsDevice<TBuffer, TCommands, TTexture> device,
+        SwapChainBase? chain = null)
+        : ITextureOwner
     {
-        public TextureId Id { get; set; } = id;
-        public TextureDesc Desc { get; set; } = desc;
-        public TTexture Texture { get; set; } = texture;
+        public TextureId Id { get; set; }
+        public TextureDesc Desc { get; set; }
+        public TTexture Texture { get; set; } = default!;
         public SwapChainBase? Chain => chain;
         public HashSet<Subresources>? Discarded { get; set; }
 
@@ -70,7 +72,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             device.CheckIdle();
             device._textures.Remove(Id.Slot);
             Discarded = null;
-            device.Retire(() => device.DestroyTextureCore(Texture));
+            device.Retire(() => device.DestroyTexture(Texture));
         }
     }
 }

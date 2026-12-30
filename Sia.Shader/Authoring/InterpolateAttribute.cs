@@ -1,17 +1,11 @@
 namespace Sia.Shader;
 
 [AttributeUsage(AttributeTargets.Field)]
-public sealed class InterpolateAttribute : Attribute
+public sealed class InterpolateAttribute(
+    InterpolationMode mode,
+    InterpolationSampling sampling = InterpolationSampling.Center)
+    : Attribute
 {
-    public InterpolateAttribute(
-        InterpolationMode mode,
-        InterpolationSampling sampling = InterpolationSampling.Center)
-    {
-        Mode = mode;
-        Sampling = sampling;
-    }
-
-    public InterpolationMode Mode { get; }
-
-    public InterpolationSampling Sampling { get; }
+    public InterpolationMode Mode { get; } = mode;
+    public InterpolationSampling Sampling { get; } = sampling;
 }

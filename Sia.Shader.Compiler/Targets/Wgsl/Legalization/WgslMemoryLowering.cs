@@ -49,12 +49,7 @@ internal sealed class WgslMemoryLowering(Module input)
             pass._singleInvocation = pass._singleInvocationFunctions.Contains(f.Name);
             pass._localRoots = f.Arguments.Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
             pass.Reserve(f.Body, pass._localRoots);
-            var copy = new ShaderFunction(f.Name) {
-                Stage = f.Stage, ReturnType = f.ReturnType, ReturnBinding = f.ReturnBinding,
-                TaskPayload = f.TaskPayload, MeshOutput = f.MeshOutput, WorkgroupSize = f.WorkgroupSize.ToArray(),
-                EarlyDepthTest = f.EarlyDepthTest, ConservativeDepth = f.ConservativeDepth, Body = pass.Body(f.Body)
-            };
-            copy.Arguments.AddRange(f.Arguments); copy.DiagnosticFilters.AddRange(f.DiagnosticFilters); pass._output.Functions.Add(copy);
+            pass._output.Functions.Add(f.WithBody(pass.Body(f.Body)));
         }
         for (var i = 0; i < pass._output.Globals.Count; i++) {
             var global = pass._output.Globals[i];

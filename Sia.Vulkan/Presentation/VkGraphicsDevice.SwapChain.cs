@@ -33,7 +33,10 @@ public sealed partial class VkGraphicsDevice
             _acquired = false;
         }
 
-        protected override FrameStatus AcquireCore(PixelSize size, out VkTextureAllocation texture, out PixelSize actual)
+        protected override FrameStatus AcquireTexture(
+            PixelSize size,
+            out VkTextureAllocation texture,
+            out PixelSize actual)
         {
             texture = default;
             actual = default;
@@ -63,14 +66,14 @@ public sealed partial class VkGraphicsDevice
             }
         }
 
-        protected override void BeginRenderCore(VkCommandBuffer commands)
+        protected override void PrepareForRender(VkCommandBuffer commands)
         {
             device._pendingImages.Add(_images[_index]);
             Transition(commands, _presented[_index] ? VkImageLayout.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
                 : VkImageLayout.VK_IMAGE_LAYOUT_UNDEFINED, VkImageLayout.VK_IMAGE_LAYOUT_GENERAL);
         }
 
-        protected override void BeforeSubmitCore(VkCommandBuffer commands)
+        protected override void PrepareForPresent(VkCommandBuffer commands)
         {
             Transition(commands, VkImageLayout.VK_IMAGE_LAYOUT_GENERAL, VkImageLayout.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             device._pendingImages.Remove(_images[_index]);
@@ -99,7 +102,7 @@ public sealed partial class VkGraphicsDevice
                 VkPipelineStageFlags.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, images: [barrier]);
         }
 
-        protected override FrameStatus PresentCore()
+        protected override FrameStatus PresentImage()
         {
             _queuePending = true;
             var result = Vk.Present(device._queue, _chain, _index, [Finished]);
@@ -130,7 +133,7 @@ public sealed partial class VkGraphicsDevice
             }
         }
 
-        protected override void ReleaseCore(FrameDisposition disposition)
+        protected override void ReleaseAcquiredTexture(FrameDisposition disposition)
         {
             // Retire discarded submissions before their signaled semaphore can be reused.
             if (disposition != FrameDisposition.Presented && !_acquired) _refresh = Refresh.Rebuild;
@@ -235,7 +238,7 @@ public sealed partial class VkGraphicsDevice
             _acquired = _queuePending = false;
         }
 
-        protected override ValueTask DisposeCoreAsync()
+        protected override ValueTask ReleaseSwapChainAsync()
         {
             Destroy();
             return ValueTask.CompletedTask;

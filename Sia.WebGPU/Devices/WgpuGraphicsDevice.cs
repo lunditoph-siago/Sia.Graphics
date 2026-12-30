@@ -38,9 +38,9 @@ public sealed partial class WgpuGraphicsDevice
     }
 
     public static async Task<WgpuGraphicsDevice> CreateAsync(CancellationToken cancellation = default)
-        => (await CreateCoreAsync(null, cancellation).ConfigureAwait(OperatingSystem.IsBrowser())).Device;
+        => (await CreateAsync(null, cancellation).ConfigureAwait(OperatingSystem.IsBrowser())).Device;
 
-    private static async Task<(WgpuGraphicsDevice Device, ISurface? Surface)> CreateCoreAsync(
+    private static async Task<(WgpuGraphicsDevice Device, ISurface? Surface)> CreateAsync(
         SurfaceSource? source, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
@@ -106,7 +106,7 @@ public sealed partial class WgpuGraphicsDevice
         state.TrySetResult(true);
     }
 
-    protected override WgpuHandle<WGPUBuffer> CreateBufferCore(in BufferDesc desc)
+    protected override WgpuHandle<WGPUBuffer> CreateNativeBuffer(in BufferDesc desc)
     {
         var descriptor = WGPUBufferDescriptor.Default;
         descriptor.Size = desc.ByteLength;
@@ -119,14 +119,14 @@ public sealed partial class WgpuGraphicsDevice
         return Wgpu.CreateBuffer(_device, in descriptor);
     }
 
-    protected override void DestroyBufferCore(WgpuHandle<WGPUBuffer> buffer)
+    protected override void DestroyBuffer(WgpuHandle<WGPUBuffer> buffer)
     {
         // Cached groups can keep a retired buffer alive.
         Wgpu.DestroyBuffer(buffer);
         Wgpu.Release(ref buffer);
     }
 
-    protected override WgpuHandle<WGPUTexture> CreateTextureCore(in TextureDesc desc)
+    protected override WgpuHandle<WGPUTexture> CreateNativeTexture(in TextureDesc desc)
     {
         if (desc.Width > _limits.MaxTextureDimension2D || desc.Height > _limits.MaxTextureDimension2D
             || desc.Layers > _limits.MaxTextureArrayLayers)
@@ -158,24 +158,27 @@ public sealed partial class WgpuGraphicsDevice
         _ => throw new ArgumentOutOfRangeException(nameof(format))
     };
 
-    protected override void DestroyTextureCore(WgpuHandle<WGPUTexture> texture)
+    protected override void DestroyTexture(WgpuHandle<WGPUTexture> texture)
     {
         // Cached groups can keep a retired texture view alive.
         Wgpu.DestroyTexture(texture);
         Wgpu.Release(ref texture);
     }
 
-    protected override void UploadCore(WgpuHandle<WGPUBuffer> buffer, ulong byteOffset, scoped ReadOnlySpan<byte> data)
+    protected override void WriteBuffer(
+        WgpuHandle<WGPUBuffer> buffer,
+        ulong byteOffset,
+        scoped ReadOnlySpan<byte> data)
         => Wgpu.WriteBuffer(_queue, buffer, data, byteOffset);
 
-    protected override async ValueTask ReadCoreAsync<T>(WgpuHandle<WGPUBuffer> buffer,
+    protected override async ValueTask ReadBufferAsync<T>(WgpuHandle<WGPUBuffer> buffer,
         ulong byteOffset, Memory<T> data, CancellationToken cancellation)
     {
         // WebGPU maps start on eight-byte boundaries. A portable slice can start four bytes later.
         var start = byteOffset & ~7UL;
         var prefix = (int)(byteOffset - start);
         var length = (ulong)MemoryMarshal.AsBytes(data.Span).Length + (ulong)prefix;
-        await WaitCoreAsync(Wgpu.MapBufferReadAsync(buffer, start, length, cancellation), default)
+        await WaitForSubmissionAsync(Wgpu.MapBufferReadAsync(buffer, start, length, cancellation), default)
             .ConfigureAwait(OperatingSystem.IsBrowser());
         try {
             cancellation.ThrowIfCancellationRequested();
@@ -187,12 +190,15 @@ public sealed partial class WgpuGraphicsDevice
         }
     }
 
-    protected override WgpuGraphicsCommands BeginCore() => new(this);
+    protected override WgpuGraphicsCommands BeginCommands() => new(this);
 
-    protected override void PrepareCore(WgpuGraphicsCommands commands) => commands.Binding = true;
+    protected override void PreparePass(WgpuGraphicsCommands commands) => commands.Binding = true;
 
-    protected override void UploadCore(WgpuGraphicsCommands commands, WgpuHandle<WGPUBuffer> destination,
-        ulong byteOffset, scoped ReadOnlySpan<byte> data)
+    protected override void EncodeUpload(
+        WgpuGraphicsCommands commands,
+        WgpuHandle<WGPUBuffer> destination,
+        ulong byteOffset,
+        scoped ReadOnlySpan<byte> data)
     {
         // WriteBuffer runs before the batch. The copy preserves command order.
         if (data.Length < k_StagingSize) {
@@ -210,29 +216,34 @@ public sealed partial class WgpuGraphicsDevice
         }
     }
 
-    protected override void CopyCore(WgpuGraphicsCommands commands, WgpuHandle<WGPUBuffer> source,
+    protected override void EncodeCopy(WgpuGraphicsCommands commands, WgpuHandle<WGPUBuffer> source,
         WgpuHandle<WGPUBuffer> destination, ulong byteCount, ulong sourceByteOffset,
         ulong destinationByteOffset, BufferUsage destinationUsage)
         => Wgpu.CopyBuffer(commands.Encoder, source, destination, byteCount, sourceByteOffset, destinationByteOffset);
 
-    protected override void DispatchCore(WgpuGraphicsCommands commands, Grid groups)
+    protected override void EncodeDispatch(WgpuGraphicsCommands commands, Grid groups)
         => Wgpu.DispatchWorkgroups(commands.ComputePass, groups);
 
-    protected override void DispatchIndirectCore(WgpuGraphicsCommands commands, WgpuHandle<WGPUBuffer> groups, ulong byteOffset)
+    protected override void EncodeDispatchIndirect(
+        WgpuGraphicsCommands commands,
+        WgpuHandle<WGPUBuffer> groups,
+        ulong byteOffset)
         => Wgpu.DispatchWorkgroupsIndirect(commands.ComputePass, groups, byteOffset);
 
-    protected override void DrawCore(WgpuGraphicsCommands commands, DrawRange draw)
+    protected override void EncodeDraw(WgpuGraphicsCommands commands, DrawRange draw)
         => Wgpu.Draw(commands.RenderPass, draw.VertexCount, draw.InstanceCount, draw.FirstVertex, draw.FirstInstance);
 
-    protected override IDisposable? RenderEmptyCore(WgpuGraphicsCommands commands, in RenderTarget target)
+    protected override IDisposable? EncodeEmptyPass(
+        WgpuGraphicsCommands commands,
+        in RenderTarget target)
     {
         commands.BeginRenderPass(target);
         return null;
     }
 
-    protected override void FinishPassCore(WgpuGraphicsCommands commands) => commands.EndPass();
+    protected override void EndPass(WgpuGraphicsCommands commands) => commands.EndPass();
 
-    protected override void SubmitCore(WgpuGraphicsCommands commands)
+    protected override void SubmitCommands(WgpuGraphicsCommands commands)
     {
         var buffer = Wgpu.FinishCommandEncoder(commands.Encoder);
         try {
@@ -245,32 +256,34 @@ public sealed partial class WgpuGraphicsDevice
         }
     }
 
-    protected override void EndCore(WgpuGraphicsCommands commands)
+    protected override void CloseCommands(WgpuGraphicsCommands commands)
     {
         _copies.Reset();
         _uniforms.Reset();
         commands.Close();
     }
 
-    protected override Task CompletionCore()
+    protected override Task CaptureQueueCompletion()
     {
         var completion = Wgpu.OnSubmittedWorkDoneAsync(_queue);
-        PollCore();
+        PollQueue();
         return completion;
     }
 
-    protected override void PollCore()
+    protected override void PollQueue()
     {
         // Pumping Dawn on a background thread can race presentation and resize.
         if (!OperatingSystem.IsBrowser()) Wgpu.ProcessEvents(_instance);
     }
 
-    protected override async Task WaitCoreAsync(Task completion, CancellationToken cancellation)
+    protected override async Task WaitForSubmissionAsync(
+        Task completion,
+        CancellationToken cancellation)
     {
         if (!OperatingSystem.IsBrowser()) {
             while (!completion.IsCompleted) {
                 cancellation.ThrowIfCancellationRequested();
-                PollCore();
+                PollQueue();
                 if (!completion.IsCompleted)
                     await Task.WhenAny(completion, Task.Delay(1, cancellation)).ConfigureAwait(false);
             }
@@ -278,7 +291,7 @@ public sealed partial class WgpuGraphicsDevice
         await completion.WaitAsync(cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
     }
 
-    protected override void DisposeCore()
+    protected override void ReleaseDevice()
     {
         _copies.Dispose();
         _uniforms.Dispose();

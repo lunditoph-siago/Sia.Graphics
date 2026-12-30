@@ -98,10 +98,13 @@ public static partial class Wgpu
             fixed (WGPURequestAdapterOptions* pointer = &options) {
                 WgpuUnsafe.wgpuInstanceRequestAdapter(GetPointer(instance), pointer, callbackInfo);
             }
-            return AwaitRequestAsync(state.Task, cancellationToken, static result => {
-                var adapter = result.Adapter;
-                Release(ref adapter);
-            });
+            return AwaitRequestAsync(
+                state.Task,
+                static result => {
+                    var adapter = result.Adapter;
+                    Release(ref adapter);
+                },
+                cancellationToken);
         }
         catch {
             state.Dispose();

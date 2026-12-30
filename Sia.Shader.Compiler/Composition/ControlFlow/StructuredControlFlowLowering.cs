@@ -24,12 +24,7 @@ internal static class StructuredControlFlowLowering
     private static ShaderFunction Run(ControlFlowFunction function, Module module, bool compactValues = false)
     {
         var signature = function.Signature;
-        var output = new ShaderFunction(signature.Name) {
-            Stage = signature.Stage, ReturnType = signature.ReturnType, ReturnBinding = signature.ReturnBinding,
-            WorkgroupSize = signature.WorkgroupSize.ToArray(), TaskPayload = signature.TaskPayload, MeshOutput = signature.MeshOutput,
-            EarlyDepthTest = signature.EarlyDepthTest, ConservativeDepth = signature.ConservativeDepth
-        };
-        output.Arguments.AddRange(signature.Arguments); output.DiagnosticFilters.AddRange(signature.DiagnosticFilters);
+        var output = signature.WithBody(new Block());
         output.Body.DiagnosticFilters.AddRange(function.BodyDiagnosticFilters);
         foreach (var filters in function.DiagnosticRanges) {
             var range = new Block(); range.DiagnosticFilters.AddRange(filters);

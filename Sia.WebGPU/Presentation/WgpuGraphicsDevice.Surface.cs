@@ -8,7 +8,7 @@ public sealed partial class WgpuGraphicsDevice
         SurfaceSource source, CancellationToken cancellation = default)
     {
         ArgumentNullException.ThrowIfNull(source);
-        var (device, surface) = await CreateCoreAsync(source, cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
+        var (device, surface) = await CreateAsync(source, cancellation).ConfigureAwait(OperatingSystem.IsBrowser());
         return (device, surface!);
     }
 
@@ -59,7 +59,7 @@ public sealed partial class WgpuGraphicsDevice
         public CanvasBinding? Canvas { get; set; }
 #endif
 
-        protected override SurfaceCapabilities QueryCapabilitiesCore()
+        protected override SurfaceCapabilities QueryCapabilities()
         {
             if (Lost) throw new SurfaceLostException("The WebGPU surface was lost.");
             var graphics = (WgpuGraphicsDevice)Device;
@@ -89,10 +89,13 @@ public sealed partial class WgpuGraphicsDevice
             return new(formats.ToArray(), modes.ToArray(), usages, new(1, 1), new(max, max));
         }
 
-        protected override SwapChainBase CreateSwapChainCore(Format format, PresentMode mode, TextureUsage usage)
+        protected override SwapChainBase OpenSwapChain(
+            Format format,
+            PresentMode mode,
+            TextureUsage usage)
             => new WgpuSwapChain(this, format, mode, usage);
 
-        protected override void DisposeCore()
+        protected override void ReleaseSurface()
         {
             Wgpu.Release(ref handle);
 #if BROWSER

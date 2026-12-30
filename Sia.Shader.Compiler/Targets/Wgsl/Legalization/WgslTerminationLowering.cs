@@ -9,9 +9,6 @@ namespace Sia.Shader.Compiler.Wgsl;
 
 internal static class WgslTerminationLowering
 {
-    public static Module Run(Module input)
-        => Run(input, null);
-
     public static CanonicalModule Run(CanonicalModule input)
     {
         ModuleValidator.Validate(input, native: true);
@@ -42,7 +39,7 @@ internal static class WgslTerminationLowering
             }
             graphs[pair.Key] = graph;
         }
-        var module = Run(input.Declarations, input.DeferredFunctions.Keys.ToHashSet(StringComparer.Ordinal));
+        var module = LowerDeferred(input.Declarations, input.DeferredFunctions.Keys.ToHashSet(StringComparer.Ordinal));
         var effects = ShaderEffectAnalysis.Compute(module, graphs);
         foreach (var pair in graphs.ToArray()) {
             if (!pair.Value.Blocks.SelectMany(b => b.Instructions).Any(i => i.Operation is ValueOperation.Call c && (c.CalleeEffects & effects[c.Function]) != effects[c.Function])) continue;
@@ -56,7 +53,7 @@ internal static class WgslTerminationLowering
         ModuleValidator.Validate(output, native: true); return output;
     }
 
-    private static Module Run(Module input, IReadOnlySet<string>? functions)
+    private static Module LowerDeferred(Module input, IReadOnlySet<string> functions)
     {
         bool Contains(Block body) => body.Statements.Any(s => s switch {
             Statement.Unreachable or Statement.InvocationKill => true,
@@ -66,7 +63,7 @@ internal static class WgslTerminationLowering
             Statement.Switch sw => sw.Cases.Any(c => Contains(c.Body)),
             _ => false
         });
-        bool Selected(ShaderFunction f) => (functions is null || functions.Contains(f.Name)) && Contains(f.Body);
+        bool Selected(ShaderFunction f) => functions.Contains(f.Name) && Contains(f.Body);
         if (!input.Functions.Any(Selected)) return input;
         Block Body(Block source, ShaderType result, bool continuing = false)
         {
@@ -103,14 +100,7 @@ internal static class WgslTerminationLowering
         module.Enables.UnionWith(input.Enables); module.DiagnosticFilters.AddRange(input.DiagnosticFilters);
         foreach (var function in input.Functions) {
             if (!Selected(function)) { module.Functions.Add(function); continue; }
-            var copy = new ShaderFunction(function.Name) {
-                Stage = function.Stage, ReturnType = function.ReturnType,
-                ReturnBinding = function.ReturnBinding, WorkgroupSize = function.WorkgroupSize.ToArray(),
-                TaskPayload = function.TaskPayload, MeshOutput = function.MeshOutput,
-                EarlyDepthTest = function.EarlyDepthTest, ConservativeDepth = function.ConservativeDepth,
-                Body = Body(function.Body, function.ReturnType)
-            };
-            copy.Arguments.AddRange(function.Arguments); copy.DiagnosticFilters.AddRange(function.DiagnosticFilters); module.Functions.Add(copy);
+            module.Functions.Add(function.WithBody(Body(function.Body, function.ReturnType)));
         }
         return module;
     }

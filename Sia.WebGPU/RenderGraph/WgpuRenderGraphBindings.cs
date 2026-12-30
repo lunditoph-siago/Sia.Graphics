@@ -2,7 +2,7 @@ using Sia.RenderGraph;
 
 namespace Sia.WebGPU;
 
-public sealed class WgpuRenderGraphBindings
+public sealed class WgpuRenderGraphBindings(WgpuRenderGraphPlan plan)
 {
     private readonly Dictionary<RenderGraphBufferHandle, Binding<WGPUBuffer>> _buffers = [];
     private readonly Dictionary<RenderGraphTextureHandle, Binding<WGPUTexture>> _textures = [];
@@ -11,13 +11,7 @@ public sealed class WgpuRenderGraphBindings
     private readonly record struct Binding<T>(WgpuHandle<T> Handle, bool Validated = false)
         where T : unmanaged;
 
-    public WgpuRenderGraphBindings(WgpuRenderGraphPlan plan)
-    {
-        ArgumentNullException.ThrowIfNull(plan);
-        Plan = plan;
-    }
-
-    public WgpuRenderGraphPlan Plan { get; }
+    public WgpuRenderGraphPlan Plan { get; } = plan ?? throw new ArgumentNullException(nameof(plan));
 
     public void Bind(
         RenderGraphBufferHandle buffer,
@@ -106,8 +100,11 @@ public sealed class WgpuRenderGraphBindings
     private static void ClearBuffers(WgpuRenderGraphPassContext context)
     {
         foreach (var target in context.Pass.Buffers)
-            Wgpu.ClearBuffer(context.CommandEncoder, context.GetBuffer(target.Buffer),
-                target.Range.Offset, target.Range.Size);
+            Wgpu.ClearBuffer(
+                context.CommandEncoder,
+                context.GetBuffer(target.Buffer),
+                target.Range.Offset,
+                target.Range.Size);
     }
 
     private static void CopyBuffer(WgpuRenderGraphPassContext context)
@@ -118,7 +115,13 @@ public sealed class WgpuRenderGraphBindings
         var to = context.GetBuffer(target.Buffer);
         var size = source.Range.Size;
         if (from != to) {
-            Wgpu.CopyBufferToBuffer(context.CommandEncoder, from, source.Range.Offset, to, target.Range.Offset, size);
+            Wgpu.CopyBufferToBuffer(
+                context.CommandEncoder,
+                from,
+                source.Range.Offset,
+                to,
+                target.Range.Offset,
+                size);
             return;
         }
         if (source.Buffer != target.Buffer)
@@ -132,8 +135,20 @@ public sealed class WgpuRenderGraphBindings
             ? WgpuRenderGraphBufferPlan.Create(device, descriptor, usage)
             : pool.RentBuffer(device, descriptor, usage);
         try {
-            Wgpu.CopyBufferToBuffer(context.CommandEncoder, from, source.Range.Offset, temporary, 0, size);
-            Wgpu.CopyBufferToBuffer(context.CommandEncoder, temporary, 0, to, target.Range.Offset, size);
+            Wgpu.CopyBufferToBuffer(
+                context.CommandEncoder,
+                from,
+                source.Range.Offset,
+                temporary,
+                0,
+                size);
+            Wgpu.CopyBufferToBuffer(
+                context.CommandEncoder,
+                temporary,
+                0,
+                to,
+                target.Range.Offset,
+                size);
         }
         finally {
             if (pool is null) Wgpu.Release(ref temporary);
@@ -192,8 +207,8 @@ public sealed class WgpuRenderGraphBindings
 
     public bool TryGetHandler(
         RenderGraphPassHandle pass,
-        out WgpuRenderGraphPassHandler? handler) =>
-        _handlers.TryGetValue(pass, out handler);
+        out WgpuRenderGraphPassHandler? handler)
+        => _handlers.TryGetValue(pass, out handler);
 
     public void Clear()
     {

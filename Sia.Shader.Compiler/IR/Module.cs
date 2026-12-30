@@ -48,23 +48,8 @@ public sealed record GlobalVariable(string Name, ShaderType Type, AddressSpace S
 }
 public sealed record FunctionArgument(string Name, ShaderType Type, IoBinding? Binding = null);
 
-public sealed class ShaderFunction(string name)
+public sealed class ShaderFunction(string name, Block? body = null)
 {
-    internal ShaderFunction(ShaderFunction source, Block body) : this(source.Name)
-    {
-        Arguments.AddRange(source.Arguments);
-        ReturnType = source.ReturnType;
-        ReturnBinding = source.ReturnBinding;
-        Stage = source.Stage;
-        TaskPayload = source.TaskPayload;
-        MeshOutput = source.MeshOutput;
-        WorkgroupSize = [.. source.WorkgroupSize];
-        Body = body;
-        EarlyDepthTest = source.EarlyDepthTest;
-        ConservativeDepth = source.ConservativeDepth;
-        DiagnosticFilters.AddRange(source.DiagnosticFilters);
-    }
-
     public string Name { get; set; } = name;
     public List<FunctionArgument> Arguments { get; } = [];
     public ShaderType ReturnType { get; set; } = new ShaderType.Void();
@@ -73,10 +58,28 @@ public sealed class ShaderFunction(string name)
     public string? TaskPayload { get; set; }
     public string? MeshOutput { get; set; }
     public Expression[] WorkgroupSize { get; set; } = [Expression.U32(1), Expression.U32(1), Expression.U32(1)];
-    public Block Body { get; set; } = new();
+    public Block Body { get; set; } = body ?? new();
     public bool EarlyDepthTest { get; set; }
     public string? ConservativeDepth { get; set; }
     public List<DiagnosticFilter> DiagnosticFilters { get; } = [];
+
+    public ShaderFunction WithBody(Block body)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        var copy = new ShaderFunction(Name, body) {
+            ReturnType = ReturnType,
+            ReturnBinding = ReturnBinding,
+            Stage = Stage,
+            TaskPayload = TaskPayload,
+            MeshOutput = MeshOutput,
+            WorkgroupSize = [.. WorkgroupSize],
+            EarlyDepthTest = EarlyDepthTest,
+            ConservativeDepth = ConservativeDepth
+        };
+        copy.Arguments.AddRange(Arguments);
+        copy.DiagnosticFilters.AddRange(DiagnosticFilters);
+        return copy;
+    }
 }
 
 public enum CallBinding { Function = 1, Builtin = 2 }

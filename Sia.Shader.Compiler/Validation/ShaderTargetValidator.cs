@@ -6,27 +6,35 @@ namespace Sia.Shader.Compiler.Translation.Valid;
 
 internal abstract class ShaderTargetValidator
 {
-    protected abstract void ValidateTarget(ShaderTarget target, Module module);
-    protected abstract void ValidateInstruction(ShaderTarget target, ControlFlowInstruction instruction);
-    protected abstract void ValidateExpression(ShaderTarget target, Expression expression);
-    protected virtual void ValidateTerminator(ShaderTarget target, ControlFlowTerminator terminator) { }
-    protected virtual void ValidateStatement(ShaderTarget target, Statement statement) { }
+    protected abstract void ValidateTarget(Module module, ShaderTarget target);
+    protected abstract void ValidateInstruction(
+        ControlFlowInstruction instruction,
+        ShaderTarget target);
+    protected abstract void ValidateExpression(Expression expression, ShaderTarget target);
+    protected virtual void ValidateTerminator(
+        ControlFlowTerminator terminator,
+        ShaderTarget target)
+    { }
+    protected virtual void ValidateStatement(Statement statement, ShaderTarget target) { }
 
-    public void ValidateModule(Module module, ShaderTarget target, bool resources = true)
-        => ValidateModule(module, target, resources, null);
+    public void ValidateModule(
+        CanonicalModule canonical,
+        ShaderTarget target,
+        bool resources = true)
+        => ValidateModule(canonical.Declarations, target, canonical.Functions, resources);
 
-    public void ValidateModule(CanonicalModule canonical, ShaderTarget target, bool resources = true)
-        => ValidateModule(canonical.Declarations, target, resources, canonical.Functions);
-
-    private void ValidateModule(Module module, ShaderTarget target, bool resources,
-        IReadOnlyDictionary<string, ControlFlowFunction>? graphs)
+    public void ValidateModule(
+        Module module,
+        ShaderTarget target,
+        IReadOnlyDictionary<string, ControlFlowFunction>? graphs = null,
+        bool resources = true)
     {
-        ValidateTarget(target, module);
+        ValidateTarget(module, target);
         foreach (var function in module.Functions) {
             if (graphs?.TryGetValue(function.Name, out var graph) == true) {
                 foreach (var block in graph.Blocks) {
-                    foreach (var instruction in block.Instructions) ValidateInstruction(target, instruction);
-                    if (block.Terminator is { } terminator) ValidateTerminator(target, terminator);
+                    foreach (var instruction in block.Instructions) ValidateInstruction(instruction, target);
+                    if (block.Terminator is { } terminator) ValidateTerminator(terminator, target);
                 }
             }
             else ValidateRequirements(function.Body, target);
@@ -78,11 +86,11 @@ internal abstract class ShaderTargetValidator
     {
         void Expr(Expression expression)
         {
-            ValidateExpression(target, expression);
+            ValidateExpression(expression, target);
             foreach (var child in Children(expression)) Expr(child);
         }
         foreach (var statement in block.Statements) {
-            ValidateStatement(target, statement);
+            ValidateStatement(statement, target);
             switch (statement) {
                 case Statement.Declare { Initializer: { } value }: Expr(value); break;
                 case Statement.Store store: Expr(store.Target); Expr(store.Value); break;
@@ -102,7 +110,9 @@ internal abstract class ShaderTargetValidator
         }
     }
 
-    private static HashSet<string> UsedGlobals(ShaderFunction function, HashSet<string> globals)
+    private static HashSet<string> UsedGlobals(
+        ShaderFunction function,
+        HashSet<string> globals)
     {
         var scopes = new Stack<HashSet<string>>(); scopes.Push(function.Arguments.Select(a => a.Name).ToHashSet(StringComparer.Ordinal));
         var used = new HashSet<string>(StringComparer.Ordinal);

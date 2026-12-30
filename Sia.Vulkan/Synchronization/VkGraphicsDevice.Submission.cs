@@ -39,7 +39,7 @@ public sealed partial class VkGraphicsDevice
         }
     }
 
-    protected override VkCommandBuffer BeginCore()
+    protected override VkCommandBuffer BeginCommands()
     {
         try {
             if (_inFlight.Count == k_FrameCount) RetireFrame(wait: true);
@@ -53,7 +53,7 @@ public sealed partial class VkGraphicsDevice
         }
     }
 
-    protected override void SubmitCore(VkCommandBuffer commands)
+    protected override void SubmitCommands(VkCommandBuffer commands)
     {
         try {
             var frame = Recording;
@@ -92,7 +92,7 @@ public sealed partial class VkGraphicsDevice
         Vk.Submit(_queue, [submit], fence);
     }
 
-    protected override void EndCore(VkCommandBuffer commands)
+    protected override void CloseCommands(VkCommandBuffer commands)
     {
         _pendingImages.Clear();
         _pendingFrame = null;
@@ -100,16 +100,16 @@ public sealed partial class VkGraphicsDevice
         else _slot = (_slot + 1) % k_FrameCount;
     }
 
-    protected override Task CompletionCore() => _completion;
+    protected override Task CaptureQueueCompletion() => _completion;
 
-    protected override void PollCore()
+    protected override void PollQueue()
     {
         while (_inFlight.Count != 0 && RetireFrame(wait: false)) { }
     }
 
-    protected override Task WaitCoreAsync(Task completion, CancellationToken cancellation)
+    protected override Task WaitForSubmissionAsync(Task completion, CancellationToken cancellation)
     {
-        if (!completion.IsCompleted) PollCore();
+        if (!completion.IsCompleted) PollQueue();
         if (completion.IsCompleted) return completion;
         return Task.Run(() => {
             while (_inFlight.Count != 0 && !completion.IsCompleted)

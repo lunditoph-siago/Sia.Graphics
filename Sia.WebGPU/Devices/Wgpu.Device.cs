@@ -76,7 +76,10 @@ public static unsafe partial class Wgpu
                 WgpuUnsafe.wgpuAdapterRequestDevice(GetPointer(adapter), descriptorPtr, callbackInfo);
             }
 
-            return AwaitRequestAsync(state.Task, cancellationToken, static device => Release(ref device));
+            return AwaitRequestAsync(
+                state.Task,
+                static device => Release(ref device),
+                cancellationToken);
         }
         catch {
             state.Dispose();

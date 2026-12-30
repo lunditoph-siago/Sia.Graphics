@@ -24,12 +24,7 @@ internal sealed class QueryStateLowering
                 throw new ShaderException(DiagnosticStage.WgslWrite,
                     "Mixed high-level initialization and raw query state getters require guarded state tracking.");
             pass._scopes.Push(new(StringComparer.Ordinal));
-            var copy = new ShaderFunction(f.Name) {
-                Stage = f.Stage, ReturnType = f.ReturnType, ReturnBinding = f.ReturnBinding,
-                TaskPayload = f.TaskPayload, MeshOutput = f.MeshOutput,
-                WorkgroupSize = f.WorkgroupSize.ToArray(), EarlyDepthTest = f.EarlyDepthTest, ConservativeDepth = f.ConservativeDepth, Body = pass.Body(f.Body)
-            };
-            copy.Arguments.AddRange(f.Arguments); copy.DiagnosticFilters.AddRange(f.DiagnosticFilters); output.Functions.Add(copy);
+            output.Functions.Add(f.WithBody(pass.Body(f.Body)));
             pass._scopes.Pop();
         }
         return output;

@@ -8,10 +8,9 @@ internal static class ShaderEffectAnalysis
     public static Dictionary<string, ShaderEffects> Compute(CanonicalModule module)
         => Compute(module.Declarations, module.Functions);
 
-    public static Dictionary<string, ShaderEffects> Compute(Module module)
-        => Compute(module, null);
-
-    public static Dictionary<string, ShaderEffects> Compute(Module module, IReadOnlyDictionary<string, ControlFlowFunction>? graphs)
+    public static Dictionary<string, ShaderEffects> Compute(
+        Module module,
+        IReadOnlyDictionary<string, ControlFlowFunction>? graphs = null)
     {
         var functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         var effects = new Dictionary<string, ShaderEffects>(StringComparer.Ordinal);

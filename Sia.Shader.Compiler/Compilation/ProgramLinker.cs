@@ -2,6 +2,7 @@ using Sia.Shader.Artifacts;
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Model;
 using Sia.Shader.Compiler.Translation.IR;
+using Sia.Shader.Compiler.Translation.Legalization;
 using Sia.Shader.Compiler.Translation.Proc;
 using Sia.Shader.Layout;
 using Resource = Sia.Shader.Compiler.PortableProgram.Resource;
@@ -9,19 +10,27 @@ using Scalar = Sia.Shader.Layout.ScalarKind;
 
 namespace Sia.Shader.Compiler;
 
-public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<byte> intrinsics)
+public sealed class ProgramLinker(
+    ReadOnlyMemory<byte> assembly,
+    ReadOnlyMemory<byte> intrinsics = default)
 {
     private readonly Dictionary<ShaderKernel, LoweredStage> _stages = [];
     private readonly CompilationSession? _session;
 
     public ProgramLinker(CompilationSession session)
-        : this((session ?? throw new ArgumentNullException(nameof(session))).AssemblyImage, session.IntrinsicImage)
+        : this(
+            (session ?? throw new ArgumentNullException(nameof(session))).AssemblyImage,
+            session.IntrinsicImage)
     {
         session.ThrowIfDisposed();
         _session = session;
     }
 
-    private sealed record LoweredStage(ShaderKernel Kernel, KernelAbiLayout Layout, Module Module, ShaderFunction Function);
+    private sealed record LoweredStage(
+        ShaderKernel Kernel,
+        KernelAbiLayout Layout,
+        Module Module,
+        ShaderFunction Function);
 
     private LoweredStage Lower(ShaderKernel kernel)
     {
@@ -30,7 +39,8 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
         var entry = ShaderIdentifiers.IsWgslReserved(kernel.Name)
             ? kernel with { Name = ShaderIdentifiers.FromExternalName(kernel.Name) }
             : kernel;
-        var module = ShaderCompiler.CompileModule(request, entry, out var layout, _session);
+        var (canonical, _, layout) = ShaderCompiler.Prepare(request, entry, _session);
+        var module = StructuredModuleLowering.Run(canonical);
         stage = new(kernel, layout, module, module.Functions.Single(f => f.Stage == kernel.Stage));
         _stages.Add(kernel, stage);
         return stage;
@@ -61,13 +71,18 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
             // Each pairing owns its binding map. Only global declarations are rebased.
             var module = source.WithFunctions(source.Functions);
             var group = kernel.WorkgroupSize;
-            stages.Add(new(new(function.Name, kernel.Stage, kernel.Stage == ShaderStage.Compute
-                ? new Sia.Shader.Layout.WorkgroupSize(group.X, group.Y, group.Z) : null), module,
-                kernel.Stage == ShaderStage.Vertex ? inputs : null));
+            var shaderEntry = new ShaderEntry(
+                function.Name,
+                kernel.Stage,
+                kernel.Stage == ShaderStage.Compute
+                    ? new Sia.Shader.Layout.WorkgroupSize(group.X, group.Y, group.Z)
+                    : null);
+            stages.Add(new(shaderEntry, module, kernel.Stage == ShaderStage.Vertex ? inputs : null));
 
             var parameters = abi.GetParameters(kernel).ToArray();
             var access = kernel.Stage == ShaderStage.Compute
-                ? KernelAccess.Analyze(module, allowUnused: false, includeSampledResources: true) : null;
+                ? KernelAccess.Analyze(module, includeSampledResources: true)
+                : null;
             foreach (var (parameter, slot) in parameters) {
                 if (slot.Binding == null && slot.Scalar == null) continue;
                 var previous = arguments.Find(p => p.Name == parameter.Name);
@@ -133,7 +148,9 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
         InvalidDataException Error(uint location, string message)
             => new($"{vertex.Kernel.QualifiedName} -> {fragment.Kernel.QualifiedName} at location {location}: {message}.");
 
-        static IEnumerable<(ShaderType Type, IoBinding Binding)> Fields(ShaderType type, IoBinding? binding)
+        static IEnumerable<(ShaderType Type, IoBinding Binding)> Fields(
+            ShaderType type,
+            IoBinding? binding)
         {
             if (binding != null) yield return (type, binding);
             if (type is not ShaderType.Structure structure) yield break;
@@ -143,7 +160,10 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
         }
     }
 
-    private static BindingInfo Describe(GlobalVariable global, BindingSlot slot, StorageAccess? usage,
+    private static BindingInfo Describe(
+        GlobalVariable global,
+        BindingSlot slot,
+        StorageAccess? usage,
         ComputeScalarParameter[] scalars)
     {
         if (global.Type is ShaderType.Sampler { Comparison: false })
@@ -163,21 +183,33 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
         var fields = new List<FieldLayout>();
         if (scalars.Length != 0) {
             foreach (var scalar in scalars)
-                fields.Add(new(scalar.Name, scalar.Type switch {
-                    ShaderScalarType.Float32 => Scalar.Float32,
-                    ShaderScalarType.Int32 => Scalar.Int32,
-                    ShaderScalarType.UInt32 or ShaderScalarType.Boolean => Scalar.UInt32,
-                    _ => throw new NotSupportedException($"Unsupported packed scalar '{scalar.Name}'.")
-                }, 1, scalar.ByteOffset));
+                fields.Add(new(
+                    scalar.Name,
+                    scalar.Type switch {
+                        ShaderScalarType.Float32 => Scalar.Float32,
+                        ShaderScalarType.Int32 => Scalar.Int32,
+                        ShaderScalarType.UInt32 or ShaderScalarType.Boolean => Scalar.UInt32,
+                        _ => throw new NotSupportedException($"Unsupported packed scalar '{scalar.Name}'.")
+                    },
+                    1,
+                    scalar.ByteOffset));
         }
         else DescribeFields(type, "", 0, fields);
-        var data = DataLayout.Create(checked((int)layout.Stride), (int)layout.Alignment, (int)layout.Stride, [.. fields]);
+        var data = DataLayout.Create(
+            checked((int)layout.Stride),
+            (int)layout.Alignment,
+            (int)layout.Stride,
+            [.. fields]);
         var access = !storage || global.Access == StorageAccess.Read ? BindingAccess.Read
             : usage == StorageAccess.Write ? BindingAccess.Write : BindingAccess.ReadWrite;
         return new(slot, storage ? BindingKind.StorageBuffer : BindingKind.UniformBuffer, access, data);
     }
 
-    private static void DescribeFields(ShaderType type, string path, uint offset, List<FieldLayout> fields)
+    private static void DescribeFields(
+        ShaderType type,
+        string path,
+        uint offset,
+        List<FieldLayout> fields)
     {
         switch (type) {
             case ShaderType.Structure structure:
@@ -185,8 +217,11 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
                 foreach (var member in structure.Members) {
                     var layout = TypeLayout.Of(member.Type);
                     cursor = member.Offset ?? TypeLayout.RoundUp(member.Alignment ?? layout.Alignment, cursor);
-                    DescribeFields(member.Type, path.Length == 0 ? member.Name : path + "." + member.Name,
-                        checked(offset + cursor), fields);
+                    DescribeFields(
+                        member.Type,
+                        path.Length == 0 ? member.Name : path + "." + member.Name,
+                        checked(offset + cursor),
+                        fields);
                     cursor = checked(cursor + (member.Size ?? layout.Size));
                 }
                 return;
@@ -204,6 +239,10 @@ public sealed class ProgramLinker(ReadOnlyMemory<byte> assembly, ReadOnlyMemory<
         };
         var kind = scalar == ShaderType.F32 ? Scalar.Float32 : scalar == ShaderType.I32 ? Scalar.Int32
             : scalar == ShaderType.U32 ? Scalar.UInt32 : throw new NotSupportedException($"Unsupported scalar {scalar}.");
-        fields.Add(new(path.Length == 0 ? "Value" : path, kind, type is ShaderType.Vector v ? v.Size : 1, (int)offset));
+        fields.Add(new(
+            path.Length == 0 ? "Value" : path,
+            kind,
+            type is ShaderType.Vector v ? v.Size : 1,
+            (int)offset));
     }
 }

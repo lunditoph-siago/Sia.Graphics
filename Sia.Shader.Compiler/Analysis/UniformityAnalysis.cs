@@ -65,19 +65,38 @@ internal static partial class UniformityAnalysis
         return Analyze(module, graphs);
     }
 
-    public static IReadOnlyList<UniformityDiagnostic> Analyze(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
-        => AnalyzeCore(module, CollectiveReadRecovery.Recover(module, PrepareGraphs(module, graphs)));
-
-    public static IReadOnlyDictionary<string, ControlFlowFunction> PrepareGraphs(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
+    public static IReadOnlyList<UniformityDiagnostic> Analyze(
+        Module module,
+        IReadOnlyDictionary<string, ControlFlowFunction> graphs)
     {
-        var effects = ShaderEffectAnalysis.Compute(module, graphs);
-        graphs = graphs.ToDictionary(p => p.Key, p => CanonicalHelperInliner.Run(p.Value, module, StructuredControlFlowReader.ReadHelperGraph, graphs, calleeEffects: effects), StringComparer.Ordinal);
-        foreach (var graph in graphs.Values) ControlFlowVerifier.Validate(graph, module, calleeEffects: effects);
-        return graphs;
+        var prepared = PrepareGraphs(module, graphs);
+        var recovered = CollectiveReadRecovery.Recover(module, prepared);
+        return AnalyzePreparedGraphs(module, recovered);
     }
 
-    public static IReadOnlyList<UniformityDiagnostic> AnalyzeCore(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs,
-        ISet<(string Function, int Value)>? divergentCollectives = null, bool privateInputCopies = false)
+    public static IReadOnlyDictionary<string, ControlFlowFunction> PrepareGraphs(
+        Module module,
+        IReadOnlyDictionary<string, ControlFlowFunction> graphs)
+    {
+        var effects = ShaderEffectAnalysis.Compute(module, graphs);
+        var prepared = graphs.ToDictionary(
+            static p => p.Key,
+            p => CanonicalHelperInliner.Run(
+                p.Value,
+                module,
+                StructuredControlFlowReader.ReadHelperGraph,
+                graphs,
+                calleeEffects: effects),
+            StringComparer.Ordinal);
+        foreach (var graph in prepared.Values) ControlFlowVerifier.Validate(graph, module, calleeEffects: effects);
+        return prepared;
+    }
+
+    public static IReadOnlyList<UniformityDiagnostic> AnalyzePreparedGraphs(
+        Module module,
+        IReadOnlyDictionary<string, ControlFlowFunction> graphs,
+        ISet<(string Function, int Value)>? divergentCollectives = null,
+        bool privateInputCopies = false)
     {
         var summaries = new Dictionary<string, Summary>(StringComparer.Ordinal);
         var functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);

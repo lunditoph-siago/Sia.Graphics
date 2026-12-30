@@ -106,7 +106,7 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
         }
     }
 
-    protected override VkBufferAllocation CreateBufferCore(in BufferDesc desc)
+    protected override VkBufferAllocation CreateNativeBuffer(in BufferDesc desc)
     {
         var usage = default(VkBufferUsageFlags);
         if ((desc.Usage & BufferUsage.Storage) != 0)
@@ -142,7 +142,7 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
         }
     }
 
-    protected override void DestroyBufferCore(VkBufferAllocation buffer)
+    protected override void DestroyBuffer(VkBufferAllocation buffer)
     {
         Vk.DestroyBuffer(Device, buffer.Buffer);
         Vk.FreeMemory(Device, buffer.Memory);
@@ -173,7 +173,7 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
         return flags;
     }
 
-    protected override VkTextureAllocation CreateTextureCore(in TextureDesc desc)
+    protected override VkTextureAllocation CreateNativeTexture(in TextureDesc desc)
     {
         var format = ImageFormat(desc.Format);
         var info = new VkImageCreateInfo {
@@ -217,7 +217,7 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
         }
     }
 
-    protected override void DestroyTextureCore(VkTextureAllocation texture)
+    protected override void DestroyTexture(VkTextureAllocation texture)
     {
         _initializedImages.Remove(texture.Image);
         _bindings.ReleaseImage(texture.Image);
@@ -225,7 +225,7 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
         Vk.FreeMemory(Device, texture.Memory);
     }
 
-    protected override ValueTask ReadCoreAsync<T>(
+    protected override ValueTask ReadBufferAsync<T>(
         VkBufferAllocation buffer, ulong byteOffset, Memory<T> data, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
@@ -239,7 +239,7 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
         return ValueTask.CompletedTask;
     }
 
-    protected override void PrepareCore(VkCommandBuffer commands)
+    protected override void PreparePass(VkCommandBuffer commands)
         => Synchronize(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
             VkAccessFlags.VK_ACCESS_MEMORY_READ_BIT | VkAccessFlags.VK_ACCESS_MEMORY_WRITE_BIT);
 
@@ -253,7 +253,7 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
         Vk.PipelineBarrier(commands, VkPipelineStageFlags.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, stages, [barrier]);
     }
 
-    protected override void CopyCore(
+    protected override void EncodeCopy(
         VkCommandBuffer commands,
         VkBufferAllocation source,
         VkBufferAllocation destination,
@@ -262,21 +262,24 @@ public sealed partial class VkGraphicsDevice : GraphicsDevice<VkBufferAllocation
         ulong destinationByteOffset,
         BufferUsage destinationUsage)
     {
-        PrepareCore(commands);
+        PreparePass(commands);
         Vk.CopyBuffer(commands, source.Buffer, destination.Buffer, byteCount, sourceByteOffset, destinationByteOffset);
         if ((destinationUsage & BufferUsage.Readback) != 0) Recording.ReadsBack = true;
     }
 
-    protected override void DispatchCore(VkCommandBuffer commands, Grid groups)
+    protected override void EncodeDispatch(VkCommandBuffer commands, Grid groups)
         => Vk.Dispatch(commands, groups);
 
-    protected override void DispatchIndirectCore(VkCommandBuffer commands, VkBufferAllocation groups, ulong byteOffset)
+    protected override void EncodeDispatchIndirect(
+        VkCommandBuffer commands,
+        VkBufferAllocation groups,
+        ulong byteOffset)
         => Vk.DispatchIndirect(commands, groups.Buffer, byteOffset);
 
-    protected override void DrawCore(VkCommandBuffer commands, DrawRange draw)
+    protected override void EncodeDraw(VkCommandBuffer commands, DrawRange draw)
         => Vk.Draw(commands, draw.VertexCount, draw.InstanceCount, draw.FirstVertex, draw.FirstInstance);
 
-    protected override void DisposeCore()
+    protected override void ReleaseDevice()
     {
         foreach (var frame in _frames) frame?.Dispose();
         _bindings.Dispose();

@@ -39,10 +39,10 @@ public readonly record struct TextureDesc(
 
 public readonly record struct Subresources(
     Aspect Aspect,
-    uint FirstMip,
-    uint MipCount,
-    uint FirstLayer,
-    uint LayerCount);
+    uint FirstMip = 0,
+    uint MipCount = 1,
+    uint FirstLayer = 0,
+    uint LayerCount = 1);
 
 public readonly record struct TextureView<TId>(TId Id, Subresources Range);
 
@@ -66,5 +66,5 @@ public enum AddressMode
 
 public readonly record struct SamplerDesc(
     Filter Filter,
-    AddressMode U,
-    AddressMode V);
+    AddressMode U = AddressMode.Clamp,
+    AddressMode V = AddressMode.Clamp);

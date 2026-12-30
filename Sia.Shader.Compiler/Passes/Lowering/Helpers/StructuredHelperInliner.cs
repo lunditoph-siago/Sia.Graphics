@@ -36,7 +36,7 @@ internal sealed class StructuredHelperInliner
         foreach (var f in module.Functions.Where(f => !pass._helpers.ContainsKey(f.Name))) {
             if (rewriteFunctions is not null && !rewriteFunctions.Contains(f.Name)) { output.Functions.Add(f); continue; }
             var body = pass.Body(f.Body, new(false, f.DiagnosticFilters, module.DiagnosticFilters));
-            output.Functions.Add(new ShaderFunction(f, body));
+            output.Functions.Add(f.WithBody(body));
         }
         return output;
     }

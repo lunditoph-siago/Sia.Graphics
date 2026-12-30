@@ -2,6 +2,16 @@ namespace Sia.RenderGraph;
 
 public readonly record struct RenderGraphTextureDescriptor
 {
+    public string Name { get; }
+    public RenderGraphTextureFormat Format { get; }
+    public uint Width { get; }
+    public uint Height { get; }
+    public uint DepthOrArrayLayers { get; }
+    public uint MipLevelCount { get; }
+    public uint SampleCount { get; }
+    public RenderGraphTextureDimension Dimension { get; }
+    public RenderGraphTextureUsage Usage { get; }
+
     public RenderGraphTextureDescriptor(
         string name,
         RenderGraphTextureFormat format,
@@ -23,22 +33,4 @@ public readonly record struct RenderGraphTextureDescriptor
         Dimension = dimension;
         Usage = usage;
     }
-
-    public string Name { get; }
-
-    public RenderGraphTextureFormat Format { get; }
-
-    public uint Width { get; }
-
-    public uint Height { get; }
-
-    public uint DepthOrArrayLayers { get; }
-
-    public uint MipLevelCount { get; }
-
-    public uint SampleCount { get; }
-
-    public RenderGraphTextureDimension Dimension { get; }
-
-    public RenderGraphTextureUsage Usage { get; }
 }

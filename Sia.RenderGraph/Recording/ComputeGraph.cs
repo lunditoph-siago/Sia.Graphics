@@ -13,8 +13,13 @@ public sealed class ComputeGraph
     private readonly int _capacity;
     private ComputePlan? _current;
 
-    private sealed record Node(ComputeCommandKind Kind, ComputeKernel? Kernel,
-        RenderGraphBufferUse[] Uses, HashSet<int> Dependencies, HashSet<int>? Ordering, int Level);
+    private sealed record Node(
+        ComputeCommandKind Kind,
+        ComputeKernel? Kernel,
+        RenderGraphBufferUse[] Uses,
+        HashSet<int> Dependencies,
+        HashSet<int>? Ordering,
+        int Level);
 
     public ComputeGraph(int cacheCapacity = 8)
     {
@@ -32,7 +37,10 @@ public sealed class ComputeGraph
     public RenderGraphBufferHandle CreateBuffer(RenderGraphBufferDescriptor descriptor)
         => AddBuffer(descriptor, false);
 
-    private RenderGraphBufferHandle AddBuffer(RenderGraphBufferDescriptor descriptor, bool imported, bool invalidate = true)
+    private RenderGraphBufferHandle AddBuffer(
+        RenderGraphBufferDescriptor descriptor,
+        bool imported,
+        bool invalidate = true)
     {
         RenderGraphValidation.Validate(descriptor);
         var handle = new RenderGraphBufferHandle(_id, _buffers.Count);
@@ -74,8 +82,12 @@ public sealed class ComputeGraph
 
         public ComputeBinding Frame { get; }
 
-        public CoroutineRecording(ComputeGraph graph, RenderGraphBufferHandle frame, string entryPoint,
-            uint size, ulong limit)
+        public CoroutineRecording(
+            ComputeGraph graph,
+            RenderGraphBufferHandle frame,
+            string entryPoint,
+            uint size,
+            ulong limit)
         {
             _graph = graph;
             _start = graph.Count;
@@ -141,16 +153,25 @@ public sealed class ComputeGraph
     }
 
     public int Dispatch(ComputeKernel kernel, params ReadOnlySpan<ComputeBinding> bindings)
-        => Record(kernel, bindings, null);
+        => Record(kernel, arguments: null, bindings);
 
-    public int DispatchIndirect(ComputeKernel kernel, RenderGraphBufferHandle arguments, ulong offset,
+    public int DispatchIndirect(
+        ComputeKernel kernel,
+        RenderGraphBufferHandle arguments,
+        ulong offset,
         params ReadOnlySpan<ComputeBinding> bindings)
     {
         if (offset % sizeof(uint) != 0) throw new ArgumentOutOfRangeException(nameof(offset));
-        return Record(kernel, bindings, new ComputeBinding(arguments, new(offset, 3 * sizeof(uint))));
+        return Record(
+            kernel,
+            new ComputeBinding(arguments, new(offset, 3 * sizeof(uint))),
+            bindings);
     }
 
-    private int Record(ComputeKernel kernel, ReadOnlySpan<ComputeBinding> bindings, ComputeBinding? arguments)
+    private int Record(
+        ComputeKernel kernel,
+        ComputeBinding? arguments,
+        ReadOnlySpan<ComputeBinding> bindings)
     {
         ArgumentNullException.ThrowIfNull(kernel);
         if (bindings.Length != kernel.Parameters.Count)
@@ -179,7 +200,10 @@ public sealed class ComputeGraph
         return _buffers[buffer.Index];
     }
 
-    private RenderGraphBufferUse Use(ComputeBinding view, RenderGraphAccess access, Usage usage)
+    private RenderGraphBufferUse Use(
+        ComputeBinding view,
+        RenderGraphAccess access,
+        Usage usage)
     {
         var buffer = GetBuffer(view.Buffer);
         var range = RenderGraphValidation.Normalize(buffer.Descriptor, view.Range);
@@ -188,7 +212,10 @@ public sealed class ComputeGraph
         return new(view.Buffer.Index, access, usage, range);
     }
 
-    private int Append(ComputeCommandKind kind, ComputeKernel? kernel, RenderGraphBufferUse[] uses)
+    private int Append(
+        ComputeCommandKind kind,
+        ComputeKernel? kernel,
+        RenderGraphBufferUse[] uses)
     {
         var index = _nodes.Count;
         var name = kernel?.Name ?? kind.ToString();

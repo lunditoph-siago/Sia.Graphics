@@ -5,114 +5,72 @@ namespace Sia.WebGPU;
 public static class WgpuRenderGraphExecutor
 {
     public static WgpuRenderGraphExports Execute(
-        WgpuRenderGraphPlan plan,
         WgpuHandle<WGPUDevice> device,
         WgpuHandle<WGPUQueue> queue,
+        WgpuRenderGraphPlan plan,
         WgpuRenderGraphBindings bindings,
         WgpuRenderGraphViewCache viewCache,
-        WgpuRenderGraphExecutionScratch scratch) =>
-        Execute(plan, device, queue, bindings, viewCache, scratch, resourcePool: null, out _);
+        WgpuRenderGraphExecutionScratch scratch,
+        WgpuRenderGraphResourcePool? resourcePool = null)
+        => ExecutePlan(
+            device,
+            queue,
+            plan,
+            bindings,
+            viewCache,
+            scratch,
+            out _,
+            resourcePool)!;
 
     public static WgpuRenderGraphExports Execute(
-        WgpuRenderGraphPlan plan,
         WgpuHandle<WGPUDevice> device,
         WgpuHandle<WGPUQueue> queue,
+        WgpuRenderGraphPlan plan,
         WgpuRenderGraphBindings bindings,
         WgpuRenderGraphViewCache viewCache,
         WgpuRenderGraphExecutionScratch scratch,
-        WgpuRenderGraphResourcePool resourcePool) =>
-        Execute(plan, device, queue, bindings, viewCache, scratch, resourcePool, out _);
-
-    public static WgpuRenderGraphExports Execute(
-        WgpuRenderGraphPlan plan,
-        WgpuHandle<WGPUDevice> device,
-        WgpuHandle<WGPUQueue> queue,
-        WgpuRenderGraphBindings bindings,
-        WgpuRenderGraphViewCache viewCache,
-        WgpuRenderGraphExecutionScratch scratch,
-        out int physicalRenderPassCount)
-        => Execute(
-            plan,
-            device,
-            queue,
-            bindings,
-            viewCache,
-            scratch,
-            resourcePool: null,
-            out physicalRenderPassCount);
-
-    public static WgpuRenderGraphExports Execute(
-        WgpuRenderGraphPlan plan,
-        WgpuHandle<WGPUDevice> device,
-        WgpuHandle<WGPUQueue> queue,
-        WgpuRenderGraphBindings bindings,
-        WgpuRenderGraphViewCache viewCache,
-        WgpuRenderGraphExecutionScratch scratch,
-        WgpuRenderGraphResourcePool? resourcePool,
-        out int physicalRenderPassCount)
-    {
-        return ExecuteCore(
-            plan,
-            device,
-            queue,
-            bindings,
-            viewCache,
-            scratch,
-            resourcePool,
-            captureExports: true,
-            out physicalRenderPassCount)!;
-    }
-
-    public static void ExecuteWithoutExports(
-        WgpuRenderGraphPlan plan,
-        WgpuHandle<WGPUDevice> device,
-        WgpuHandle<WGPUQueue> queue,
-        WgpuRenderGraphBindings bindings,
-        WgpuRenderGraphViewCache viewCache,
-        WgpuRenderGraphExecutionScratch scratch,
-        out int physicalRenderPassCount)
-        => ExecuteWithoutExports(
-            plan,
-            device,
-            queue,
-            bindings,
-            viewCache,
-            scratch,
-            resourcePool: null,
-            out physicalRenderPassCount);
-
-    public static void ExecuteWithoutExports(
-        WgpuRenderGraphPlan plan,
-        WgpuHandle<WGPUDevice> device,
-        WgpuHandle<WGPUQueue> queue,
-        WgpuRenderGraphBindings bindings,
-        WgpuRenderGraphViewCache viewCache,
-        WgpuRenderGraphExecutionScratch scratch,
-        WgpuRenderGraphResourcePool? resourcePool,
-        out int physicalRenderPassCount)
-    {
-        _ = ExecuteCore(
-            plan,
-            device,
-            queue,
-            bindings,
-            viewCache,
-            scratch,
-            resourcePool,
-            captureExports: false,
-            out physicalRenderPassCount);
-    }
-
-    internal static WgpuRenderGraphExports? ExecuteCore(
-        WgpuRenderGraphPlan plan,
-        WgpuHandle<WGPUDevice> device,
-        WgpuHandle<WGPUQueue> queue,
-        WgpuRenderGraphBindings bindings,
-        WgpuRenderGraphViewCache viewCache,
-        WgpuRenderGraphExecutionScratch scratch,
-        WgpuRenderGraphResourcePool? resourcePool,
-        bool captureExports,
         out int physicalRenderPassCount,
+        WgpuRenderGraphResourcePool? resourcePool = null)
+        => ExecutePlan(
+            device,
+            queue,
+            plan,
+            bindings,
+            viewCache,
+            scratch,
+            out physicalRenderPassCount,
+            resourcePool)!;
+
+    public static void ExecuteWithoutExports(
+        WgpuHandle<WGPUDevice> device,
+        WgpuHandle<WGPUQueue> queue,
+        WgpuRenderGraphPlan plan,
+        WgpuRenderGraphBindings bindings,
+        WgpuRenderGraphViewCache viewCache,
+        WgpuRenderGraphExecutionScratch scratch,
+        out int physicalRenderPassCount,
+        WgpuRenderGraphResourcePool? resourcePool = null)
+        => ExecutePlan(
+            device,
+            queue,
+            plan,
+            bindings,
+            viewCache,
+            scratch,
+            out physicalRenderPassCount,
+            resourcePool,
+            captureExports: false);
+
+    internal static WgpuRenderGraphExports? ExecutePlan(
+        WgpuHandle<WGPUDevice> device,
+        WgpuHandle<WGPUQueue> queue,
+        WgpuRenderGraphPlan plan,
+        WgpuRenderGraphBindings bindings,
+        WgpuRenderGraphViewCache viewCache,
+        WgpuRenderGraphExecutionScratch scratch,
+        out int physicalRenderPassCount,
+        WgpuRenderGraphResourcePool? resourcePool = null,
+        bool captureExports = true,
         IReadOnlyDictionary<RenderGraphBufferHandle, WgpuHandle<WGPUBuffer>>? readbacks = null)
     {
         physicalRenderPassCount = 0;
@@ -140,13 +98,24 @@ public static class WgpuRenderGraphExecutor
         try {
             CreateResources(bindings, scratch);
             if (plan.Graph.Passes.Count != 0)
-                physicalRenderPassCount = SubmitGroups(bindings, queue, viewCache, scratch,
-                    0, plan.Graph.PassGroups.Count, readbacks);
+                physicalRenderPassCount = SubmitGroups(
+                    queue,
+                    bindings,
+                    viewCache,
+                    scratch,
+                    0,
+                    plan.Graph.PassGroups.Count,
+                    readbacks);
 
             if (!captureExports) return null;
             var exports = new WgpuRenderGraphExports(plan);
-            TransferExports(plan, scratch._buffers, scratch._textures, scratch._ownedBuffers,
-                scratch._ownedTextures, exports);
+            TransferExports(
+                plan,
+                scratch._buffers,
+                scratch._ownedBuffers,
+                scratch._textures,
+                scratch._ownedTextures,
+                exports);
             return exports;
         }
         finally {
@@ -154,17 +123,31 @@ public static class WgpuRenderGraphExecutor
         }
     }
 
-    internal static void CreateResources(WgpuRenderGraphBindings bindings, WgpuRenderGraphExecutionScratch scratch)
+    internal static void CreateResources(
+        WgpuRenderGraphBindings bindings,
+        WgpuRenderGraphExecutionScratch scratch)
     {
         var pool = scratch.ResourcePool;
         pool?.BeginFrame(scratch.Device);
-        CreateBuffers(bindings.Plan, scratch.Device, bindings, scratch._buffers, scratch._ownedBuffers, pool);
-        CreateTextures(bindings.Plan, scratch.Device, bindings, scratch._textures, scratch._ownedTextures, pool);
+        CreateBuffers(
+            scratch.Device,
+            bindings.Plan,
+            bindings,
+            scratch._buffers,
+            scratch._ownedBuffers,
+            pool);
+        CreateTextures(
+            scratch.Device,
+            bindings.Plan,
+            bindings,
+            scratch._textures,
+            scratch._ownedTextures,
+            pool);
     }
 
     internal static int SubmitGroups(
-        WgpuRenderGraphBindings bindings,
         WgpuHandle<WGPUQueue> queue,
+        WgpuRenderGraphBindings bindings,
         WgpuRenderGraphViewCache viewCache,
         WgpuRenderGraphExecutionScratch scratch,
         int start,
@@ -199,7 +182,12 @@ public static class WgpuRenderGraphExecutor
 
             if (readbacks is { Count: > 0 }) {
                 foreach (var (source, destination) in readbacks) {
-                    Wgpu.CopyBufferToBuffer(commandEncoder, scratch._buffers[source], 0, destination, 0,
+                    Wgpu.CopyBufferToBuffer(
+                        commandEncoder,
+                        scratch._buffers[source],
+                        0,
+                        destination,
+                        0,
                         plan.Graph.GetBuffer(source).Descriptor.Size);
                 }
             }
@@ -217,8 +205,10 @@ public static class WgpuRenderGraphExecutor
         }
     }
 
-    internal static void ReleaseResources(WgpuRenderGraphPlan plan,
-        WgpuRenderGraphViewCache viewCache, WgpuRenderGraphExecutionScratch scratch)
+    internal static void ReleaseResources(
+        WgpuRenderGraphPlan plan,
+        WgpuRenderGraphViewCache viewCache,
+        WgpuRenderGraphExecutionScratch scratch)
     {
         try {
             for (var index = scratch._transientViews.Count - 1; index >= 0; index--) {
@@ -235,8 +225,8 @@ public static class WgpuRenderGraphExecutor
     }
 
     private static void CreateBuffers(
-        WgpuRenderGraphPlan plan,
         WgpuHandle<WGPUDevice> device,
+        WgpuRenderGraphPlan plan,
         WgpuRenderGraphBindings bindings,
         Dictionary<RenderGraphBufferHandle, WgpuHandle<WGPUBuffer>> buffers,
         HashSet<RenderGraphBufferHandle> ownedBuffers,
@@ -264,8 +254,8 @@ public static class WgpuRenderGraphExecutor
     }
 
     private static void CreateTextures(
-        WgpuRenderGraphPlan plan,
         WgpuHandle<WGPUDevice> device,
+        WgpuRenderGraphPlan plan,
         WgpuRenderGraphBindings bindings,
         Dictionary<RenderGraphTextureHandle, WgpuHandle<WGPUTexture>> textures,
         HashSet<RenderGraphTextureHandle> ownedTextures,
@@ -295,8 +285,8 @@ public static class WgpuRenderGraphExecutor
     private static void TransferExports(
         WgpuRenderGraphPlan plan,
         Dictionary<RenderGraphBufferHandle, WgpuHandle<WGPUBuffer>> buffers,
-        Dictionary<RenderGraphTextureHandle, WgpuHandle<WGPUTexture>> textures,
         HashSet<RenderGraphBufferHandle> ownedBuffers,
+        Dictionary<RenderGraphTextureHandle, WgpuHandle<WGPUTexture>> textures,
         HashSet<RenderGraphTextureHandle> ownedTextures,
         WgpuRenderGraphExports exports)
     {

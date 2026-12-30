@@ -9,10 +9,12 @@ internal sealed class SpirvTargetValidator : ShaderTargetValidator
 {
     public static readonly SpirvTargetValidator Instance = new();
 
-    protected override void ValidateTarget(ShaderTarget target, Module module)
+    protected override void ValidateTarget(Module module, ShaderTarget target)
         => target.ValidateForSpirv();
 
-    protected override void ValidateInstruction(ShaderTarget target, ControlFlowInstruction instruction)
+    protected override void ValidateInstruction(
+        ControlFlowInstruction instruction,
+        ShaderTarget target)
     {
         var spirv = target.Spirv;
         if (instruction.Operation is ValueOperation.Demote or ValueOperation.HelperInvocation)
@@ -25,13 +27,15 @@ internal sealed class SpirvTargetValidator : ShaderTargetValidator
             spirv.ValidateMemoryOrder(barrier.Semantics, instruction.Span);
     }
 
-    protected override void ValidateTerminator(ShaderTarget target, ControlFlowTerminator terminator)
+    protected override void ValidateTerminator(
+        ControlFlowTerminator terminator,
+        ShaderTarget target)
     {
         if (terminator is ControlFlowTerminator.InvocationKill { ExplicitTermination: true } kill)
             target.Spirv.ValidateInvocationFeature("SPV_KHR_terminate_invocation", false, kill.Span);
     }
 
-    protected override void ValidateExpression(ShaderTarget target, Expression expression)
+    protected override void ValidateExpression(Expression expression, ShaderTarget target)
     {
         if (expression is Expression.Call { ImageAccess: { } image })
             target.Spirv.ValidateImageVersion(image, expression.Span);
@@ -41,7 +45,7 @@ internal sealed class SpirvTargetValidator : ShaderTargetValidator
             target.Spirv.ValidateInvocationFeature("SPV_EXT_demote_to_helper_invocation", true, expression.Span);
     }
 
-    protected override void ValidateStatement(ShaderTarget target, Statement statement)
+    protected override void ValidateStatement(Statement statement, ShaderTarget target)
     {
         if (statement is Statement.Barrier { NativeMemory: { } barrier })
             target.Spirv.ValidateMemoryOrder(barrier.Semantics, statement.Span);

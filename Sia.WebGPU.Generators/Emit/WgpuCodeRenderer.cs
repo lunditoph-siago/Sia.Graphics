@@ -2,37 +2,31 @@ using System.Text;
 
 namespace Sia.WebGPU.Generators;
 
-internal sealed class WgpuCodeRenderer
+internal sealed class WgpuCodeRenderer(WgpuHeader header)
 {
     private const string k_EnumZeroInitializerPrefix = "_wgpu_ENUM_ZERO_INIT(";
     private const int k_InitializerFieldIndentation = 8;
     private const int k_IndentationSize = 4;
     private const string k_StructZeroInitializer = "_wgpu_STRUCT_ZERO_INIT";
 
-    private readonly WgpuTypeTranslator _types;
-    private readonly Dictionary<string, WgpuConstant> _constantsByNativeName;
-    private readonly Dictionary<string, WgpuStructInitializer> _initializersByStruct;
-    private readonly Dictionary<string, string> _initializerStructsByMacro;
-    private readonly string[] _enumNames;
-
-    public WgpuCodeRenderer(WgpuHeader header)
-    {
-        _types = new WgpuTypeTranslator(header);
-        _constantsByNativeName = header.Constants.ToDictionary(
+    private readonly WgpuTypeTranslator _types = new(header);
+    private readonly Dictionary<string, WgpuConstant> _constantsByNativeName =
+        header.Constants.ToDictionary(
             static constant => constant.NativeName,
             StringComparer.Ordinal);
-        _initializersByStruct = header.Initializers.ToDictionary(
+    private readonly Dictionary<string, WgpuStructInitializer> _initializersByStruct =
+        header.Initializers.ToDictionary(
             static initializer => initializer.StructName,
             StringComparer.Ordinal);
-        _initializerStructsByMacro = header.Initializers.ToDictionary(
+    private readonly Dictionary<string, string> _initializerStructsByMacro =
+        header.Initializers.ToDictionary(
             static initializer => initializer.MacroName,
             static initializer => initializer.StructName,
             StringComparer.Ordinal);
-        _enumNames = header.Enums
-            .Select(static value => value.Name)
-            .OrderByDescending(static name => name.Length)
-            .ToArray();
-    }
+    private readonly string[] _enumNames = header.Enums
+        .Select(static value => value.Name)
+        .OrderByDescending(static name => name.Length)
+        .ToArray();
 
     public static string Render(WgpuHeader header)
     {

@@ -33,9 +33,7 @@ public sealed partial class Dx12GraphicsDevice
         return NativeDeviceLost;
     }
 
-    public static Dx12GraphicsDevice Create() => new(null);
-
-    public static Dx12GraphicsDevice Create(ComPtr<IDXGIAdapter1> adapter) => new(adapter);
+    public static Dx12GraphicsDevice Create(ComPtr<IDXGIAdapter1>? adapter = null) => new(adapter);
 
     private Dx12GraphicsDevice(ComPtr<IDXGIAdapter1>? adapter)
     {
@@ -52,17 +50,17 @@ public sealed partial class Dx12GraphicsDevice
         }
     }
 
-    protected override ComPtr<ID3D12Resource> CreateBufferCore(in BufferDesc desc)
+    protected override ComPtr<ID3D12Resource> CreateNativeBuffer(in BufferDesc desc)
     {
         var heap = (desc.Usage & BufferUsage.Readback) != 0 ? D3D12_HEAP_TYPE_READBACK : D3D12_HEAP_TYPE_DEFAULT;
         var flags = (desc.Usage & BufferUsage.Storage) != 0 ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : 0;
         return Dx12.CreateBuffer(Device, desc.ByteLength, heap, flags);
     }
 
-    protected override void DestroyBufferCore(ComPtr<ID3D12Resource> buffer)
+    protected override void DestroyBuffer(ComPtr<ID3D12Resource> buffer)
         => buffer.Dispose();
 
-    protected override ComPtr<ID3D12Resource> CreateTextureCore(in TextureDesc desc)
+    protected override ComPtr<ID3D12Resource> CreateNativeTexture(in TextureDesc desc)
     {
         if (desc.Width > 16384 || desc.Height > 16384 || desc.Layers > 2048)
             throw new ArgumentOutOfRangeException(nameof(desc), "Texture exceeds D3D12 2D array limits.");
@@ -98,26 +96,29 @@ public sealed partial class Dx12GraphicsDevice
         _ => throw new ArgumentOutOfRangeException(nameof(format))
     };
 
-    protected override void DestroyTextureCore(ComPtr<ID3D12Resource> texture)
+    protected override void DestroyTexture(ComPtr<ID3D12Resource> texture)
         => texture.Dispose();
 
-    protected override void UploadCore(
+    protected override void WriteBuffer(
         ComPtr<ID3D12Resource> buffer,
         ulong byteOffset,
         scoped ReadOnlySpan<byte> data)
     {
-        var commands = BeginCore();
+        var commands = BeginCommands();
         try {
-            UploadCore(commands, buffer, byteOffset, data);
-            SubmitCore(commands);
+            EncodeUpload(commands, buffer, byteOffset, data);
+            SubmitCommands(commands);
         }
         finally {
-            EndCore(commands);
+            CloseCommands(commands);
         }
     }
 
-    protected override void UploadCore(ComPtr<ID3D12GraphicsCommandList> commands,
-        ComPtr<ID3D12Resource> destination, ulong byteOffset, scoped ReadOnlySpan<byte> data)
+    protected override void EncodeUpload(
+        ComPtr<ID3D12GraphicsCommandList> commands,
+        ComPtr<ID3D12Resource> destination,
+        ulong byteOffset,
+        scoped ReadOnlySpan<byte> data)
     {
         var (upload, offset) = _recording!.Upload(data);
         // Upload heaps stay in GENERIC_READ. A subsequent binding expects COMMON.
@@ -126,7 +127,7 @@ public sealed partial class Dx12GraphicsDevice
         Dx12.Transition(commands, destination, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
     }
 
-    protected override ValueTask ReadCoreAsync<T>(
+    protected override ValueTask ReadBufferAsync<T>(
         ComPtr<ID3D12Resource> buffer,
         ulong byteOffset,
         Memory<T> data,
@@ -136,7 +137,7 @@ public sealed partial class Dx12GraphicsDevice
         return ValueTask.CompletedTask;
     }
 
-    protected override unsafe void CopyCore(
+    protected override unsafe void EncodeCopy(
         ComPtr<ID3D12GraphicsCommandList> commands,
         ComPtr<ID3D12Resource> source,
         ComPtr<ID3D12Resource> destination,
@@ -159,11 +160,15 @@ public sealed partial class Dx12GraphicsDevice
         Dx12.RestoreTransitions(commands, transitions);
     }
 
-    protected override void DispatchCore(ComPtr<ID3D12GraphicsCommandList> commands, Grid groups)
+    protected override void EncodeDispatch(
+        ComPtr<ID3D12GraphicsCommandList> commands,
+        Grid groups)
         => Dx12.Dispatch(commands, groups);
 
-    protected override void DispatchIndirectCore(ComPtr<ID3D12GraphicsCommandList> commands,
-        ComPtr<ID3D12Resource> groups, ulong byteOffset)
+    protected override void EncodeDispatchIndirect(
+        ComPtr<ID3D12GraphicsCommandList> commands,
+        ComPtr<ID3D12Resource> groups,
+        ulong byteOffset)
     {
         _dispatchSignature ??= Dx12.CreateDispatchSignature(Device);
         Dx12.Transition(commands, groups, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
@@ -171,13 +176,15 @@ public sealed partial class Dx12GraphicsDevice
         Dx12.Transition(commands, groups, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_COMMON);
     }
 
-    protected override void DrawCore(ComPtr<ID3D12GraphicsCommandList> commands, DrawRange draw)
+    protected override void EncodeDraw(
+        ComPtr<ID3D12GraphicsCommandList> commands,
+        DrawRange draw)
     {
         if (_recording!.PortableDraw) Dx12.PushGraphicsConstants(commands, 0, (draw.FirstVertex, draw.FirstInstance));
         Dx12.Draw(commands, draw.VertexCount, draw.InstanceCount, draw.FirstVertex, draw.FirstInstance);
     }
 
-    protected override void DisposeCore()
+    protected override void ReleaseDevice()
     {
         while (_inFlight.TryDequeue(out var slot)) slot.Dispose();
         _dispatchSignature?.Dispose();

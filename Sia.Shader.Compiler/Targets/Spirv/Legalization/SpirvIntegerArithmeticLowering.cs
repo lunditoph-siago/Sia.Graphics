@@ -205,12 +205,7 @@ internal static partial class SpirvIntegerArithmeticLowering
         }
         foreach (var function in input.Functions) {
             if (graphs.ContainsKey(function.Name)) { output.Functions.Add(function); continue; }
-            var copy = new ShaderFunction(function.Name) {
-                Stage = function.Stage, ReturnType = function.ReturnType, ReturnBinding = function.ReturnBinding,
-                TaskPayload = function.TaskPayload, MeshOutput = function.MeshOutput, WorkgroupSize = function.WorkgroupSize.ToArray(),
-                EarlyDepthTest = function.EarlyDepthTest, ConservativeDepth = function.ConservativeDepth, Body = Body(function.Body)
-            };
-            copy.Arguments.AddRange(function.Arguments); copy.DiagnosticFilters.AddRange(function.DiagnosticFilters); output.Functions.Add(copy);
+            output.Functions.Add(function.WithBody(Body(function.Body)));
         }
         output.Functions.AddRange(helpers.Values);
         var lowered = new CanonicalModule(output, graphs, canonical.DeferredFunctions, canonical.EntryFunctions);

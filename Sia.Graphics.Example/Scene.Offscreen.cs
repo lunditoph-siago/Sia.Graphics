@@ -24,22 +24,19 @@ internal sealed partial class Scene
             TextureUsage.Attachment | TextureUsage.Sampled));
         using var pixels = device.CreateBuffer(new(bytes, BufferUsage.Storage | BufferUsage.CopySrc));
         using var staging = device.CreateBuffer(new(bytes, BufferUsage.CopyDst | BufferUsage.Readback));
-        using var sunset = device.CreateRenderPipeline(Shaders.Render, new(Format.Rgba8Unorm));
+        using var sunset = device.CreateRenderPipeline(Shaders.Render, Format.Rgba8Unorm);
         using var pack = device.CreateComputePipeline(Shaders.Pack2D);
-        var group = pack.Pipeline.Group;
+        var group = pack.Workgroup;
         var grid = new Grid(Jobs.Groups(size.Width, group.X), Jobs.Groups(size.Height, group.Y), 1);
 
         Ticket ready;
-        using (var batch = device.Queue.Begin()) {
-            if (!batch.TryRender(out var render) || !batch.TryCompute(out var compute) || !batch.TryCopy(out var copy))
-                throw new NotSupportedException("The scene requires render, compute and copy commands.");
-
+        using (var batch = device.Begin()) {
             var target = new RenderTarget(new(color.Id, new(Aspect.Color, 0, 1, 0, 1)),
                 LoadOp.Clear, StoreOp.Store, Vector4.Zero);
-            render.Draw(target, sunset.Pipeline, new RenderArgs(size.Width, size.Height), new(3, 1, 0, 0));
-            compute.Dispatch(pack.Pipeline, new Pack2DArgs(target.Color, pixels.Slice<uint>(),
+            batch.Draw(target, sunset, new RenderArgs(size.Width, size.Height), new(3, 1, 0, 0));
+            batch.Dispatch(pack, new Pack2DArgs(target.Color, pixels.Slice<uint>(),
                 Width: size.Width, Height: size.Height), grid);
-            copy.Copy(pixels.Slice<uint>(), staging.Slice<uint>());
+            batch.Copy(pixels.Slice<uint>(), staging.Slice<uint>());
             ready = batch.Submit([]);
         }
 

@@ -2,14 +2,11 @@ namespace Sia.Vulkan;
 
 public static unsafe partial class Vk
 {
-    public static VkDevice CreateDevice(VkPhysicalDevice physicalDevice, uint queueFamilyIndex)
-        => CreateDevice(physicalDevice, queueFamilyIndex, default);
-
-    public static VkDevice CreateDevice(VkPhysicalDevice physicalDevice, uint queueFamilyIndex, VkPhysicalDeviceFeatures features)
-        => CreateDevice(physicalDevice, queueFamilyIndex, features, false);
-
-    public static VkDevice CreateDevice(VkPhysicalDevice physicalDevice, uint queueFamilyIndex,
-        VkPhysicalDeviceFeatures features, bool swapchain)
+    public static VkDevice CreateDevice(
+        VkPhysicalDevice physicalDevice,
+        uint queueFamilyIndex,
+        VkPhysicalDeviceFeatures features = default,
+        bool swapchain = false)
     {
         var priority = 1f;
         var queue = new VkDeviceQueueCreateInfo {
@@ -33,7 +30,9 @@ public static unsafe partial class Vk
         }
     }
 
-    public static VkDevice CreateDevice(VkPhysicalDevice physicalDevice, in VkDeviceCreateInfo info)
+    public static VkDevice CreateDevice(
+        VkPhysicalDevice physicalDevice,
+        in VkDeviceCreateInfo info)
     {
         VkDevice device;
         fixed (VkDeviceCreateInfo* ptr = &info) {

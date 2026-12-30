@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Sia.Shader.Layout;
 
@@ -6,19 +5,32 @@ namespace Sia.Graphics;
 
 public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 {
-    protected abstract TCommands BeginCore();
-    protected abstract void UploadCore(TCommands commands, TBuffer destination, ulong byteOffset, scoped ReadOnlySpan<byte> data);
-    protected abstract void CopyCore(TCommands commands, TBuffer source, TBuffer destination,
-        ulong byteCount, ulong sourceByteOffset, ulong destinationByteOffset, BufferUsage destinationUsage);
-    protected virtual void PrepareCore(TCommands commands) { }
-    protected abstract void DispatchCore(TCommands commands, Grid groups);
-    protected abstract void DispatchIndirectCore(TCommands commands, TBuffer groups, ulong byteOffset);
-    protected abstract void DrawCore(TCommands commands, DrawRange draw);
-    protected virtual IDisposable? RenderEmptyCore(TCommands commands, in RenderTarget target)
+    protected abstract TCommands BeginCommands();
+    protected abstract void EncodeUpload(
+        TCommands commands,
+        TBuffer destination,
+        ulong byteOffset,
+        scoped ReadOnlySpan<byte> data);
+    protected abstract void EncodeCopy(
+        TCommands commands,
+        TBuffer source,
+        TBuffer destination,
+        ulong byteCount,
+        ulong sourceByteOffset,
+        ulong destinationByteOffset,
+        BufferUsage destinationUsage);
+    protected virtual void PreparePass(TCommands commands) { }
+    protected abstract void EncodeDispatch(TCommands commands, Grid groups);
+    protected abstract void EncodeDispatchIndirect(
+        TCommands commands,
+        TBuffer groups,
+        ulong byteOffset);
+    protected abstract void EncodeDraw(TCommands commands, DrawRange draw);
+    protected virtual IDisposable? EncodeEmptyPass(TCommands commands, in RenderTarget target)
         => target.Load == LoadOp.Load ? null : throw new NotSupportedException("Clear-only passes are unavailable.");
-    protected virtual void FinishPassCore(TCommands commands) { }
-    protected abstract void SubmitCore(TCommands commands);
-    protected abstract void EndCore(TCommands commands);
+    protected virtual void EndPass(TCommands commands) { }
+    protected abstract void SubmitCommands(TCommands commands);
+    protected abstract void CloseCommands(TCommands commands);
 
     public IBatch Begin()
     {
@@ -26,7 +38,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         if (IsLost) throw new DeviceLostException("Cannot record on a lost device.");
         _state = StreamState.Busy;
         try {
-            var batch = new Batch(this, BeginCore());
+            var batch = new Batch(this, BeginCommands());
             _state = StreamState.Recording;
             return batch;
         }
@@ -36,8 +48,10 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         }
     }
 
-    private sealed class Batch(GraphicsDevice<TBuffer, TCommands, TTexture> device, TCommands commands)
-        : IBatch, ICopyBatch, IComputeBatch, IRenderBatch
+    private sealed class Batch(
+        GraphicsDevice<TBuffer, TCommands, TTexture> device,
+        TCommands commands)
+        : IBatch
     {
         private static readonly ShaderLayout s_EmptyLayout = ShaderLayout.Create([]);
         private bool _ended;
@@ -88,7 +102,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 throw new InvalidOperationException("Clear the frame before loading its contents.");
             if (_chain == null) {
                 _chain = chain;
-                chain.BeginRenderCore(commands);
+                chain.PrepareForRender(commands);
             }
             _stored = target.Store == StoreOp.Store;
         }
@@ -108,27 +122,6 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 throw new InvalidOperationException("The batch failed or a command is already recording.");
         }
 
-        public bool TryCopy([NotNullWhen(true)] out ICopyBatch? copy)
-        {
-            CheckOpen();
-            copy = this;
-            return true;
-        }
-
-        public bool TryCompute([NotNullWhen(true)] out IComputeBatch? compute, IBindingValidation? expected = null)
-        {
-            CheckOpen();
-            compute = expected is null ? this : new CheckedCompute(this, expected);
-            return true;
-        }
-
-        public bool TryRender([NotNullWhen(true)] out IRenderBatch? render, IBindingValidation? expected = null)
-        {
-            CheckOpen();
-            render = expected is null ? this : new CheckedRender(this, expected);
-            return true;
-        }
-
         public void Upload<T>(in Slice<BufferId, T> destination, scoped ReadOnlySpan<T> source)
             where T : unmanaged
         {
@@ -137,7 +130,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             var data = MemoryMarshal.AsBytes(source);
             var owner = device.ValidateUpload(view, data);
             IsFaulted = true;
-            device.UploadCore(commands, owner.Buffer, view.First, data);
+            device.EncodeUpload(commands, owner.Buffer, view.First, data);
             IsFaulted = false;
         }
 
@@ -149,33 +142,66 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             if (source.Length != target.Length || source.Id == target.Id)
                 throw new ArgumentException("Copy needs distinct buffers and equal byte counts.");
             IsFaulted = true;
-            device.CopyCore(commands, from.Buffer, to.Buffer, source.Length, source.First, target.First, to.Desc.Usage);
+            device.EncodeCopy(
+                commands,
+                from.Buffer,
+                to.Buffer,
+                byteCount: source.Length,
+                sourceByteOffset: source.First,
+                destinationByteOffset: target.First,
+                destinationUsage: to.Desc.Usage);
             if (to.Desc.Usage.HasFlag(BufferUsage.Readback)) (_readbacks ??= []).Add(to);
             IsFaulted = false;
         }
 
-        private sealed class CheckedCompute(Batch batch, IBindingValidation expected) : IComputeBatch
+        private readonly ref struct Recording
         {
-            public void Compute<TJob>(in TJob job) where TJob : struct, IComputeJob
-                => batch.Compute(in job, expected);
+            private readonly Batch _batch;
+
+            public Recording(Batch batch)
+            {
+                batch.CheckOpen();
+                batch._recording = true;
+                _batch = batch;
+            }
+
+            public void Dispose()
+            {
+                _batch.JobHasCommands = false;
+                _batch._recording = false;
+            }
         }
 
-        private sealed class CheckedRender(Batch batch, IBindingValidation expected) : IRenderBatch
+        public void Dispatch<TArgs>(
+            IComputePipeline<TArgs> pipeline,
+            TArgs args,
+            Grid groups,
+            IBindingValidation? expected = null)
+            where TArgs : struct, IBindings<BufferId, TextureId>
         {
-            public void Render<TJob>(in RenderTarget target, in TJob job) where TJob : struct, IRenderJob
-                => batch.Render(in target, in job, expected);
+            using var recording = new Recording(this);
+            var encoder = new Encoder(device, this, commands, expected);
+            encoder.Dispatch(pipeline, in args, groups);
         }
 
-        public void Compute<TJob>(in TJob job) where TJob : struct, IComputeJob
-            => Compute(in job, null);
+        public void DispatchIndirect<TArgs>(
+            IComputePipeline<TArgs> pipeline,
+            TArgs args,
+            Slice<BufferId, uint> groups,
+            IBindingValidation? expected = null)
+            where TArgs : struct, IBindings<BufferId, TextureId>
+        {
+            using var recording = new Recording(this);
+            var encoder = new Encoder(device, this, commands, expected);
+            encoder.DispatchIndirect(pipeline, in args, groups);
+        }
 
-        private void Compute<TJob>(in TJob job, IBindingValidation? expected)
+        public void Compute<TJob>(TJob job, IBindingValidation? expected = null)
             where TJob : struct, IComputeJob
         {
-            CheckOpen();
-            _recording = true;
+            using var recording = new Recording(this);
             try {
-                var encoder = new Encoder(this, device, commands, default, expected);
+                var encoder = new Encoder(device, this, commands, expected);
                 job.Record(ref encoder);
             }
             // A job that already emitted commands cannot be rolled back.
@@ -183,50 +209,48 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 IsFaulted = true;
                 throw;
             }
-            finally {
-                JobHasCommands = false;
-                _recording = false;
-            }
         }
 
-        public void Render<TJob>(in RenderTarget target, in TJob job) where TJob : struct, IRenderJob
-            => Render(in target, in job, null);
-
-        private void Render<TJob>(in RenderTarget target, in TJob job, IBindingValidation? expected)
+        public void Render<TJob>(
+            in RenderTarget target,
+            in TJob job,
+            IBindingValidation? expected = null)
             where TJob : struct, IRenderJob
         {
-            CheckOpen();
-            var color = device.ValidateTarget(in target);
-            _recording = true;
+            using var recording = new Recording(this);
+            var attachment = target;
+            var color = device.ValidateTarget(in attachment);
             try {
-                if (target.Load == LoadOp.Load && Discarded(color)?.Contains(target.Color.Range) == true)
+                if (attachment.Load == LoadOp.Load && Discarded(color)?.Contains(attachment.Color.Range) == true)
                     throw new InvalidOperationException("Cannot load a discarded attachment.");
-                Attach(color.Chain, target);
-                var encoder = new Encoder(this, device, commands, target, expected, color);
+                Attach(color.Chain, attachment);
+                var encoder = new Encoder(
+                    device,
+                    this,
+                    commands,
+                    expected,
+                    attachment,
+                    color);
                 job.Record(ref encoder);
                 if (IsFaulted) return;
 
                 // Native passes may split between draws. Discard only after the last one.
-                if (!JobHasCommands || target.Store == StoreOp.Discard) {
-                    if (!JobHasCommands) expected?.Complete(s_EmptyLayout, target, 0);
-                    var final = JobHasCommands ? target with { Load = LoadOp.Load } : target;
-                    device.PrepareCore(commands);
+                if (!JobHasCommands || attachment.Store == StoreOp.Discard) {
+                    if (!JobHasCommands) expected?.Complete(s_EmptyLayout, attachment, 0);
+                    var final = JobHasCommands ? attachment with { Load = LoadOp.Load } : attachment;
+                    device.PreparePass(commands);
                     try {
-                        Keep(device.RenderEmptyCore(commands, final));
+                        Keep(device.EncodeEmptyPass(commands, final));
                     }
                     finally {
-                        device.FinishPassCore(commands);
+                        device.EndPass(commands);
                     }
                 }
-                RecordStore(color, target);
+                RecordStore(color, attachment);
             }
             catch {
                 IsFaulted = true;
                 throw;
-            }
-            finally {
-                JobHasCommands = false;
-                _recording = false;
             }
         }
 
@@ -241,8 +265,8 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 if (_chain != null && !_stored)
                     throw new InvalidOperationException("Store the final color attachment before presentation.");
                 var ticket = device.NextTicket();
-                _chain?.BeforeSubmitCore(commands);
-                device.SubmitCore(commands);
+                _chain?.PrepareForPresent(commands);
+                device.SubmitCommands(commands);
                 _submitted = true;
                 try {
                     if (_discarded != null) {
@@ -275,7 +299,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         private void Close()
         {
             try {
-                device.EndCore(commands);
+                device.CloseCommands(commands);
             }
             finally {
                 device._state = StreamState.Idle;

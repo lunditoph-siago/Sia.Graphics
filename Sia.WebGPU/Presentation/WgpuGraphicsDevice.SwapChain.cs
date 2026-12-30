@@ -14,7 +14,10 @@ public sealed partial class WgpuGraphicsDevice
         private PixelSize _configured;
         private bool _refresh;
 
-        protected override FrameStatus AcquireCore(PixelSize size, out WgpuHandle<WGPUTexture> texture, out PixelSize actual)
+        protected override FrameStatus AcquireTexture(
+            PixelSize size,
+            out WgpuHandle<WGPUTexture> texture,
+            out PixelSize actual)
         {
             texture = default;
             var graphics = (WgpuGraphicsDevice)Device;
@@ -76,7 +79,7 @@ public sealed partial class WgpuGraphicsDevice
             _refresh = false;
         }
 
-        protected override FrameStatus PresentCore()
+        protected override FrameStatus PresentImage()
         {
             if (Wgpu.PresentSurface(_surface.Handle) == WGPUStatus.Success) {
                 _frames[_nextFrame] = LastSubmission;
@@ -87,7 +90,7 @@ public sealed partial class WgpuGraphicsDevice
             throw new WgpuException("WebGPU surface presentation failed.");
         }
 
-        protected override void ReleaseCore(FrameDisposition disposition)
+        protected override void ReleaseAcquiredTexture(FrameDisposition disposition)
         {
             Wgpu.Release(ref _image);
             if (disposition != FrameDisposition.Presented) Unconfigure();
@@ -100,14 +103,14 @@ public sealed partial class WgpuGraphicsDevice
             _configured = default;
         }
 
-        protected override ValueTask DisposeCoreAsync()
+        protected override ValueTask ReleaseSwapChainAsync()
         {
             Unconfigure();
             if (!OperatingSystem.IsWindows() || Device.IsLost) return ValueTask.CompletedTask;
             // Dawn defers DXGI releases past the render ticket. Advance the queue before reusing this HWND.
             var graphics = (WgpuGraphicsDevice)Device;
             Wgpu.Submit(graphics._queue, []);
-            return new(graphics.WaitCoreAsync(graphics.CompletionCore(), default));
+            return new(graphics.WaitForSubmissionAsync(graphics.CaptureQueueCompletion(), default));
         }
     }
 }

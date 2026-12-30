@@ -17,18 +17,21 @@ public enum StoreOp
 public readonly record struct RenderTarget(
     TextureView<TextureId> Color,
     LoadOp Load,
-    StoreOp Store,
-    Vector4 ClearColor);
+    StoreOp Store = StoreOp.Store,
+    Vector4 ClearColor = default);
 
 public readonly record struct DrawRange(
     uint VertexCount,
-    uint InstanceCount,
-    uint FirstVertex,
-    uint FirstInstance);
+    uint InstanceCount = 1,
+    uint FirstVertex = 0,
+    uint FirstInstance = 0);
 
 public interface IRenderBatch
 {
-    public void Render<TJob>(in RenderTarget target, in TJob job)
+    public void Render<TJob>(
+        in RenderTarget target,
+        in TJob job,
+        IBindingValidation? expected = null)
         where TJob : struct, IRenderJob;
 }
 
@@ -40,6 +43,6 @@ public interface IRenderJob
 
 public interface IRenderCommands
 {
-    public void Draw<TArgs>(RenderPipeline<TArgs> pipeline, in TArgs args, DrawRange draw)
+    public void Draw<TArgs>(IRenderPipeline<TArgs> pipeline, in TArgs args, DrawRange draw)
         where TArgs : struct, IBindings<BufferId, TextureId>;
 }

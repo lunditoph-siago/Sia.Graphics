@@ -1,11 +1,16 @@
 namespace Sia.Graphics;
 
-public abstract class SwapChain : ISwapChain
+public abstract class SwapChain(
+    Surface surface,
+    Format format,
+    PresentMode mode,
+    TextureUsage usage,
+    int imageSlot)
+    : ISwapChain
 {
     private enum Lifetime { Open, Closed, Retry }
 
-    private readonly Surface _surface;
-    private TextureId _image;
+    private TextureId _image = new(surface.Device.Id, imageSlot, 0);
     private bool _active;
     private Lifetime _lifetime;
 
@@ -16,32 +21,26 @@ public abstract class SwapChain : ISwapChain
         Presented
     }
 
-    protected SwapChain(Surface surface, Format format, PresentMode mode, TextureUsage usage, int imageSlot)
-    {
-        _surface = surface;
-        Format = format;
-        PresentMode = mode;
-        Usage = usage;
-        _image = new(surface.Device.Id, imageSlot, 0);
-    }
-
-    public IGraphicsDevice Device => _surface.Device;
-    public Format Format { get; }
-    public PresentMode PresentMode { get; }
-    public TextureUsage Usage { get; }
+    public IGraphicsDevice Device => surface.Device;
+    public Format Format { get; } = format;
+    public PresentMode PresentMode { get; } = mode;
+    public TextureUsage Usage { get; } = usage;
     protected internal bool Submitted { get; private set; }
     protected Ticket? LastSubmission { get; private set; }
 
-    protected abstract FrameStatus AcquireImage(PixelSize size, TextureId id, out PixelSize actual);
-    protected abstract FrameStatus PresentCore();
+    protected abstract FrameStatus AcquireImage(
+        PixelSize size,
+        TextureId id,
+        out PixelSize actual);
+    protected abstract FrameStatus PresentImage();
     protected abstract void ReleaseImage(FrameDisposition disposition);
-    protected abstract ValueTask DisposeCoreAsync();
+    protected abstract ValueTask ReleaseSwapChainAsync();
 
     public FrameStatus Acquire(PixelSize size, out SurfaceFrame frame)
     {
         frame = default;
         ObjectDisposedException.ThrowIf(_lifetime != Lifetime.Open, this);
-        _surface.CheckIdle();
+        surface.CheckIdle();
         if (_active)
             throw new InvalidOperationException("Finish the previous frame before acquiring another.");
         if (Device.IsLost) return FrameStatus.DeviceLost;
@@ -84,14 +83,14 @@ public abstract class SwapChain : ISwapChain
     internal FrameStatus Present(TextureId id, Ticket rendered)
     {
         Require(id);
-        _surface.CheckIdle();
+        surface.CheckIdle();
         if (!Submitted || rendered != LastSubmission)
             throw new ArgumentException("Expected the submission that rendered this frame.", nameof(rendered));
 
         var disposition = FrameDisposition.Submitted;
         try {
             if (Device.IsLost) return FrameStatus.DeviceLost;
-            var status = PresentCore();
+            var status = PresentImage();
             if (status == FrameStatus.Success) disposition = FrameDisposition.Presented;
             return status;
         }
@@ -105,7 +104,7 @@ public abstract class SwapChain : ISwapChain
     internal void Discard(TextureId id)
     {
         if (!_active || id != _image) return;
-        _surface.CheckIdle();
+        surface.CheckIdle();
         Release(DiscardDisposition);
     }
 
@@ -121,7 +120,7 @@ public abstract class SwapChain : ISwapChain
     public async ValueTask DisposeAsync()
     {
         if (_lifetime == Lifetime.Closed) return;
-        _surface.CheckIdle();
+        surface.CheckIdle();
         _lifetime = Lifetime.Closed;
         try {
             try {
@@ -129,19 +128,19 @@ public abstract class SwapChain : ISwapChain
             }
             finally {
                 if (LastSubmission is { } ticket)
-                    await Device.Queue.WaitAsync(ticket);
+                    await Device.WaitAsync(ticket);
             }
         }
         finally {
             try {
-                await DisposeCoreAsync();
+                await ReleaseSwapChainAsync();
             }
             catch {
                 // Keep the surface attached until the backend can retire its handles.
                 _lifetime = Lifetime.Retry;
                 throw;
             }
-            _surface.Detach(this);
+            surface.Detach(this);
         }
     }
 }

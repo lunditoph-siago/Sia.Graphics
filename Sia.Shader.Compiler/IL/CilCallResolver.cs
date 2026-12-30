@@ -14,19 +14,19 @@ public sealed class CilCallResolver(MetadataReader reader, IntrinsicCatalog intr
             return cached;
         }
 
-        var resolved = ResolveCore(token);
+        var resolved = DecodeCall(token);
         _cache[token] = resolved;
         return resolved;
     }
 
-    internal ResolvedCall Resolve(int token, GenericContext? context) =>
-        context is null ? Resolve(token) : ResolveCore(token, context);
+    internal ResolvedCall Resolve(int token, GenericContext? context)
+        => context is null ? Resolve(token) : DecodeCall(token, context);
 
     internal bool IsValueConstructor(ResolvedCall call) =>
         call.Name == ".ctor" && call.IsInstance && call.ReturnsVoid &&
         ValueTypes.TryStruct(reader, call.Owner, out _);
 
-    private ResolvedCall ResolveCore(int token, GenericContext? caller = null)
+    private ResolvedCall DecodeCall(int token, GenericContext? caller = null)
     {
         var handle = MetadataTokens.EntityHandle(token);
         var provider = new KernelTypeProvider();

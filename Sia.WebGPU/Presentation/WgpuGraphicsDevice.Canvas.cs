@@ -127,17 +127,20 @@ public sealed partial class WgpuGraphicsDevice
 
     private sealed class ReadbackSurface(WgpuGraphicsDevice device, CanvasBinding canvas) : Surface(device)
     {
-        protected override SurfaceCapabilities QueryCapabilitiesCore()
+        protected override SurfaceCapabilities QueryCapabilities()
         {
             var max = ((WgpuGraphicsDevice)Device)._limits.MaxTextureDimension2D;
             return new(new[] { Format.Rgba8Unorm }, new[] { PresentMode.Fifo }, TextureUsage.Attachment,
                 new(1, 1), new(max, max));
         }
 
-        protected override SwapChainBase CreateSwapChainCore(Format format, PresentMode mode, TextureUsage usage)
+        protected override SwapChainBase OpenSwapChain(
+            Format format,
+            PresentMode mode,
+            TextureUsage usage)
             => new ReadbackSwapChain(this, canvas, format, mode, usage);
 
-        protected override void DisposeCore() => canvas.Dispose();
+        protected override void ReleaseSurface() => canvas.Dispose();
     }
 
     private sealed class ReadbackSwapChain(ReadbackSurface surface, CanvasBinding canvas,
@@ -148,7 +151,10 @@ public sealed partial class WgpuGraphicsDevice
         private PixelSize _size;
         private uint _stride;
 
-        protected override FrameStatus AcquireCore(PixelSize size, out WgpuHandle<WGPUTexture> texture, out PixelSize actual)
+        protected override FrameStatus AcquireTexture(
+            PixelSize size,
+            out WgpuHandle<WGPUTexture> texture,
+            out PixelSize actual)
         {
             canvas.CheckError();
             var graphics = (WgpuGraphicsDevice)Device;
@@ -168,11 +174,11 @@ public sealed partial class WgpuGraphicsDevice
             if (bytes > graphics._limits.MaxBufferSize || bytes > int.MaxValue)
                 throw new InvalidOperationException("Canvas exceeds the GPU readback buffer limit.");
 
-            var texture = graphics.CreateTextureCore(new(size.Width, size.Height, 1, 1, Format,
+            var texture = graphics.CreateNativeTexture(new(size.Width, size.Height, 1, 1, Format,
                 TextureUsage.Attachment | TextureUsage.CopySrc));
             WgpuHandle<WGPUBuffer> buffer;
             try {
-                buffer = graphics.CreateBufferCore(new(bytes, BufferUsage.CopyDst | BufferUsage.Readback));
+                buffer = graphics.CreateNativeBuffer(new(bytes, BufferUsage.CopyDst | BufferUsage.Readback));
             }
             catch {
                 Wgpu.Release(ref texture);
@@ -185,7 +191,7 @@ public sealed partial class WgpuGraphicsDevice
             _stride = stride;
         }
 
-        protected override FrameStatus PresentCore()
+        protected override FrameStatus PresentImage()
         {
             var graphics = (WgpuGraphicsDevice)Device;
             var encoder = Wgpu.CreateCommandEncoder(graphics._device);
@@ -203,7 +209,7 @@ public sealed partial class WgpuGraphicsDevice
             return FrameStatus.Success;
         }
 
-        protected override void ReleaseCore(FrameDisposition disposition) { }
+        protected override void ReleaseAcquiredTexture(FrameDisposition disposition) { }
 
         private void ReleaseResources()
         {
@@ -211,7 +217,7 @@ public sealed partial class WgpuGraphicsDevice
             Wgpu.Release(ref _texture);
         }
 
-        protected override async ValueTask DisposeCoreAsync()
+        protected override async ValueTask ReleaseSwapChainAsync()
         {
             try {
                 // Only mapping borrows the GPU buffer. Presentation can stall after the host stops pumping messages.

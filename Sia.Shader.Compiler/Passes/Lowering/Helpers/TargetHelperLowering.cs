@@ -9,8 +9,6 @@ namespace Sia.Shader.Compiler.Translation.Legalization;
 
 public static class TargetHelperLowering
 {
-    public static CanonicalModule Run(CanonicalModule canonical) => Run(canonical, taskDispatch: false);
-
     public static CanonicalModule Run(CanonicalModule canonical, bool taskDispatch = false,
         IReadOnlySet<string>? additionalHelpers = null)
     {

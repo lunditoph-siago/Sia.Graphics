@@ -54,16 +54,16 @@ public sealed class RenderGraphBuilder
         };
     }
 
-    public RenderGraphPassBuilder AddPass(string name) =>
-        AddPass(name, RenderGraphPassKind.Render);
-
     public RenderGraphPassBuilder AddComputePass(string name) =>
         AddPass(name, RenderGraphPassKind.Compute);
 
-    private RenderGraphPassBuilder AddPass(string name, RenderGraphPassKind kind)
+    public RenderGraphPassBuilder AddPass(
+        string name,
+        RenderGraphPassKind kind = RenderGraphPassKind.Render)
     {
         EnsureMutable();
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (!Enum.IsDefined(kind)) throw new ArgumentOutOfRangeException(nameof(kind));
 
         var handle = new RenderGraphPassHandle(_graphId, _passes.Count);
         _passes.Add(new PassDraft(name, kind));
@@ -104,7 +104,7 @@ public sealed class RenderGraphBuilder
         RenderGraphBufferHandle buffer,
         RenderGraphAccess access,
         RenderGraphBufferUsage usage,
-        RenderGraphBufferRange range)
+        RenderGraphBufferRange range = default)
     {
         EnsureMutable();
         ValidatePass(pass, nameof(pass));
@@ -140,8 +140,8 @@ public sealed class RenderGraphBuilder
         RenderGraphTextureHandle texture,
         RenderGraphAccess access,
         RenderGraphTextureUsage usage,
-        RenderGraphTextureSubresourceRange subresources,
-        StoreOp store)
+        RenderGraphTextureSubresourceRange subresources = default,
+        StoreOp store = StoreOp.Store)
     {
         EnsureMutable();
         ValidatePass(pass, nameof(pass));
@@ -241,8 +241,8 @@ public sealed class RenderGraphBuilder
 
     private static RenderGraphAccess Merge(
         RenderGraphAccess first,
-        RenderGraphAccess second) =>
-        first == second ? first : RenderGraphAccess.ReadWrite;
+        RenderGraphAccess second)
+        => first == second ? first : RenderGraphAccess.ReadWrite;
 
     private void ValidatePass(RenderGraphPassHandle pass, string parameterName)
     {

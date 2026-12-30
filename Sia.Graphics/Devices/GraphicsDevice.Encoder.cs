@@ -4,17 +4,32 @@ namespace Sia.Graphics;
 
 public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 {
-    private readonly ref struct Encoder(Batch batch, GraphicsDevice<TBuffer, TCommands, TTexture> device,
-        TCommands commands, RenderTarget target, IBindingValidation? expected, TextureOwner? color = null) : IComputeCommands, IRenderCommands
+    private readonly ref struct Encoder(
+        GraphicsDevice<TBuffer, TCommands, TTexture> device,
+        Batch batch,
+        TCommands commands,
+        IBindingValidation? expected,
+        RenderTarget target = default,
+        TextureOwner? color = null)
+        : IComputeCommands, IRenderCommands
     {
-        private BoundResource[] Prepare<T, TArgs>(PipelineOwner<T> entry, in TArgs args, RenderTarget? attachment,
+        private BoundResource[] Prepare<TArgs>(
+            Pipeline entry,
+            in TArgs args,
+            RenderTarget? attachment = null,
             BufferId indirect = default)
-            where T : struct
             where TArgs : struct, IBindings<BufferId, TextureId>
         {
             var map = entry.Bindings;
             var values = entry.Resources;
-            device.ValidateBindings(entry.Layout, in args, expected, attachment, values, batch, indirect);
+            device.ValidateBindings(
+                batch,
+                entry.Layout,
+                in args,
+                expected,
+                attachment,
+                indirect,
+                values);
             for (var i = 0; i < values.Length; i++) {
                 if (values[i].Info.Kind != BindingKind.StorageBuffer) continue;
                 if (values[i].Buffer.Length < map.Span[i].MinimumSize ||
@@ -24,11 +39,17 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             return values;
         }
 
-        public void Dispatch<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Grid groups)
+        public void Dispatch<TArgs>(
+            IComputePipeline<TArgs> pipeline,
+            in TArgs args,
+            Grid groups)
             where TArgs : struct, IBindings<BufferId, TextureId>
-            => RecordDispatch(pipeline, in args, groups, null, 0);
+            => RecordDispatch(pipeline, in args, groups);
 
-        public void DispatchIndirect<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Slice<BufferId, uint> groups)
+        public void DispatchIndirect<TArgs>(
+            IComputePipeline<TArgs> pipeline,
+            in TArgs args,
+            Slice<BufferId, uint> groups)
             where TArgs : struct, IBindings<BufferId, TextureId>
         {
             if (groups.Length != 3)
@@ -38,13 +59,15 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             RecordDispatch(pipeline, in args, default, indirect, bytes.First);
         }
 
-        private void RecordDispatch<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Grid groups,
-            BufferOwner? indirect, ulong byteOffset)
+        private void RecordDispatch<TArgs>(
+            IComputePipeline<TArgs> pipeline,
+            in TArgs args,
+            Grid groups,
+            BufferOwner? indirect = null,
+            ulong byteOffset = 0)
             where TArgs : struct, IBindings<BufferId, TextureId>
         {
-            if (!device._pipelines.TryGetValue(pipeline.Id.Slot, out var owner)
-                || owner is not PipelineOwner<ComputePipeline<TArgs>> entry
-                || entry.Pipeline != pipeline)
+            if (pipeline is not ComputeEntry<TArgs> entry || !ReferenceEquals(entry.Device, device))
                 throw new ArgumentException("Unknown compute pipeline.", nameof(pipeline));
             if (indirect == null) {
                 var limits = device.Limits;
@@ -52,36 +75,35 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                     throw new ArgumentOutOfRangeException(nameof(groups));
                 if (groups.X == 0 || groups.Y == 0 || groups.Z == 0) return;
             }
-            var resources = Prepare(entry, in args, null, indirect?.Id ?? default);
+            var resources = Prepare(entry, in args, indirect: indirect?.Id ?? default);
             if (batch.IsFaulted) throw new InvalidOperationException("The batch already failed.");
             // The job can catch a binder exception after recording has started.
             batch.JobHasCommands = true;
             batch.IsFaulted = true;
-            device.PrepareCore(commands);
+            device.PreparePass(commands);
             try {
                 if (entry.Native is { } native) batch.Keep(native.Bind(commands, resources, null));
-                else ((ComputeBinding<TCommands, TArgs>)entry.Bind!)(commands, in args);
+                else entry.Bind!(commands, in args);
                 try {
-                    if (indirect == null) device.DispatchCore(commands, groups);
-                    else device.DispatchIndirectCore(commands, indirect.Buffer, byteOffset);
+                    if (indirect == null) device.EncodeDispatch(commands, groups);
+                    else device.EncodeDispatchIndirect(commands, indirect.Buffer, byteOffset);
                 }
                 finally {
                     entry.Native?.End(commands);
-                    (entry.End as ComputeBinding<TCommands, TArgs>)?.Invoke(commands, in args);
+                    entry.End?.Invoke(commands, in args);
                 }
             }
             finally {
-                device.FinishPassCore(commands);
+                device.EndPass(commands);
             }
             batch.IsFaulted = false;
         }
 
-        public void Draw<TArgs>(RenderPipeline<TArgs> pipeline, in TArgs args, DrawRange draw)
+        public void Draw<TArgs>(IRenderPipeline<TArgs> pipeline, in TArgs args, DrawRange draw)
             where TArgs : struct, IBindings<BufferId, TextureId>
         {
-            if (!device._pipelines.TryGetValue(pipeline.Id.Slot, out var owner)
-                || owner is not PipelineOwner<RenderPipeline<TArgs>> entry
-                || entry.Pipeline != pipeline || color == null || color.Desc.Format != pipeline.Color)
+            if (pipeline is not RenderEntry<TArgs> entry || !ReferenceEquals(entry.Device, device)
+                || color == null || color.Desc.Format != entry.Color)
                 throw new ArgumentException("Unknown or incompatible render pipeline.", nameof(pipeline));
             var resources = Prepare(entry, in args, target);
             if (batch.IsFaulted) throw new InvalidOperationException("The batch already failed.");
@@ -89,20 +111,20 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             batch.IsFaulted = true;
             var attachment = target with { Load = batch.JobHasCommands ? LoadOp.Load : target.Load, Store = StoreOp.Store };
             batch.JobHasCommands = true;
-            device.PrepareCore(commands);
+            device.PreparePass(commands);
             try {
                 if (entry.Native is { } native) batch.Keep(native.Bind(commands, resources, attachment));
-                else ((RenderBinding<TCommands, TArgs>)entry.Bind!)(commands, in attachment, in args);
+                else entry.Bind!(commands, in attachment, in args);
                 try {
-                    device.DrawCore(commands, draw);
+                    device.EncodeDraw(commands, draw);
                 }
                 finally {
                     entry.Native?.End(commands);
-                    (entry.End as RenderBinding<TCommands, TArgs>)?.Invoke(commands, in attachment, in args);
+                    entry.End?.Invoke(commands, in attachment, in args);
                 }
             }
             finally {
-                device.FinishPassCore(commands);
+                device.EndPass(commands);
             }
             batch.IsFaulted = false;
         }

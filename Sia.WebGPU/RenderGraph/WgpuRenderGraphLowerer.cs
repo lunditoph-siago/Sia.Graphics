@@ -4,10 +4,9 @@ namespace Sia.WebGPU;
 
 public static class WgpuRenderGraphLowerer
 {
-    public static WgpuRenderGraphPlan Lower(CompiledRenderGraph graph) =>
-        Lower(graph, readbackExports: false);
-
-    public static WgpuRenderGraphPlan Lower(CompiledRenderGraph graph, bool readbackExports)
+    public static WgpuRenderGraphPlan Lower(
+        CompiledRenderGraph graph,
+        bool readbackExports = false)
     {
         ArgumentNullException.ThrowIfNull(graph);
 

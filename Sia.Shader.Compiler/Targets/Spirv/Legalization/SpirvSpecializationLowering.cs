@@ -76,10 +76,13 @@ internal sealed class SpirvSpecializationLowering(Module module)
     }
     public SpirvSpecializationValue Lower(Expression expression)
     {
-        if (!Expressions.TryGetValue(expression, out var value)) Expressions.Add(expression, value = LowerCore(expression));
+        if (Expressions.TryGetValue(expression, out var value)) return value;
+        value = LowerExpression(expression);
+        Expressions.Add(expression, value);
         return value;
     }
-    private SpirvSpecializationValue LowerCore(Expression expression)
+
+    private SpirvSpecializationValue LowerExpression(Expression expression)
     {
         if (ConstantEvaluator.TryEvaluateRuntime(expression, out var value)) return Constant(value);
         switch (expression) {

@@ -104,7 +104,8 @@ public readonly struct WgpuRenderGraphPassContext
     }
 
     private static WGPUTextureViewDescriptor CreateViewDescriptor(
-        in WgpuRenderGraphTexturePlan plan, RenderGraphTextureSubresourceRange range)
+        in WgpuRenderGraphTexturePlan plan,
+        RenderGraphTextureSubresourceRange range)
     {
         var dimension = plan.Resource.Descriptor.Dimension;
         var aspect = range.Aspect;
@@ -132,29 +133,17 @@ public readonly struct WgpuRenderGraphPassContext
     }
 
     public WgpuHandle<WGPURenderPassEncoder> GetOrBeginRenderPass(
-        WgpuRenderGraphColorAttachment colorAttachment) =>
-        GetOrBeginRenderPass(colorAttachment, depthStencilAttachment: null);
-
-    public unsafe WgpuHandle<WGPURenderPassEncoder> GetOrBeginRenderPass(
         WgpuRenderGraphColorAttachment colorAttachment,
-        WgpuRenderGraphDepthStencilAttachment? depthStencilAttachment)
-    {
-        Span<WgpuRenderGraphColorAttachment> single = stackalloc WgpuRenderGraphColorAttachment[1];
-        single[0] = colorAttachment;
-        return GetOrBeginRenderPass(single, depthStencilAttachment);
-    }
+        WgpuRenderGraphDepthStencilAttachment? depthStencilAttachment = null)
+        => GetOrBeginRenderPass([colorAttachment], depthStencilAttachment);
 
     public WgpuHandle<WGPURenderPassEncoder> GetOrBeginRenderPass(
-        WgpuRenderGraphDepthStencilAttachment depthStencilAttachment) =>
-        GetOrBeginRenderPass(ReadOnlySpan<WgpuRenderGraphColorAttachment>.Empty, depthStencilAttachment);
-
-    public WgpuHandle<WGPURenderPassEncoder> GetOrBeginRenderPass(
-        ReadOnlySpan<WgpuRenderGraphColorAttachment> colorAttachments) =>
-        GetOrBeginRenderPass(colorAttachments, depthStencilAttachment: null);
+        WgpuRenderGraphDepthStencilAttachment depthStencilAttachment)
+        => GetOrBeginRenderPass([], depthStencilAttachment);
 
     public unsafe WgpuHandle<WGPURenderPassEncoder> GetOrBeginRenderPass(
         ReadOnlySpan<WgpuRenderGraphColorAttachment> colorAttachments,
-        WgpuRenderGraphDepthStencilAttachment? depthStencilAttachment)
+        WgpuRenderGraphDepthStencilAttachment? depthStencilAttachment = null)
     {
         if (Pass.Kind != RenderGraphPassKind.Render) {
             throw new InvalidOperationException($"Pass '{Pass.Name}' was not declared as a render pass.");
@@ -172,9 +161,15 @@ public readonly struct WgpuRenderGraphPassContext
                 : new WGPURenderPassColorAttachment[colorAttachments.Length];
         for (var index = 0; index < colorAttachments.Length; index++) {
             var attachment = colorAttachments[index];
-            ValidateRenderAttachment(attachment.Texture, attachment.Subresources, attachment.LoadOp, attachment.StoreOp);
+            ValidateRenderAttachment(
+                attachment.Texture,
+                attachment.Subresources,
+                attachment.LoadOp,
+                attachment.StoreOp);
             var view = GetTextureView(
-                attachment.Texture, attachment.Subresources, attachment.Cacheable);
+                attachment.Texture,
+                attachment.Subresources,
+                attachment.Cacheable);
             lowered[index] = WGPURenderPassColorAttachment.Default;
             lowered[index].View = (WGPUTextureView*)view.DangerousGetHandle();
             lowered[index].LoadOp = attachment.LoadOp;
@@ -190,13 +185,23 @@ public readonly struct WgpuRenderGraphPassContext
             if (!depth && !stencil)
                 throw new ArgumentException("Expected a depth or stencil attachment.", nameof(depthStencilAttachment));
             if (depth)
-                ValidateRenderAttachment(depthStencil.Texture, range with { Aspect = RenderGraphTextureAspect.DepthOnly },
-                    depthStencil.DepthLoadOp, depthStencil.DepthStoreOp, depthStencil.DepthReadOnly);
+                ValidateRenderAttachment(
+                    depthStencil.Texture,
+                    range with { Aspect = RenderGraphTextureAspect.DepthOnly },
+                    depthStencil.DepthLoadOp,
+                    depthStencil.DepthStoreOp,
+                    depthStencil.DepthReadOnly);
             if (stencil)
-                ValidateRenderAttachment(depthStencil.Texture, range with { Aspect = RenderGraphTextureAspect.StencilOnly },
-                    depthStencil.StencilLoadOp, depthStencil.StencilStoreOp, depthStencil.StencilReadOnly);
+                ValidateRenderAttachment(
+                    depthStencil.Texture,
+                    range with { Aspect = RenderGraphTextureAspect.StencilOnly },
+                    depthStencil.StencilLoadOp,
+                    depthStencil.StencilStoreOp,
+                    depthStencil.StencilReadOnly);
             var view = GetTextureView(
-                depthStencil.Texture, depthStencil.Subresources, depthStencil.Cacheable);
+                depthStencil.Texture,
+                depthStencil.Subresources,
+                depthStencil.Cacheable);
             loweredDepthStencil.View = (WGPUTextureView*)view.DangerousGetHandle();
             loweredDepthStencil.DepthLoadOp = depthStencil.DepthLoadOp;
             loweredDepthStencil.DepthStoreOp = depthStencil.DepthStoreOp;
@@ -248,8 +253,12 @@ public readonly struct WgpuRenderGraphPassContext
         return computePass;
     }
 
-    private void ValidateRenderAttachment(RenderGraphTextureHandle texture, RenderGraphTextureSubresourceRange subresources,
-        WGPULoadOp load, WGPUStoreOp store, bool readOnly = false)
+    private void ValidateRenderAttachment(
+        RenderGraphTextureHandle texture,
+        RenderGraphTextureSubresourceRange subresources,
+        WGPULoadOp load,
+        WGPUStoreOp store,
+        bool readOnly = false)
     {
         var normalized = subresources.Normalize(Plan.Graph.GetTexture(texture).Descriptor);
         foreach (var access in Pass.Textures) {
@@ -264,7 +273,9 @@ public readonly struct WgpuRenderGraphPassContext
     }
 
     private static (bool Depth, bool Stencil) DepthStencilAspects(
-        RenderGraphTextureFormat format, RenderGraphTextureAspect aspect) => format switch {
+        RenderGraphTextureFormat format,
+        RenderGraphTextureAspect aspect)
+        => format switch {
             RenderGraphTextureFormat.Depth24PlusStencil8 or RenderGraphTextureFormat.Depth32FloatStencil8 =>
                 (aspect != RenderGraphTextureAspect.StencilOnly, aspect != RenderGraphTextureAspect.DepthOnly),
             RenderGraphTextureFormat.Depth16Unorm or RenderGraphTextureFormat.Depth24Plus or
@@ -273,7 +284,9 @@ public readonly struct WgpuRenderGraphPassContext
             _ => (false, false)
         };
 
-    private bool DeclaresView(RenderGraphTextureHandle texture, RenderGraphTextureSubresourceRange range,
+    private bool DeclaresView(
+        RenderGraphTextureHandle texture,
+        RenderGraphTextureSubresourceRange range,
         RenderGraphTextureFormat format)
     {
         if (DeclaresSubresources(texture, range)) return true;

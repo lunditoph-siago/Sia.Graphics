@@ -54,12 +54,15 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
     }
 
     public Ticket Execute(ReadOnlySpan<Ticket> waits = default)
-        => ExecuteCore(null, default, waits);
+        => SubmitGraph(null, default, waits);
 
     public Ticket Execute(RenderGraphTextureKey key, scoped in SurfaceFrame frame, ReadOnlySpan<Ticket> waits = default)
-        => ExecuteCore(key, in frame, waits);
+        => SubmitGraph(key, in frame, waits);
 
-    private Ticket ExecuteCore(RenderGraphTextureKey? key, scoped in SurfaceFrame frame, ReadOnlySpan<Ticket> waits)
+    private Ticket SubmitGraph(
+        RenderGraphTextureKey? key,
+        scoped in SurfaceFrame frame,
+        ReadOnlySpan<Ticket> waits)
     {
         CheckMutable();
         var device = Device;
@@ -87,7 +90,7 @@ public sealed partial class RenderGraphRegistry : RenderGraphDeclarations
             // A new borrowed image can arrive on every execution of a cached graph.
             if (handle.IsValid && _textureImports?.Contains(_boundTextures[handle].Id) == true)
                 throw new InvalidOperationException($"Surface '{key}' conflicts with another texture import.");
-            using var batch = device.Queue.Begin();
+            using var batch = device.Begin();
             LastSubmission = null;
             // A cached allocation carries no initialization across executions.
             foreach (var buffer in _boundBuffers.Values) buffer.Initialized?.Clear();

@@ -9,7 +9,7 @@ internal sealed class WgslTargetValidator : ShaderTargetValidator
 {
     public static readonly WgslTargetValidator Instance = new();
 
-    protected override void ValidateTarget(ShaderTarget target, Module module)
+    protected override void ValidateTarget(Module module, ShaderTarget target)
     {
         target.ValidateForWgsl();
         foreach (var function in module.Functions) {
@@ -20,12 +20,14 @@ internal sealed class WgslTargetValidator : ShaderTargetValidator
             throw new ShaderException(DiagnosticStage.WgslWrite, "Target does not allow a requested WGSL enable.");
     }
 
-    protected override void ValidateInstruction(ShaderTarget target, ControlFlowInstruction instruction)
+    protected override void ValidateInstruction(
+        ControlFlowInstruction instruction,
+        ShaderTarget target)
     {
         if (instruction.Operation is ValueOperation.HelperInvocation) throw UnsupportedQuery(instruction.Span);
     }
 
-    protected override void ValidateExpression(ShaderTarget target, Expression expression)
+    protected override void ValidateExpression(Expression expression, ShaderTarget target)
     {
         if (expression is Expression.HelperInvocation) throw UnsupportedQuery(expression.Span);
     }

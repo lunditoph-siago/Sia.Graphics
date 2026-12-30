@@ -27,26 +27,40 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : ISu
         private readonly GraphicsDevice<TBuffer, TCommands, TTexture> _device;
         private readonly TextureOwner _image;
 
-        protected SwapChainBase(Surface surface, Format format, PresentMode mode, TextureUsage usage)
+        protected SwapChainBase(
+            Surface surface,
+            Format format,
+            PresentMode mode,
+            TextureUsage usage)
             : this((GraphicsDevice<TBuffer, TCommands, TTexture>)surface.Device, surface, format, mode, usage) { }
 
-        private SwapChainBase(GraphicsDevice<TBuffer, TCommands, TTexture> device, Surface surface,
-            Format format, PresentMode mode, TextureUsage usage)
+        private SwapChainBase(
+            GraphicsDevice<TBuffer, TCommands, TTexture> device,
+            Surface surface,
+            Format format,
+            PresentMode mode,
+            TextureUsage usage)
             : base(surface, format, mode, usage, checked(++device._nextSlot))
         {
             _device = device;
-            _image = new(device, default, default, default!, this);
+            _image = new(device, this);
         }
 
-        protected abstract FrameStatus AcquireCore(PixelSize size, out TTexture texture, out PixelSize actual);
-        protected abstract void ReleaseCore(FrameDisposition disposition);
+        protected abstract FrameStatus AcquireTexture(
+            PixelSize size,
+            out TTexture texture,
+            out PixelSize actual);
+        protected abstract void ReleaseAcquiredTexture(FrameDisposition disposition);
 
-        protected internal virtual void BeginRenderCore(TCommands commands) { }
-        protected internal virtual void BeforeSubmitCore(TCommands commands) { }
+        protected internal virtual void PrepareForRender(TCommands commands) { }
+        protected internal virtual void PrepareForPresent(TCommands commands) { }
 
-        protected sealed override FrameStatus AcquireImage(PixelSize size, TextureId id, out PixelSize actual)
+        protected sealed override FrameStatus AcquireImage(
+            PixelSize size,
+            TextureId id,
+            out PixelSize actual)
         {
-            var status = AcquireCore(size, out var texture, out actual);
+            var status = AcquireTexture(size, out var texture, out actual);
             if (status != FrameStatus.Success) return status;
             try {
                 _image.Id = id;
@@ -57,7 +71,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : ISu
             }
             catch {
                 _image.Texture = default!;
-                ReleaseCore(FrameDisposition.Discarded);
+                ReleaseAcquiredTexture(FrameDisposition.Discarded);
                 throw;
             }
         }
@@ -66,7 +80,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture> : ISu
         {
             _device._textures.Remove(_image.Id.Slot);
             _image.Texture = default!;
-            ReleaseCore(disposition);
+            ReleaseAcquiredTexture(disposition);
         }
     }
 }

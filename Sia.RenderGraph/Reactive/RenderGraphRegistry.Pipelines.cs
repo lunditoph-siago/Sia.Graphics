@@ -33,18 +33,24 @@ public sealed partial class RenderGraphRegistry
         }
     }
 
-    internal ComputePipeline<TArgs> Acquire<TArgs>(long order, ComputeProgram<TArgs> program)
+    internal IComputePipeline<TArgs> Acquire<TArgs>(long order, ComputeProgram<TArgs> program)
         where TArgs : struct, IBindings<BufferId, TextureId>
         => Acquire(order, program, static (device, key) => device.CreateComputePipeline(key));
 
-    internal RenderPipeline<TArgs> Acquire<TArgs>(long order, RenderProgram<TArgs> program, RenderGraphTextureKey color)
+    internal IRenderPipeline<TArgs> Acquire<TArgs>(
+        long order,
+        RenderProgram<TArgs> program,
+        RenderGraphTextureKey color)
         where TArgs : struct, IBindings<BufferId, TextureId>
         => Acquire(order, (program, Texture(color).Desc.Format),
-            static (device, key) => device.CreateRenderPipeline(key.program, new(key.Format)));
+            static (device, key) => device.CreateRenderPipeline(key.program, key.Format));
 
-    private TPipeline Acquire<TKey, TPipeline>(long order, TKey key, Func<IGraphicsDevice, TKey, IPipelineOwner<TPipeline>> create)
+    private TPipeline Acquire<TKey, TPipeline>(
+        long order,
+        TKey key,
+        Func<IGraphicsDevice, TKey, TPipeline> create)
         where TKey : struct
-        where TPipeline : struct
+        where TPipeline : class, IDisposable
     {
         object identity = key;
         if (!_pipelines.TryGetValue(identity, out var pipeline)) {
@@ -60,7 +66,7 @@ public sealed partial class RenderGraphRegistry
         }
         _passPipelines.Add(order, pipeline);
         pipeline.Users++;
-        return ((IPipelineOwner<TPipeline>)pipeline.Owner).Pipeline;
+        return (TPipeline)pipeline.Owner;
     }
 
     internal void ReleasePipeline(long order)

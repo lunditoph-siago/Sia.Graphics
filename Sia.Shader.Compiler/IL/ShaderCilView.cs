@@ -2,16 +2,12 @@ using System.Reflection.Metadata;
 
 namespace Sia.Shader.Compiler.IL;
 
-public sealed class ShaderCilView
+public sealed class ShaderCilView(CilControlFlowGraph graph, CilCallResolver resolver)
 {
-    private readonly HashSet<int> _reachableBlockIds;
+    private readonly HashSet<int> _reachableBlockIds = ComputeReachableBlockIds(graph);
 
-    public ShaderCilView(CilControlFlowGraph graph, CilCallResolver resolver)
-    {
-        Graph = graph;
-        Resolver = resolver;
-        _reachableBlockIds = ComputeReachableBlockIds(graph);
-    }
+    public CilControlFlowGraph Graph { get; } = graph;
+    public CilCallResolver Resolver { get; } = resolver;
 
     public static ShaderCilView Decode(
         MetadataReader reader,
@@ -24,10 +20,6 @@ public sealed class ShaderCilView
         new CilStackAnalyzer(reader, method).Validate(view);
         return view;
     }
-
-    public CilControlFlowGraph Graph { get; }
-
-    public CilCallResolver Resolver { get; }
 
     public IEnumerable<CilBasicBlock> ReachableBlocks =>
         Graph.Blocks.Where(block => _reachableBlockIds.Contains(block.Id));

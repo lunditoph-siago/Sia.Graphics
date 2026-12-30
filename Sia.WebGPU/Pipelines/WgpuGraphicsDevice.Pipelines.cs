@@ -8,7 +8,7 @@ public sealed partial class WgpuGraphicsDevice
 {
     protected override ShaderTarget Target => ShaderTarget.Wgsl;
 
-    protected override NativePipeline CreateComputeCore(ShaderArtifact shader)
+    protected override NativePipeline CreateNativeComputePipeline(ShaderArtifact shader)
     {
         var size = shader.Entry.Workgroup!.Value;
         if (size.X > _limits.MaxComputeWorkgroupSizeX || size.Y > _limits.MaxComputeWorkgroupSizeY
@@ -18,7 +18,10 @@ public sealed partial class WgpuGraphicsDevice
         return new Pipeline(this, shader);
     }
 
-    protected override NativePipeline CreateRenderCore(ShaderArtifact vertex, ShaderArtifact fragment, Format color)
+    protected override NativePipeline CreateNativeRenderPipeline(
+        ShaderArtifact vertex,
+        ShaderArtifact fragment,
+        Format color)
         => new Pipeline(this, vertex, fragment, color);
 
     private sealed unsafe class Pipeline : NativePipeline

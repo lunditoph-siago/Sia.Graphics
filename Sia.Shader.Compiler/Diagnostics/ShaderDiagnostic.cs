@@ -7,12 +7,16 @@ public readonly record struct SourceSpan(int Start, int Length)
 
 public enum DiagnosticStage { SpirvParse, WgslParse, Validation, SpirvWrite, WgslWrite }
 
-public sealed record ShaderDiagnostic(DiagnosticStage Stage, string Message, SourceSpan Span = default);
+public sealed record ShaderDiagnostic(
+    DiagnosticStage Stage,
+    string Message,
+    SourceSpan Span = default);
 
-public sealed class ShaderException : Exception
+public sealed class ShaderException(
+    DiagnosticStage stage,
+    string message,
+    SourceSpan span = default)
+    : Exception($"{stage}: {message}")
 {
-    public ShaderDiagnostic Diagnostic { get; }
-
-    public ShaderException(DiagnosticStage stage, string message, SourceSpan span = default)
-        : base($"{stage}: {message}") => Diagnostic = new(stage, message, span);
+    public ShaderDiagnostic Diagnostic { get; } = new(stage, message, span);
 }

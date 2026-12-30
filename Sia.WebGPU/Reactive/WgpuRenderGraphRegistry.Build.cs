@@ -85,9 +85,9 @@ public sealed partial class WgpuRenderGraphRegistry
         }
 
         var adapter = WgpuReactiveRenderGraphPassContext.Bind(
-            entry.Value,
             _bufferHandles,
-            _textureHandles);
+            _textureHandles,
+            entry.Value);
         _passAdapters[key] = (entry.Id, adapter);
         return adapter;
     }

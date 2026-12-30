@@ -4,20 +4,16 @@ using System.Text;
 
 namespace Sia.Shader.Compiler.Wgsl.Preprocessing;
 
-internal sealed class WgslConditionParser
+internal sealed class WgslConditionParser(
+    string source,
+    IReadOnlyDictionary<string, CapabilityValue> symbols)
 {
-    private readonly string _source;
-    private readonly IReadOnlyDictionary<string, CapabilityValue> _symbols;
     private int _position;
     private int _depth;
 
-    private WgslConditionParser(string source, IReadOnlyDictionary<string, CapabilityValue> symbols)
-    {
-        _source = source;
-        _symbols = symbols;
-    }
-
-    public static CapabilityValue Parse(string source, IReadOnlyDictionary<string, CapabilityValue> symbols)
+    public static CapabilityValue Parse(
+        string source,
+        IReadOnlyDictionary<string, CapabilityValue> symbols)
     {
         var parser = new WgslConditionParser(source, symbols);
         var result = parser.ParseOr(true);
@@ -28,7 +24,9 @@ internal sealed class WgslConditionParser
         return result;
     }
 
-    public static bool Evaluate(string source, IReadOnlyDictionary<string, CapabilityValue> symbols)
+    public static bool Evaluate(
+        string source,
+        IReadOnlyDictionary<string, CapabilityValue> symbols)
     {
         var value = Parse(source, symbols);
         RequireBoolean(value);
@@ -134,15 +132,15 @@ internal sealed class WgslConditionParser
             return value;
         }
         SkipWhitespace();
-        if (_position < _source.Length && _source[_position] == '"') {
+        if (_position < source.Length && source[_position] == '"') {
             return CapabilityValue.String(ReadString());
         }
-        if (_position < _source.Length && char.IsAsciiDigit(_source[_position])) {
+        if (_position < source.Length && char.IsAsciiDigit(source[_position])) {
             var start = _position;
-            while (_position < _source.Length && char.IsAsciiDigit(_source[_position])) {
+            while (_position < source.Length && char.IsAsciiDigit(source[_position])) {
                 _position++;
             }
-            if (!ulong.TryParse(_source.AsSpan(start, _position - start), NumberStyles.None,
+            if (!ulong.TryParse(source.AsSpan(start, _position - start), NumberStyles.None,
                 CultureInfo.InvariantCulture, out var number)) {
                 throw Error("Integer exceeds UInt64 range");
             }
@@ -157,7 +155,7 @@ internal sealed class WgslConditionParser
             var argument = ReadIdentifier();
             Expect(")");
             if (name == "defined") {
-                return CapabilityValue.Boolean(_symbols.ContainsKey(argument));
+                return CapabilityValue.Boolean(symbols.ContainsKey(argument));
             }
             var value = Resolve(argument);
             if (name == "supported") {
@@ -172,39 +170,39 @@ internal sealed class WgslConditionParser
         return Resolve(name);
     }
 
-    private CapabilityValue Resolve(string name) => _symbols.TryGetValue(name, out var value)
+    private CapabilityValue Resolve(string name) => symbols.TryGetValue(name, out var value)
         ? value : throw Error($"Undefined symbol '{name}'");
 
     private string ReadIdentifier()
     {
         SkipWhitespace();
         var start = _position;
-        if (_position < _source.Length && (char.IsAsciiLetter(_source[_position]) || _source[_position] == '_')) {
+        if (_position < source.Length && (char.IsAsciiLetter(source[_position]) || source[_position] == '_')) {
             _position++;
-            while (_position < _source.Length && (char.IsAsciiLetterOrDigit(_source[_position]) || _source[_position] == '_')) {
+            while (_position < source.Length && (char.IsAsciiLetterOrDigit(source[_position]) || source[_position] == '_')) {
                 _position++;
             }
         }
         if (_position == start) {
             throw Error("Expected identifier or value");
         }
-        return _source[start.._position];
+        return source[start.._position];
     }
 
     private string ReadString()
     {
         _position++;
         var result = new StringBuilder();
-        while (_position < _source.Length) {
-            var c = _source[_position++];
+        while (_position < source.Length) {
+            var c = source[_position++];
             if (c == '"') {
                 return result.ToString();
             }
             if (c == '\\') {
-                if (_position == _source.Length || _source[_position] is not ('"' or '\\')) {
+                if (_position == source.Length || source[_position] is not ('"' or '\\')) {
                     throw Error("Only quote and backslash escapes are supported");
                 }
-                c = _source[_position++];
+                c = source[_position++];
             }
             result.Append(c);
         }
@@ -214,7 +212,7 @@ internal sealed class WgslConditionParser
     private bool Take(string token)
     {
         SkipWhitespace();
-        if (!_source.AsSpan(_position).StartsWith(token, StringComparison.Ordinal)) {
+        if (!source.AsSpan(_position).StartsWith(token, StringComparison.Ordinal)) {
             return false;
         }
         _position += token.Length;
@@ -230,7 +228,7 @@ internal sealed class WgslConditionParser
 
     private void SkipWhitespace()
     {
-        while (_position < _source.Length && char.IsWhiteSpace(_source[_position])) {
+        while (_position < source.Length && char.IsWhiteSpace(source[_position])) {
             _position++;
         }
     }

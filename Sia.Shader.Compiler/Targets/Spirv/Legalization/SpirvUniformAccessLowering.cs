@@ -70,7 +70,7 @@ internal sealed partial class SpirvUniformAccessLowering(SpirvPhysicalLayout lay
             }
             _scopes.Push(function.Arguments.ToDictionary(a => a.Name, _ => (Location?)null, StringComparer.Ordinal)); _changed = false;
             var body = Body(function.Body);
-            _output.Functions.Add(_changed ? new ShaderFunction(function, body) : function);
+            _output.Functions.Add(_changed ? function.WithBody(body) : function);
             _scopes.Pop();
         }
         _output.Functions.AddRange(_helpers);

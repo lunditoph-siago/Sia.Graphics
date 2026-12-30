@@ -6,9 +6,7 @@ namespace Sia.Shader.Compiler.Hlsl;
 
 public static class HlslWriter
 {
-    public static string Write(Module module) => Write(module, null);
-
-    public static string Write(Module module, List<IoBinding>? fragmentInputs)
+    public static string Write(Module module, List<IoBinding>? fragmentInputs = null)
     {
         ArgumentNullException.ThrowIfNull(module);
         return new Writer(module, fragmentInputs).Emit();

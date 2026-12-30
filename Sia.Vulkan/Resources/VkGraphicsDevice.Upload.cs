@@ -2,10 +2,13 @@ namespace Sia.Vulkan;
 
 public sealed partial class VkGraphicsDevice
 {
-    protected override void UploadCore(VkBufferAllocation buffer, ulong byteOffset, scoped ReadOnlySpan<byte> data)
+    protected override void WriteBuffer(
+        VkBufferAllocation buffer,
+        ulong byteOffset,
+        scoped ReadOnlySpan<byte> data)
     {
         // Order uploads after pending reads without stalling the CPU.
-        if (_inFlight.Count != 0) PollCore();
+        if (_inFlight.Count != 0) PollQueue();
         if (_inFlight.Count == 0) {
             var mapped = Vk.MapMemory<byte>(Device, buffer.Memory, data.Length, byteOffset);
             try {
@@ -17,17 +20,17 @@ public sealed partial class VkGraphicsDevice
             return;
         }
 
-        var commands = BeginCore();
+        var commands = BeginCommands();
         try {
-            UploadCore(commands, buffer, byteOffset, data);
-            SubmitCore(commands);
+            EncodeUpload(commands, buffer, byteOffset, data);
+            SubmitCommands(commands);
         }
         finally {
-            EndCore(commands);
+            CloseCommands(commands);
         }
     }
 
-    protected override void UploadCore(VkCommandBuffer commands, VkBufferAllocation destination,
+    protected override void EncodeUpload(VkCommandBuffer commands, VkBufferAllocation destination,
         ulong byteOffset, scoped ReadOnlySpan<byte> data)
     {
         var source = Recording.Stage(data);
@@ -73,7 +76,7 @@ public sealed partial class VkGraphicsDevice
                 _uploadBytes += capacity;
             }
             catch {
-                device.DestroyBufferCore(page);
+                device.DestroyBuffer(page);
                 throw;
             }
         }
@@ -82,7 +85,7 @@ public sealed partial class VkGraphicsDevice
         {
             var page = _uploads[index];
             Vk.UnmapMemory(device.Device, page.Allocation.Memory);
-            device.DestroyBufferCore(page.Allocation);
+            device.DestroyBuffer(page.Allocation);
             _uploadBytes -= page.Capacity;
             _uploads.RemoveAt(index);
         }

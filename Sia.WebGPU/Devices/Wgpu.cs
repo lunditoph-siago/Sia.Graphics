@@ -246,10 +246,16 @@ public static unsafe partial class Wgpu
         return new ReadOnlySpan<T>(pointer, length).ToArray();
     }
 
-    private static WgpuException CreateRequestException(string operation, string status, WGPUStringView message)
+    private static WgpuException CreateRequestException(
+        string operation,
+        string status,
+        WGPUStringView message)
         => CreateRequestException(operation, status, WgpuStringViewText.ToString(message));
 
-    private static WgpuException CreateRequestException(string operation, string status, string? details)
+    private static WgpuException CreateRequestException(
+        string operation,
+        string status,
+        string? details)
         => string.IsNullOrWhiteSpace(details)
             ? new WgpuException($"{operation} failed with status {status}.")
             : new WgpuException($"{operation} failed with status {status}: {details}");
@@ -323,10 +329,16 @@ public static partial class Wgpu
         }
     }
 
-    private static Task<T> AwaitRequestAsync<T>(Task<T> nativeTask, CancellationToken cancellationToken, Action<T> release)
-        => cancellationToken.CanBeCanceled ? WaitAsync(nativeTask, cancellationToken, release) : nativeTask;
+    private static Task<T> AwaitRequestAsync<T>(
+        Task<T> nativeTask,
+        Action<T> release,
+        CancellationToken cancellationToken)
+        => cancellationToken.CanBeCanceled ? WaitAsync(nativeTask, release, cancellationToken) : nativeTask;
 
-    private static async Task<T> WaitAsync<T>(Task<T> nativeTask, CancellationToken cancellationToken, Action<T> release)
+    private static async Task<T> WaitAsync<T>(
+        Task<T> nativeTask,
+        Action<T> release,
+        CancellationToken cancellationToken)
     {
         try {
             return await nativeTask.WaitAsync(cancellationToken).ConfigureAwait(OperatingSystem.IsBrowser());
@@ -351,15 +363,5 @@ public static partial class Wgpu
     }
 }
 
-public sealed class WgpuException : Exception
-{
-    public WgpuException(string message)
-        : base(message)
-    {
-    }
-
-    public WgpuException(string message, Exception innerException)
-        : base(message, innerException)
-    {
-    }
-}
+public sealed class WgpuException(string message, Exception? innerException = null)
+    : Exception(message, innerException);

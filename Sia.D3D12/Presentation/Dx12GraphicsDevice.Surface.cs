@@ -48,7 +48,7 @@ public sealed partial class Dx12GraphicsDevice
 
     private sealed class Dx12Surface(Dx12GraphicsDevice device, nint window) : Surface(device)
     {
-        protected override SurfaceCapabilities QueryCapabilitiesCore()
+        protected override SurfaceCapabilities QueryCapabilities()
         {
             RequireWindow(window);
             return new(new[] { Format.Bgra8Unorm, Format.Rgba8Unorm, Format.Rgba16Float },
@@ -56,9 +56,12 @@ public sealed partial class Dx12GraphicsDevice
                 new(1, 1), new(k_MaxSurfaceSize, k_MaxSurfaceSize));
         }
 
-        protected override SwapChainBase CreateSwapChainCore(Format format, PresentMode mode, TextureUsage usage)
+        protected override SwapChainBase OpenSwapChain(
+            Format format,
+            PresentMode mode,
+            TextureUsage usage)
             => new Dx12SwapChain(this, window, format, mode, usage);
 
-        protected override void DisposeCore() { }
+        protected override void ReleaseSurface() { }
     }
 }

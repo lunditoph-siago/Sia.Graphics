@@ -11,8 +11,11 @@ public readonly ref struct RenderGraphPassContext
     private readonly IBatch _batch;
     private readonly PassBindings _bindings;
 
-    internal RenderGraphPassContext(RenderGraphRegistry registry, PassBindings bindings, IBatch batch)
-        => (_registry, _bindings, _batch) = (registry, bindings, batch);
+    internal RenderGraphPassContext(
+        RenderGraphRegistry registry,
+        IBatch batch,
+        PassBindings bindings)
+        => (_registry, _batch, _bindings) = (registry, batch, bindings);
 
     public CompiledRenderGraphPass Pass => _bindings.Pass;
 
@@ -27,7 +30,10 @@ public readonly ref struct RenderGraphPassContext
         throw new InvalidOperationException($"Pass '{Pass.Name}' did not declare buffer '{key}'.");
     }
 
-    public TextureView<TextureId> GetTexture(RenderGraphTextureKey key, uint mip = 0, uint layer = 0)
+    public TextureView<TextureId> GetTexture(
+        RenderGraphTextureKey key,
+        uint mip = 0,
+        uint layer = 0)
     {
         var handle = _registry.GetTextureHandle(key);
         var textures = Pass.Textures;
@@ -42,94 +48,92 @@ public readonly ref struct RenderGraphPassContext
         throw new InvalidOperationException($"Pass '{Pass.Name}' did not declare that view of texture '{key}'.");
     }
 
-    public void Copy(RenderGraphBufferKey source, RenderGraphBufferKey destination,
-        ulong byteCount, ulong sourceByteOffset = 0, ulong destinationByteOffset = 0)
+    public void Copy(
+        RenderGraphBufferKey source,
+        RenderGraphBufferKey destination,
+        ulong byteCount,
+        ulong sourceByteOffset = 0,
+        ulong destinationByteOffset = 0)
     {
         var from = GetBuffer<byte>(source).Subslice(sourceByteOffset, byteCount);
         var to = GetBuffer<byte>(destination).Subslice(destinationByteOffset, byteCount);
         _bindings.CheckBuffer(from, Access.Read, RenderGraphBufferUsage.CopySource);
         var initialized = _bindings.CheckBuffer(to, Access.Write, RenderGraphBufferUsage.CopyDestination);
-        if (!_batch.TryCopy(out var copy)) throw new NotSupportedException("Copy unavailable.");
-        copy.Copy(from, to);
+        _batch.Copy(from, to);
         if (initialized != null)
             RenderGraphCompiler.BufferHistory.AddInitializedBufferRange(initialized, new(to.First, to.Length));
     }
 
-    public void Dispatch<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Grid groups)
-        where TArgs : struct, IBindings<BufferId, TextureId>
-        => Dispatch(pipeline, in args, groups, []);
-
-    public void Dispatch<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Grid groups,
+    public void Dispatch<TArgs>(
+        IComputePipeline<TArgs> pipeline,
+        in TArgs args,
+        Grid groups,
         params ReadOnlySpan<RenderGraphBufferKey> fullyWritten)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
-        var compute = _bindings.BeginCompute(_batch, fullyWritten);
-        compute.Dispatch(pipeline, in args, groups);
+        _bindings.BeginCommand(RenderGraphPassKind.Compute, fullyWritten);
+        _batch.Dispatch(pipeline, args, groups, expected: _bindings);
         // Only a nonempty dispatch can satisfy the caller's full-slice write guarantee.
         if (groups.X != 0 && groups.Y != 0 && groups.Z != 0) _bindings.CommitWrites();
     }
 
-    public void DispatchIndirect<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Slice<BufferId, uint> groups)
+    public void DispatchIndirect<TArgs>(
+        IComputePipeline<TArgs> pipeline,
+        in TArgs args,
+        Slice<BufferId, uint> groups)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
-        var compute = _bindings.BeginCompute(_batch);
+        _bindings.BeginCommand(RenderGraphPassKind.Compute);
         _bindings.CheckBuffer(groups.AsBytes(), Access.Read, RenderGraphBufferUsage.Indirect);
-        compute.DispatchIndirect(pipeline, in args, groups);
+        _batch.DispatchIndirect(pipeline, args, groups, expected: _bindings);
         // An indirect grid can be empty, so it cannot establish storage coverage.
     }
 
-    public void Draw<TArgs>(in RenderTarget target, RenderPipeline<TArgs> pipeline, in TArgs args, DrawRange draw)
+    public void Draw<TArgs>(
+        in RenderTarget target,
+        IRenderPipeline<TArgs> pipeline,
+        in TArgs args,
+        DrawRange draw)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
-        var render = _bindings.BeginRender(_batch);
-        render.Draw(target, pipeline, in args, draw);
+        var attachment = target;
+        _bindings.BeginCommand(RenderGraphPassKind.Render);
+        _batch.Draw(attachment, pipeline, in args, draw, expected: _bindings);
         // Even a nonempty draw may leave storage untouched.
-        _bindings.CommitAttachment(target);
+        _bindings.CommitAttachment(attachment);
     }
 }
 
-internal sealed class PassBindings(RenderGraphRegistry registry, CompiledRenderGraphPass pass,
-    RenderGraphPassHandler handler) : IBindingValidation
+internal sealed class PassBindings(
+    RenderGraphRegistry registry,
+    CompiledRenderGraphPass pass,
+    RenderGraphPassHandler handler)
+    : IBindingValidation
 {
     private List<(RenderGraphBufferHandle Buffer, RenderGraphBufferRange Range)>? _writes;
     private TextureCoverage? _attachment;
-    private IComputeBatch? _compute;
-    private IRenderBatch? _render;
 
     public CompiledRenderGraphPass Pass => pass;
 
     public void Execute(IBatch batch)
     {
         try {
-            handler(new(registry, this, batch));
+            handler(new(registry, batch, this));
         }
         finally {
-            // The graph outlives the batch, including when a handler throws.
-            _compute = null;
-            _render = null;
             _attachment = null;
             _writes?.Clear();
         }
     }
 
-    public IComputeBatch BeginCompute(IBatch batch, ReadOnlySpan<RenderGraphBufferKey> fullyWritten = default)
+    public void BeginCommand(
+        RenderGraphPassKind kind,
+        ReadOnlySpan<RenderGraphBufferKey> fullyWritten = default)
     {
-        if (_compute == null && (Pass.Kind != RenderGraphPassKind.Compute || !batch.TryCompute(out _compute, this)))
-            throw new InvalidOperationException("Dispatch requires a compute pass.");
-        BeginCommand(fullyWritten);
-        return _compute;
-    }
-
-    public IRenderBatch BeginRender(IBatch batch)
-    {
-        if (_render == null && (Pass.Kind != RenderGraphPassKind.Render || !batch.TryRender(out _render, this)))
-            throw new InvalidOperationException("Draw requires a render pass.");
-        BeginCommand();
-        return _render;
-    }
-
-    private void BeginCommand(ReadOnlySpan<RenderGraphBufferKey> fullyWritten = default)
-    {
+        if (Pass.Kind != kind)
+            throw new InvalidOperationException(kind == RenderGraphPassKind.Compute
+                ? "Dispatch requires a compute pass."
+                : "Draw requires a render pass.");
         _attachment = null;
         _writes?.Clear();
         for (var i = 0; i < fullyWritten.Length; i++) {
@@ -169,11 +173,17 @@ internal sealed class PassBindings(RenderGraphRegistry registry, CompiledRenderG
             }
         }
         if (target is { } draw)
-            _attachment = CheckTexture(draw.Color, draw.Load == LoadOp.Load ? Access.ReadWrite : Access.Write,
-                RenderGraphTextureUsage.RenderAttachment, draw.Store);
+            _attachment = CheckTexture(
+                draw.Color,
+                draw.Load == LoadOp.Load ? Access.ReadWrite : Access.Write,
+                RenderGraphTextureUsage.RenderAttachment,
+                draw.Store);
     }
 
-    public List<RenderGraphBufferRange>? CheckBuffer(Slice<BufferId, byte> view, Access access, RenderGraphBufferUsage usage)
+    public List<RenderGraphBufferRange>? CheckBuffer(
+        Slice<BufferId, byte> view,
+        Access access,
+        RenderGraphBufferUsage usage)
     {
         var buffers = Pass.Buffers;
         for (var index = 0; index < buffers.Count; index++) {
@@ -200,7 +210,10 @@ internal sealed class PassBindings(RenderGraphRegistry registry, CompiledRenderG
         throw new InvalidOperationException($"Pass '{Pass.Name}' did not declare this {usage} buffer access.");
     }
 
-    private TextureCoverage? CheckTexture(TextureView<TextureId> view, Access access, RenderGraphTextureUsage usage,
+    private TextureCoverage? CheckTexture(
+        TextureView<TextureId> view,
+        Access access,
+        RenderGraphTextureUsage usage,
         StoreOp? store = null)
     {
         var textures = Pass.Textures;
@@ -221,6 +234,10 @@ internal sealed class PassBindings(RenderGraphRegistry registry, CompiledRenderG
             || declared == RenderGraphAccess.Write && access == Access.Write;
 
     public static bool Contains(RenderGraphTextureSubresourceRange range, Subresources view)
-        => range.Contains(new(view.FirstMip, view.MipCount, view.FirstLayer, view.LayerCount,
+        => range.Contains(new(
+            view.FirstMip,
+            view.MipCount,
+            view.FirstLayer,
+            view.LayerCount,
             view.Aspect == Aspect.Depth ? RenderGraphTextureAspect.DepthOnly : RenderGraphTextureAspect.All));
 }

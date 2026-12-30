@@ -166,7 +166,7 @@ internal sealed partial class SpirvMemoryAccessLowering(Module input)
             if (ReferenceEquals(body, function.Body)) continue;
 
             output ??= input.WithFunctions(input.Functions);
-            output.Functions[index] = new ShaderFunction(function, body);
+            output.Functions[index] = function.WithBody(body);
         }
         return output ?? input;
     }

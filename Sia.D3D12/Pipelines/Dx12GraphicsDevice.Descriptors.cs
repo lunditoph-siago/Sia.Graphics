@@ -204,7 +204,14 @@ public sealed partial class Dx12GraphicsDevice
             _slices ??= [];
             if (_slices.TryGetValue(slice, out var cached)) return cached;
             var copy = Own(Dx12.CreateBuffer(_device.Device, slice.Length));
-            _device.CopyCore(commands, source, copy, slice.Length, slice.First, 0, BufferUsage.CopyDst);
+            _device.EncodeCopy(
+                commands,
+                source,
+                copy,
+                byteCount: slice.Length,
+                sourceByteOffset: slice.First,
+                destinationByteOffset: 0,
+                destinationUsage: BufferUsage.CopyDst);
             _slices.Add(slice, copy);
             return copy;
         }
@@ -215,7 +222,7 @@ public sealed partial class Dx12GraphicsDevice
             if (_layers.TryGetValue(view, out var cached)) return cached;
             var range = view.Range;
             // Mip zero of the copy corresponds to the first mip visible to the shader.
-            var copy = Own(_device.CreateTextureCore(desc with {
+            var copy = Own(_device.CreateNativeTexture(desc with {
                 Width = Math.Max(1u, desc.Width >> (int)range.FirstMip),
                 Height = Math.Max(1u, desc.Height >> (int)range.FirstMip),
                 Layers = 1,

@@ -8,7 +8,7 @@ internal sealed partial class Scene : IDisposable
 {
     private static readonly RenderGraphTextureKey s_Surface = new("surface");
     private readonly ISwapChain _chain;
-    private readonly IPipelineOwner<RenderPipeline<RenderArgs>>? _pipeline;
+    private readonly IRenderPipeline<RenderArgs>? _pipeline;
     private readonly World? _world;
     private ReactiveMount<TextureDesc>? _mount;
 
@@ -20,13 +20,13 @@ internal sealed partial class Scene : IDisposable
             _world.ConfigureRenderGraph(chain.Device);
         }
         else {
-            _pipeline = chain.Device.CreateRenderPipeline(Shaders.Render, new(chain.Format));
+            _pipeline = chain.Device.CreateRenderPipeline(Shaders.Render, chain.Format);
         }
     }
 
     public FrameStatus Draw(PixelSize size)
         => _pipeline is { } pipeline
-            ? _chain.Draw(size, pipeline.Pipeline, static pixels => new RenderArgs(pixels.Width, pixels.Height), new(3, 1, 0, 0))
+            ? _chain.Draw(size, pipeline, static pixels => new RenderArgs(pixels.Width, pixels.Height), new(3, 1, 0, 0))
             : _chain.RenderFrame(size, this, SubmitGraph);
 
     private static Ticket SubmitGraph(Scene scene, scoped in SurfaceFrame frame)

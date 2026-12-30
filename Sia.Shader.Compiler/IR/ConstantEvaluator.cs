@@ -6,26 +6,47 @@ namespace Sia.Shader.Compiler.Translation.IR;
 public static class ConstantEvaluator
 {
     private sealed class NotConstant : Exception;
+
     public static bool TryEvaluate(Expression expression, out Expression value)
     {
-        try { value = EvaluateCore(expression); return true; }
-        catch (NotConstant) { value = expression; return false; }
+        try {
+            value = EvaluateWithDiagnostics(expression);
+            return true;
+        }
+        catch (NotConstant) {
+            value = expression;
+            return false;
+        }
     }
+
     public static bool TryEvaluateRuntime(Expression expression, out Expression value)
     {
-        try { value = Eval(expression); return true; }
-        catch (Exception e) when (e is NotConstant or ArithmeticException) { value = expression; return false; }
+        try {
+            value = Eval(expression);
+            return true;
+        }
+        catch (Exception e) when (e is NotConstant or ArithmeticException) {
+            value = expression;
+            return false;
+        }
     }
+
     public static Expression Evaluate(Expression expression)
     {
-        try { return EvaluateCore(expression); }
-        catch (NotConstant) { throw new ShaderException(DiagnosticStage.Validation, "Expression is not constant.", expression.Span); }
+        try { return EvaluateWithDiagnostics(expression); }
+        catch (NotConstant) {
+            throw new ShaderException(DiagnosticStage.Validation, "Expression is not constant.", expression.Span);
+        }
     }
-    private static Expression EvaluateCore(Expression expression)
+
+    private static Expression EvaluateWithDiagnostics(Expression expression)
     {
         try { return Eval(expression); }
-        catch (Exception e) when (e is OverflowException or DivideByZeroException or ArithmeticException) {
-            throw new ShaderException(DiagnosticStage.Validation, "Constant expression is outside its type range or divides by zero.", expression.Span);
+        catch (ArithmeticException) {
+            throw new ShaderException(
+                DiagnosticStage.Validation,
+                "Constant expression is outside its type range or divides by zero.",
+                expression.Span);
         }
     }
 
@@ -35,7 +56,7 @@ public static class ConstantEvaluator
         Expression.Unary u => Unary(u.Operator, Eval(u.Operand), u.Type),
         Expression.Binary { Operator: "&&" or "||" } b => ShortCircuit(b),
         Expression.Binary b => Binary(b.Operator, Eval(b.Left), Eval(b.Right), b.Type),
-        Expression.Convert c => ConvertCore(Eval(c.Operand), c.Type, c.Bitcast),
+        Expression.Convert c => ConvertValue(Eval(c.Operand), c.Type, c.Bitcast),
         Expression.Select s => Select(Eval(s.Condition), Eval(s.Accept), Eval(s.Reject)),
         Expression.Access a => Access(Eval(a.Base), Eval(a.Index)),
         Expression.Member m => Member(Eval(m.Base), m.Name),
@@ -56,7 +77,7 @@ public static class ConstantEvaluator
         var elements = construct.Components.Select(Eval).ToArray();
         if (construct.Type is ShaderType.Scalar scalar) {
             if (elements.Length == 0) return Zero(scalar);
-            if (elements.Length == 1) return ConvertCore(elements[0], scalar, false);
+            if (elements.Length == 1) return ConvertValue(elements[0], scalar);
         }
         if (construct.Type is ShaderType.Vector vector) {
             elements = elements.SelectMany(e => e is Expression.Construct { Type: ShaderType.Vector } c ? c.Components : [e]).ToArray();
@@ -117,18 +138,27 @@ public static class ConstantEvaluator
 
     public static Expression Convert(Expression input, ShaderType type, bool bitcast = false)
     {
-        try { return ConvertCore(input, type, bitcast); }
-        catch (NotConstant) { throw new ShaderException(DiagnosticStage.Validation, "Unsupported constant conversion.", input.Span); }
-        catch (Exception e) when (e is ArithmeticException) { throw new ShaderException(DiagnosticStage.Validation, "Constant conversion is outside its type range.", input.Span); }
+        try { return ConvertValue(input, type, bitcast); }
+        catch (NotConstant) {
+            throw new ShaderException(DiagnosticStage.Validation, "Unsupported constant conversion.", input.Span);
+        }
+        catch (ArithmeticException) {
+            throw new ShaderException(
+                DiagnosticStage.Validation,
+                "Constant conversion is outside its type range.",
+                input.Span);
+        }
     }
 
-    private static Expression ConvertCore(Expression input, ShaderType type, bool bitcast = false)
+    private static Expression ConvertValue(Expression input, ShaderType type, bool bitcast = false)
     {
         if (bitcast) return Bitcast(input, type);
         if (input is Expression.Construct c && type is ShaderType.Vector vector)
-            return new Expression.Construct(type, c.Components.Select(e => ConvertCore(e, vector.Component, bitcast)).ToArray());
-        if (input is Expression.Construct matrix && type is ShaderType.Matrix m && !bitcast)
-            return new Expression.Construct(type, matrix.Components.Select(e => ConvertCore(e, new ShaderType.Vector(m.Rows, m.Component))).ToArray());
+            return new Expression.Construct(type, c.Components.Select(e => ConvertValue(e, vector.Component)).ToArray());
+        if (input is Expression.Construct matrix && type is ShaderType.Matrix m)
+            return new Expression.Construct(type, matrix.Components
+                .Select(e => ConvertValue(e, new ShaderType.Vector(m.Rows, m.Component)))
+                .ToArray());
         if (input is not Expression.Literal literal || type is not ShaderType.Scalar scalar) throw new NotConstant();
         if (scalar.Kind is ScalarKind.Sint or ScalarKind.Uint && literal.Type is ShaderType.Scalar source) {
             if (source.Kind is ScalarKind.Float or ScalarKind.AbstractFloat) {

@@ -15,7 +15,10 @@ public sealed partial class Dx12GraphicsDevice
         private uint _tearingFlag;
         private bool _occluded;
 
-        protected override FrameStatus AcquireCore(PixelSize size, out Resource texture, out PixelSize actual)
+        protected override FrameStatus AcquireTexture(
+            PixelSize size,
+            out Resource texture,
+            out PixelSize actual)
         {
             texture = null!;
             actual = default;
@@ -73,7 +76,7 @@ public sealed partial class Dx12GraphicsDevice
             }
         }
 
-        protected override FrameStatus PresentCore()
+        protected override FrameStatus PresentImage()
         {
             if (IsWindow(window) == 0) return FrameStatus.SurfaceLost;
             try {
@@ -108,7 +111,7 @@ public sealed partial class Dx12GraphicsDevice
             return status != FrameStatus.Success;
         }
 
-        protected override void ReleaseCore(FrameDisposition disposition) { }
+        protected override void ReleaseAcquiredTexture(FrameDisposition disposition) { }
 
         private void ReleaseBuffers()
         {
@@ -116,7 +119,7 @@ public sealed partial class Dx12GraphicsDevice
             Array.Clear(_buffers);
         }
 
-        protected override ValueTask DisposeCoreAsync()
+        protected override ValueTask ReleaseSwapChainAsync()
         {
             if (_chain == null) return ValueTask.CompletedTask;
             try {

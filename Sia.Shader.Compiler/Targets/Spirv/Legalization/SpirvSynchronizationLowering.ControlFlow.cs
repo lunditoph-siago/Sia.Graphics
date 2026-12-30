@@ -13,15 +13,20 @@ internal sealed partial class SpirvSynchronizationLowering
                 var operation = instruction.Operation;
                 if (operation is ValueOperation.Barrier barrier)
                     operation = barrier with {
-                        NativeMemory = barrier.NativeMemory
-                        ?? BarrierMemory(barrier.Storage, barrier.Workgroup, barrier.Texture, barrier.Subgroup, barrier.Control)
+                        NativeMemory = barrier.NativeMemory ?? BarrierMemory(
+                            barrier.Control,
+                            barrier.Storage,
+                            barrier.Workgroup,
+                            barrier.Texture,
+                            barrier.Subgroup)
                     };
                 else if (operation is ValueOperation.Builtin builtin) {
                     if (BarrierName(builtin.Function)) {
-                        bool storage = builtin.Function == "storageBarrier", workgroup = builtin.Function == "workgroupBarrier",
-                            texture = builtin.Function == "textureBarrier", subgroup = builtin.Function == "subgroupBarrier";
-                        operation = new ValueOperation.Barrier(true, storage, workgroup, texture, subgroup,
-                            BarrierMemory(storage, workgroup, texture, subgroup, true));
+                        operation = ControlBarrier(
+                            storage: builtin.Function == "storageBarrier",
+                            workgroup: builtin.Function == "workgroupBarrier",
+                            texture: builtin.Function == "textureBarrier",
+                            subgroup: builtin.Function == "subgroupBarrier");
                     }
                     else {
                         var atomic = DefaultAtomic(builtin.Function, builtin.Arguments.Count == 0 ? null : builtin.Arguments[0].Type,
@@ -30,8 +35,7 @@ internal sealed partial class SpirvSynchronizationLowering
                             var pointer = builtin.Arguments.Single();
                             var sync = instruction with {
                                 Result = null,
-                                Operation = new ValueOperation.Barrier(true, false, true, false, false,
-                                BarrierMemory(false, true, false, false, true))
+                                Operation = ControlBarrier(workgroup: true)
                             };
                             output.Add(sync);
                             operation = pointer.Type is ShaderType.Pointer { Base: ShaderType.Atomic }
@@ -46,5 +50,18 @@ internal sealed partial class SpirvSynchronizationLowering
             }
             block.Instructions.Clear(); block.Instructions.AddRange(output);
         }
+
+        static ValueOperation.Barrier ControlBarrier(
+            bool storage = false,
+            bool workgroup = false,
+            bool texture = false,
+            bool subgroup = false)
+            => new(
+                Control: true,
+                storage,
+                workgroup,
+                texture,
+                subgroup,
+                BarrierMemory(control: true, storage, workgroup, texture, subgroup));
     }
 }

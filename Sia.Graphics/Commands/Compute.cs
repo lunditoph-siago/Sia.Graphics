@@ -2,11 +2,26 @@ using Sia.Shader.Layout;
 
 namespace Sia.Graphics;
 
-public readonly record struct Grid(uint X, uint Y, uint Z);
+public readonly record struct Grid(uint X, uint Y = 1, uint Z = 1);
 
 public interface IComputeBatch
 {
-    public void Compute<TJob>(in TJob job) where TJob : struct, IComputeJob;
+    public void Dispatch<TArgs>(
+        IComputePipeline<TArgs> pipeline,
+        TArgs args,
+        Grid groups,
+        IBindingValidation? expected = null)
+        where TArgs : struct, IBindings<BufferId, TextureId>;
+
+    public void DispatchIndirect<TArgs>(
+        IComputePipeline<TArgs> pipeline,
+        TArgs args,
+        Slice<BufferId, uint> groups,
+        IBindingValidation? expected = null)
+        where TArgs : struct, IBindings<BufferId, TextureId>;
+
+    public void Compute<TJob>(TJob job, IBindingValidation? expected = null)
+        where TJob : struct, IComputeJob;
 }
 
 public interface IComputeJob
@@ -17,10 +32,16 @@ public interface IComputeJob
 
 public interface IComputeCommands
 {
-    public void Dispatch<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Grid groups)
+    public void Dispatch<TArgs>(
+        IComputePipeline<TArgs> pipeline,
+        in TArgs args,
+        Grid groups)
         where TArgs : struct, IBindings<BufferId, TextureId>;
 
-    public void DispatchIndirect<TArgs>(ComputePipeline<TArgs> pipeline, in TArgs args, Slice<BufferId, uint> groups)
+    public void DispatchIndirect<TArgs>(
+        IComputePipeline<TArgs> pipeline,
+        in TArgs args,
+        Slice<BufferId, uint> groups)
         where TArgs : struct, IBindings<BufferId, TextureId>;
 }
 
@@ -30,47 +51,15 @@ public static class ComputeExtensions
     {
         if (group.X == 0 || group.Y != 1 || group.Z != 1)
             throw new ArgumentException("Expected a one-dimensional workgroup.", nameof(group));
-        return new(Jobs.Groups(invocations, group.X), 1, 1);
+        return new(Jobs.Groups(invocations, group.X));
     }
 
-    [System.Runtime.CompilerServices.OverloadResolutionPriority(-1)]
-    public static void Dispatch<TArgs>(this IComputeBatch batch, ComputePipeline<TArgs> pipeline,
-        in TArgs args, uint invocations)
-        where TArgs : struct, IBindings<BufferId, TextureId>
-        => batch.Dispatch(pipeline, in args, pipeline.Group.Groups(invocations));
-
-    public static void Dispatch<TArgs>(
+    public static void DispatchThreads<TArgs>(
         this IComputeBatch batch,
-        ComputePipeline<TArgs> pipeline,
-        in TArgs args,
-        Grid groups)
+        IComputePipeline<TArgs> pipeline,
+        TArgs args,
+        uint threads,
+        IBindingValidation? expected = null)
         where TArgs : struct, IBindings<BufferId, TextureId>
-        => batch.Compute(new DispatchJob<TArgs>(pipeline, args, groups));
-
-    public static void DispatchIndirect<TArgs>(this IComputeBatch batch, ComputePipeline<TArgs> pipeline,
-        in TArgs args, Slice<BufferId, uint> groups)
-        where TArgs : struct, IBindings<BufferId, TextureId>
-        => batch.Compute(new IndirectJob<TArgs>(pipeline, args, groups));
-
-    private readonly record struct IndirectJob<TArgs>(
-        ComputePipeline<TArgs> Pipeline,
-        TArgs Args,
-        Slice<BufferId, uint> Groups) : IComputeJob
-        where TArgs : struct, IBindings<BufferId, TextureId>
-    {
-        public void Record<TCommands>(scoped ref TCommands commands)
-            where TCommands : IComputeCommands, allows ref struct
-            => commands.DispatchIndirect(Pipeline, Args, Groups);
-    }
-
-    private readonly record struct DispatchJob<TArgs>(
-        ComputePipeline<TArgs> Pipeline,
-        TArgs Args,
-        Grid Groups) : IComputeJob
-        where TArgs : struct, IBindings<BufferId, TextureId>
-    {
-        public void Record<TCommands>(scoped ref TCommands commands)
-            where TCommands : IComputeCommands, allows ref struct
-            => commands.Dispatch(Pipeline, Args, Groups);
-    }
+        => batch.Dispatch(pipeline, args, pipeline.Workgroup.Groups(threads), expected);
 }

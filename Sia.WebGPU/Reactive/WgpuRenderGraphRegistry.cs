@@ -86,36 +86,21 @@ public sealed partial class WgpuRenderGraphRegistry : RenderGraphDeclarations
                 "Configure the reactive render graph with a WebGPU device and queue before execution.");
         }
 
-        var plan = PreparePlan();
         var bindings = PrepareBindings();
-        int renderPassCount;
-        if (_exportedBuffers.Count == 0 && _exportedTextures.Count == 0) {
-            WgpuRenderGraphExecutor.ExecuteWithoutExports(
-                plan,
-                _device,
-                _queue,
-                bindings,
-                _viewCache,
-                _executionScratch,
-                _resourcePool,
-                out renderPassCount);
-            _exports?.Dispose();
-            _exports = null;
-        }
-        else {
-            var nextExports = WgpuRenderGraphExecutor.Execute(
-                plan,
-                _device,
-                _queue,
-                bindings,
-                _viewCache,
-                _executionScratch,
-                _resourcePool,
-                out renderPassCount);
-            _exports?.Dispose();
-            _exports = nextExports;
-        }
-        _executedPlan = plan;
+        var captureExports = _exportedBuffers.Count != 0 || _exportedTextures.Count != 0;
+        var nextExports = WgpuRenderGraphExecutor.ExecutePlan(
+            _device,
+            _queue,
+            bindings.Plan,
+            bindings,
+            _viewCache,
+            _executionScratch,
+            out var renderPassCount,
+            _resourcePool,
+            captureExports);
+        _exports?.Dispose();
+        _exports = nextExports;
+        _executedPlan = bindings.Plan;
         LastRenderPassCount = renderPassCount;
         ExecutionCount++;
     }

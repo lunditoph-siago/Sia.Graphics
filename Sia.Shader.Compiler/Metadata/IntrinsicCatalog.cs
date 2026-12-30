@@ -69,17 +69,17 @@ public sealed class IntrinsicCatalog : IDisposable
             if (KernelType.SignatureMatches(candidate.Signature, signature)) return candidate.Kind;
         }
 
-        var kind = ResolveCore(declaringType, name, signature);
+        var kind = FindInMetadata(_reader, declaringType, name, signature);
         overloads.Add((signature, kind));
         return kind;
     }
 
-    private IntrinsicKind? ResolveCore(
+    private static IntrinsicKind? FindInMetadata(
+        MetadataReader reader,
         string declaringType,
         string name,
         MethodSignature<KernelType> signature)
     {
-        var reader = _reader!;
         foreach (var typeHandle in reader.TypeDefinitions) {
             if (MetadataNames.GetTypeName(reader, typeHandle) != declaringType) {
                 continue;

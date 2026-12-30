@@ -22,9 +22,9 @@ public readonly struct WgpuReactiveRenderGraphPassContext
     }
 
     public static WgpuRenderGraphPassHandler Bind(
-        WgpuReactiveRenderGraphPassHandler handler,
         IReadOnlyDictionary<RenderGraphBufferKey, RenderGraphBufferHandle> buffers,
-        IReadOnlyDictionary<RenderGraphTextureKey, RenderGraphTextureHandle> textures)
+        IReadOnlyDictionary<RenderGraphTextureKey, RenderGraphTextureHandle> textures,
+        WgpuReactiveRenderGraphPassHandler handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
         ArgumentNullException.ThrowIfNull(buffers);
@@ -60,43 +60,27 @@ public readonly struct WgpuReactiveRenderGraphPassContext
 
     public WgpuHandle<WGPUTextureView> GetTextureView(
         RenderGraphTextureKey key,
-        bool cacheable = true) =>
-        _context.GetTextureView(GetTextureHandle(key), cacheable);
+        bool cacheable = true)
+        => _context.GetTextureView(GetTextureHandle(key), cacheable);
 
     public WgpuHandle<WGPUTextureView> GetTextureView(
         RenderGraphTextureKey key,
         RenderGraphTextureSubresourceRange subresources,
-        bool cacheable = true) =>
-        _context.GetTextureView(GetTextureHandle(key), subresources, cacheable);
-
-    public WgpuHandle<WGPURenderPassEncoder> GetOrBeginRenderPass(
-        WgpuReactiveRenderGraphColorAttachment colorAttachment) =>
-        GetOrBeginRenderPass(colorAttachment, depthStencilAttachment: null);
+        bool cacheable = true)
+        => _context.GetTextureView(GetTextureHandle(key), subresources, cacheable);
 
     public WgpuHandle<WGPURenderPassEncoder> GetOrBeginRenderPass(
         WgpuReactiveRenderGraphColorAttachment colorAttachment,
-        WgpuReactiveRenderGraphDepthStencilAttachment? depthStencilAttachment) =>
-        _context.GetOrBeginRenderPass(
-            new WgpuRenderGraphColorAttachment(
-                GetTextureHandle(colorAttachment.Texture),
-                colorAttachment.LoadOp,
-                colorAttachment.StoreOp,
-                colorAttachment.ClearValue,
-                colorAttachment.Subresources,
-                colorAttachment.Cacheable),
-            Lower(depthStencilAttachment));
+        WgpuReactiveRenderGraphDepthStencilAttachment? depthStencilAttachment = null)
+        => GetOrBeginRenderPass([colorAttachment], depthStencilAttachment);
 
     public WgpuHandle<WGPURenderPassEncoder> GetOrBeginRenderPass(
-        WgpuReactiveRenderGraphDepthStencilAttachment depthStencilAttachment) =>
-        _context.GetOrBeginRenderPass(Lower(depthStencilAttachment)!.Value);
-
-    public WgpuHandle<WGPURenderPassEncoder> GetOrBeginRenderPass(
-        ReadOnlySpan<WgpuReactiveRenderGraphColorAttachment> colorAttachments) =>
-        GetOrBeginRenderPass(colorAttachments, depthStencilAttachment: null);
+        WgpuReactiveRenderGraphDepthStencilAttachment depthStencilAttachment)
+        => _context.GetOrBeginRenderPass([], Lower(depthStencilAttachment));
 
     public WgpuHandle<WGPURenderPassEncoder> GetOrBeginRenderPass(
         ReadOnlySpan<WgpuReactiveRenderGraphColorAttachment> colorAttachments,
-        WgpuReactiveRenderGraphDepthStencilAttachment? depthStencilAttachment)
+        WgpuReactiveRenderGraphDepthStencilAttachment? depthStencilAttachment = null)
     {
         var lowered =
             colorAttachments.Length <= 8

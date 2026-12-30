@@ -1,17 +1,9 @@
 namespace Sia.Shader.Compiler.Wgsl.Preprocessing;
 
-internal sealed class WgslFileSystemImportResolver
+internal sealed class WgslFileSystemImportResolver(string rootDir, string entryPath)
 {
-    private readonly string _rootDir;
-    private readonly string _entryPath;
     private readonly Dictionary<string, string?> _cache = [];
     private Dictionary<string, string>? _moduleRegistry;
-
-    public WgslFileSystemImportResolver(string rootDir, string entryPath)
-    {
-        _rootDir = rootDir;
-        _entryPath = entryPath;
-    }
 
     public string? Resolve(string importPath, string importerName)
     {
@@ -52,25 +44,28 @@ internal sealed class WgslFileSystemImportResolver
     private string GetImporterDirectory(string importerName)
     {
         if (importerName == "main")
-            return Path.GetDirectoryName(_entryPath) ?? _rootDir;
+            return Path.GetDirectoryName(entryPath) ?? rootDir;
 
         if (File.Exists(importerName))
-            return Path.GetDirectoryName(Path.GetFullPath(importerName)) ?? _rootDir;
+            return Path.GetDirectoryName(Path.GetFullPath(importerName)) ?? rootDir;
 
         _moduleRegistry ??= BuildModuleRegistry();
         foreach (var (name, path) in _moduleRegistry) {
             if (name == importerName)
-                return Path.GetDirectoryName(path) ?? _rootDir;
+                return Path.GetDirectoryName(path) ?? rootDir;
         }
 
-        return _rootDir;
+        return rootDir;
     }
 
     private Dictionary<string, string> BuildModuleRegistry()
     {
         var registry = new Dictionary<string, string>();
         try {
-            foreach (var wgslFile in Directory.EnumerateFiles(_rootDir, "*.wgsl", SearchOption.AllDirectories)) {
+            foreach (var wgslFile in Directory.EnumerateFiles(
+                rootDir,
+                "*.wgsl",
+                SearchOption.AllDirectories)) {
                 try {
                     var content = File.ReadAllText(wgslFile);
                     var directives = WgslDirectiveParser.Parse(content);

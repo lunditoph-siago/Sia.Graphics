@@ -20,7 +20,7 @@ public readonly ref struct SurfaceFrame
     public TextureView<TextureId> Color {
         get {
             Chain.Require(_id);
-            return new(_id, new(Aspect.Color, 0, 1, 0, 1));
+            return new(_id, new(Aspect.Color));
         }
     }
 
@@ -36,10 +36,10 @@ public readonly ref struct SurfaceFrame
     public Format Format => Desc.Format;
 
     public RenderTarget Clear(Vector4 color = default)
-        => new(Color, LoadOp.Clear, StoreOp.Store, color);
+        => new(Color, LoadOp.Clear, ClearColor: color);
 
     public RenderTarget Load()
-        => new(Color, LoadOp.Load, StoreOp.Store, default);
+        => new(Color, LoadOp.Load);
 
     public FrameStatus Present(Ticket rendered) => Chain.Present(_id, rendered);
 

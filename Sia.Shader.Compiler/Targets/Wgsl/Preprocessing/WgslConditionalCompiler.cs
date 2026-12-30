@@ -23,7 +23,7 @@ public static class WgslConditionalCompiler
         List<WgslDiagnostic>? diagnostics = null)
     {
         var errors = diagnostics ?? [];
-        var result = CompileCore(source, context, errors, false, null);
+        var result = ProcessDirectives(source, context, errors);
         if (diagnostics is null && errors.Any(d => d.Severity == WgslDiagnosticSeverity.Error)) {
             throw new FormatException(string.Join("\n", errors));
         }
@@ -39,15 +39,14 @@ public static class WgslConditionalCompiler
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(diagnostics);
         ArgumentException.ThrowIfNullOrWhiteSpace(moduleName);
-        return CompileCore(source, context, diagnostics, true, moduleName);
+        return ProcessDirectives(source, context, diagnostics, moduleName);
     }
 
-    private static string CompileCore(
+    private static string ProcessDirectives(
         string source,
         WgslCompilationContext? context,
         List<WgslDiagnostic> diagnostics,
-        bool preserveImports,
-        string? moduleName)
+        string? moduleName = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         context ??= WgslCompilationContext.Empty;
@@ -120,7 +119,7 @@ public static class WgslConditionalCompiler
                             break;
                         case "import":
                         case "define_import_path":
-                            if (active && preserveImports) {
+                            if (active && moduleName is not null) {
                                 if (argument.Length == 0) {
                                     throw new FormatException($"#{directive} requires an argument.");
                                 }

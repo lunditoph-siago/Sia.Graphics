@@ -1,25 +1,19 @@
 namespace Sia.Graphics.Reactive;
 
-public sealed class RenderGraphRegistration : IDisposable
+public sealed class RenderGraphRegistration(Action unregister) : IDisposable
 {
-    private Action? _unregister;
-
-    public RenderGraphRegistration(Action unregister)
-    {
-        ArgumentNullException.ThrowIfNull(unregister);
-        _unregister = unregister;
-    }
+    private Action? _unregister = unregister ?? throw new ArgumentNullException(nameof(unregister));
 
     public bool IsRegistered => _unregister != null;
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _unregister, null) is not { } unregister) return;
+        if (Interlocked.Exchange(ref _unregister, null) is not { } callback) return;
         try {
-            unregister();
+            callback();
         }
         catch {
-            Interlocked.CompareExchange(ref _unregister, unregister, null);
+            Interlocked.CompareExchange(ref _unregister, callback, null);
             throw;
         }
     }

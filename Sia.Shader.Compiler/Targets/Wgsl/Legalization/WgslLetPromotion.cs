@@ -19,7 +19,7 @@ internal static class WgslLetPromotion
     {
         var output = input.WithFunctions([]);
         foreach (var function in input.Functions)
-            output.Functions.Add(new ShaderFunction(function, Body(function, input)));
+            output.Functions.Add(function.WithBody(Body(function, input)));
         return output;
     }
 

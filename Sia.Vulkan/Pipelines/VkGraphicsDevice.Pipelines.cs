@@ -7,7 +7,7 @@ namespace Sia.Vulkan;
 
 public sealed partial class VkGraphicsDevice
 {
-    protected override IDisposable? RenderEmptyCore(VkCommandBuffer commands, in RenderTarget target)
+    protected override IDisposable? EncodeEmptyPass(VkCommandBuffer commands, in RenderTarget target)
     {
         _bindings.BeginRenderPass(commands, target);
         Vk.EndRenderPass(commands);
@@ -16,7 +16,7 @@ public sealed partial class VkGraphicsDevice
 
     protected override ShaderTarget Target => ShaderTarget.SpirV;
 
-    protected override NativePipeline CreateComputeCore(ShaderArtifact shader)
+    protected override NativePipeline CreateNativeComputePipeline(ShaderArtifact shader)
     {
         var group = shader.Entry.Workgroup!.Value;
         if (group.X > _limits.MaxComputeWorkGroupSize[0] || group.Y > _limits.MaxComputeWorkGroupSize[1]
@@ -26,7 +26,10 @@ public sealed partial class VkGraphicsDevice
         return new Pipeline(this, shader);
     }
 
-    protected override NativePipeline CreateRenderCore(ShaderArtifact vertex, ShaderArtifact fragment, Format color)
+    protected override NativePipeline CreateNativeRenderPipeline(
+        ShaderArtifact vertex,
+        ShaderArtifact fragment,
+        Format color)
         => new Pipeline(this, vertex, fragment, color);
 
     private VkShaderModule CreateModule(ShaderArtifact shader)

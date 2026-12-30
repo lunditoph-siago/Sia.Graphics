@@ -35,12 +35,7 @@ internal sealed class PointerSelectionLowering(Module module, DiagnosticStage st
                 output.Functions.Add(function); continue;
             }
             _aliases = new(StringComparer.Ordinal);
-            var copy = new ShaderFunction(function.Name) {
-                Stage = function.Stage, ReturnType = function.ReturnType, ReturnBinding = function.ReturnBinding,
-                WorkgroupSize = function.WorkgroupSize.ToArray(), TaskPayload = function.TaskPayload, MeshOutput = function.MeshOutput,
-                EarlyDepthTest = function.EarlyDepthTest, ConservativeDepth = function.ConservativeDepth, Body = Body(function.Body)
-            };
-            copy.Arguments.AddRange(function.Arguments); copy.DiagnosticFilters.AddRange(function.DiagnosticFilters); output.Functions.Add(copy);
+            output.Functions.Add(function.WithBody(Body(function.Body)));
         }
         return output;
     }

@@ -18,7 +18,7 @@ public static class SwapChainExtensions
     }
 
     public static FrameStatus Draw<TArgs>(this ISwapChain swapChain, PixelSize size,
-        RenderPipeline<TArgs> pipeline, Func<PixelSize, TArgs> createArgs, DrawRange draw)
+        IRenderPipeline<TArgs> pipeline, Func<PixelSize, TArgs> createArgs, DrawRange draw)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
         ArgumentNullException.ThrowIfNull(createArgs);
@@ -26,16 +26,15 @@ public static class SwapChainExtensions
     }
 
     public static FrameStatus Draw<TState, TArgs>(this ISwapChain swapChain, PixelSize size,
-        RenderPipeline<TArgs> pipeline, TState state, Func<TState, PixelSize, TArgs> createArgs, DrawRange draw)
+        IRenderPipeline<TArgs> pipeline, TState state, Func<TState, PixelSize, TArgs> createArgs, DrawRange draw)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
         ArgumentNullException.ThrowIfNull(createArgs);
         return swapChain.RenderFrame(size, (swapChain, pipeline, state, createArgs, draw), static (call, scoped in frame) => {
             var desc = frame.Desc;
             var args = call.createArgs(call.state, new(desc.Width, desc.Height));
-            using var batch = call.swapChain.Device.Queue.Begin();
-            if (!batch.TryRender(out var render)) throw new NotSupportedException("Render commands unavailable.");
-            render.Draw(frame.Clear(), call.pipeline, args, call.draw);
+            using var batch = call.swapChain.Device.Begin();
+            batch.Draw(frame.Clear(), call.pipeline, args, call.draw);
             return batch.Submit();
         });
     }

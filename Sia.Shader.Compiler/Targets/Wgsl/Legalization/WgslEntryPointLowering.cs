@@ -216,12 +216,7 @@ internal static class WgslEntryPointLowering
                 if (scoped) { arguments.Clear(); foreach (var item in saved) arguments.Add(item.Key, item.Value); }
                 return result;
             }
-            var copy = new ShaderFunction(function.Name) {
-                Stage = function.Stage, ReturnType = function.ReturnType, ReturnBinding = function.ReturnBinding,
-                TaskPayload = function.TaskPayload, MeshOutput = function.MeshOutput, WorkgroupSize = function.WorkgroupSize.ToArray(),
-                EarlyDepthTest = function.EarlyDepthTest, ConservativeDepth = function.ConservativeDepth, Body = Body(function.Body)
-            };
-            copy.Arguments.AddRange(function.Arguments); copy.DiagnosticFilters.AddRange(function.DiagnosticFilters); output.Functions.Add(copy);
+            output.Functions.Add(function.WithBody(Body(function.Body)));
         }
         return output;
     }

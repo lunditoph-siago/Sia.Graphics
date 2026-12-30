@@ -4,8 +4,11 @@ namespace Sia.RenderGraph;
 
 public static class ComputeKernelExtensions
 {
-    public static ComputeKernel ToComputeKernel(this ShaderLayout layout, string entryPoint)
-        => new(layout, entryPoint);
+    public static ComputeKernel ToComputeKernel(
+        this ShaderLayout layout,
+        string entryPoint,
+        WorkgroupSize? workgroup = null)
+        => new(entryPoint, layout, workgroup);
 
     public static RenderGraphBufferUsage ToRenderGraphUsage(this BindingKind kind) => kind switch {
         BindingKind.UniformBuffer => RenderGraphBufferUsage.Uniform,

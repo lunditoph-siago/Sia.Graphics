@@ -37,11 +37,31 @@ internal sealed partial class SpirvSynchronizationLowering(Module input)
     }
     private bool Builtin(Expression.Call call) => call.Binding == CallBinding.Builtin;
     private static bool BarrierName(string name) => name is "storageBarrier" or "workgroupBarrier" or "textureBarrier" or "subgroupBarrier";
-    private static SpirvBarrierMemory BarrierMemory(bool storage, bool workgroup, bool texture, bool subgroup, bool control)
-        => new(subgroup ? 3u : 2u, 8u | (storage ? 64u : 0) | (workgroup || subgroup ? 256u : 0) | (texture ? 2048u : 0), control ? subgroup ? 3u : 2u : null);
-    private static Statement.Barrier Barrier(string name, SourceSpan span) => new(name == "storageBarrier", name == "workgroupBarrier", name == "textureBarrier", name == "subgroupBarrier") {
-        NativeMemory = BarrierMemory(name == "storageBarrier", name == "workgroupBarrier", name == "textureBarrier", name == "subgroupBarrier", true), Span = span
-    };
+
+    private static SpirvBarrierMemory BarrierMemory(
+        bool control,
+        bool storage,
+        bool workgroup,
+        bool texture,
+        bool subgroup)
+    {
+        var scope = subgroup ? 3u : 2u;
+        var semantics = 8u | (storage ? 64u : 0) | (workgroup || subgroup ? 256u : 0) | (texture ? 2048u : 0);
+        return new(scope, semantics, control ? scope : null);
+    }
+
+    private static Statement.Barrier Barrier(string name, SourceSpan span)
+    {
+        var storage = name == "storageBarrier";
+        var workgroup = name == "workgroupBarrier";
+        var texture = name == "textureBarrier";
+        var subgroup = name == "subgroupBarrier";
+        return new(storage, workgroup, texture, subgroup) {
+            NativeMemory = BarrierMemory(control: true, storage, workgroup, texture, subgroup),
+            Span = span
+        };
+    }
+
     private Expression.Call Atomic(Expression.Call call)
     {
         if (!Builtin(call)) return call;
@@ -162,8 +182,26 @@ internal sealed partial class SpirvSynchronizationLowering(Module input)
                 var cases = sw.Cases.Select(c => c with { Body = Body(c.Body) }).ToArray();
                 result = sw with { Selector = Rewrite(sw.Selector, prefix), Cases = cases.Where((c, i) => c != sw.Cases[i]).Any() ? cases : sw.Cases }; break;
             case Statement.Return r: result = r with { Value = r.Value is null ? null : Rewrite(r.Value, prefix) }; break;
-            case Statement.Barrier b: result = b with { NativeMemory = b.NativeMemory ?? BarrierMemory(b.Storage, b.Workgroup, b.Texture, b.Subgroup, true) }; break;
-            case Statement.MemoryBarrier b: result = b with { NativeMemory = b.NativeMemory ?? BarrierMemory(b.Storage, b.Workgroup, b.Texture, b.Subgroup, false) }; break;
+            case Statement.Barrier b:
+                result = b with {
+                    NativeMemory = b.NativeMemory ?? BarrierMemory(
+                        control: true,
+                        b.Storage,
+                        b.Workgroup,
+                        b.Texture,
+                        b.Subgroup)
+                };
+                break;
+            case Statement.MemoryBarrier b:
+                result = b with {
+                    NativeMemory = b.NativeMemory ?? BarrierMemory(
+                        control: false,
+                        b.Storage,
+                        b.Workgroup,
+                        b.Texture,
+                        b.Subgroup)
+                };
+                break;
             case Statement.MeshStore store:
                 var mesh = Children([(store.Index, false), (store.Value, false)], prefix);
                 result = store with { Index = mesh[0], Value = mesh[1] }; break;
@@ -221,7 +259,7 @@ internal sealed partial class SpirvSynchronizationLowering(Module input)
             if (ReferenceEquals(body, function.Body)) continue;
 
             output ??= input.WithFunctions(input.Functions);
-            output.Functions[index] = new ShaderFunction(function, body);
+            output.Functions[index] = function.WithBody(body);
         }
         return output ?? input;
     }

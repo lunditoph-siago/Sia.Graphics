@@ -6,8 +6,14 @@ namespace Sia.Graphics;
 
 public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
 {
-    private void ValidateBindings<TArgs>(ShaderLayout layout, in TArgs args, IBindingValidation? expected, RenderTarget? target,
-        Span<BoundResource> resources, Batch batch, BufferId indirect)
+    private void ValidateBindings<TArgs>(
+        Batch batch,
+        ShaderLayout layout,
+        in TArgs args,
+        IBindingValidation? expected,
+        RenderTarget? target,
+        BufferId indirect,
+        Span<BoundResource> resources)
         where TArgs : struct, IBindings<BufferId, TextureId>
     {
         // Reused slots belong to the pipeline's original layout.
@@ -20,7 +26,16 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             uses.Clear();
             // Keep state outside the sink because visitors can copy or replace it.
             BindingState state = default;
-            var sink = new BindingValidator(this, bindings, uses, ref state, expected, target, resources, batch, indirect);
+            var sink = new BindingValidator(
+                this,
+                batch,
+                bindings,
+                expected,
+                target,
+                indirect,
+                uses,
+                ref state,
+                resources);
             args.Visit(ref sink);
             for (var i = 0; i < uses.Length; i++) {
                 if (!uses[i].Seen)
@@ -37,7 +52,11 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         => view.FirstLayer == attachment.FirstLayer && attachment.FirstMip >= view.FirstMip
             && attachment.FirstMip - view.FirstMip < view.MipCount;
 
-    private readonly record struct BindingUse(bool Seen, int BufferSlot = 0, ulong Start = 0, ulong End = 0);
+    private readonly record struct BindingUse(
+        bool Seen,
+        int BufferSlot = 0,
+        ulong Start = 0,
+        ulong End = 0);
 
     private struct BindingState
     {
@@ -46,9 +65,16 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
         public int Next;
     }
 
-    private readonly ref struct BindingValidator(GraphicsDevice<TBuffer, TCommands, TTexture> device,
-        ReadOnlySpan<BindingInfo> bindings, Span<BindingUse> uses, ref BindingState state, IBindingValidation? expected,
-        RenderTarget? target, Span<BoundResource> values, Batch batch, BufferId indirect)
+    private readonly ref struct BindingValidator(
+        GraphicsDevice<TBuffer, TCommands, TTexture> device,
+        Batch batch,
+        ReadOnlySpan<BindingInfo> bindings,
+        IBindingValidation? expected,
+        RenderTarget? target,
+        BufferId indirect,
+        Span<BindingUse> uses,
+        ref BindingState state,
+        Span<BoundResource> values)
         : IBindingSink<BufferId, TextureId>
     {
         private readonly ReadOnlySpan<BindingInfo> _bindings = bindings;
@@ -92,7 +118,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             // A rejected binding can be retried. Report only accepted slices to the graph.
             expected?.Storage(slot, in view, access);
             if (!_values.IsEmpty) {
-                _values[index] = new(_bindings[index], bytes, default, default, default) {
+                _values[index] = new(_bindings[index], Buffer: bytes) {
                     ReadAliasesWrite = snapshot && read
                 };
                 if (snapshot && !read) MarkAliasedReads(bytes.Id.Slot);
@@ -102,7 +128,11 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             _state.Resources++;
         }
 
-        private bool CheckAliases(int slot, in Slice<BufferId, byte> bytes, ulong end, bool read)
+        private bool CheckAliases(
+            int slot,
+            in Slice<BufferId, byte> bytes,
+            ulong end,
+            bool read)
         {
             var snapshot = false;
             for (var i = 0; i < _uses.Length; i++) {
@@ -139,9 +169,10 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 throw new ArgumentException($"Invalid sampled 2D texture at slot {slot}.");
             if (target is { } draw && view.Id == draw.Color.Id && SamplesAttachment(range, draw.Color.Range))
                 throw new ArgumentException($"The sampled texture overlaps the color attachment at slot {slot}.");
-            expected?.Texture(slot, in view, access);
+            var sampled = view;
+            expected?.Texture(slot, in sampled, access);
             if (!_values.IsEmpty)
-                _values[index] = new(_bindings[index], default, view, default, default) { IsFrameTexture = texture.Chain != null };
+                _values[index] = new(_bindings[index], Texture: sampled) { IsFrameTexture = texture.Chain != null };
             _uses[index] = new(true);
             _state.Resources++;
         }
@@ -151,7 +182,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
             var index = Find(slot, BindingKind.Sampler, Access.Read);
             if (!Enum.IsDefined(desc.Filter) || !Enum.IsDefined(desc.U) || !Enum.IsDefined(desc.V))
                 throw new ArgumentException($"Invalid sampler at slot {slot}.");
-            if (!_values.IsEmpty) _values[index] = new(_bindings[index], default, default, desc, default);
+            if (!_values.IsEmpty) _values[index] = new(_bindings[index], Sampler: desc);
             _uses[index] = new(true);
         }
 
@@ -165,7 +196,7 @@ public abstract partial class GraphicsDevice<TBuffer, TCommands, TTexture>
                 if (bytes.IsEmpty) bytes = new byte[_bindings[index].Data!.ByteSize];
                 else bytes.Span.Clear();
                 pack(in data, bytes.Span);
-                _values[index] = new(_bindings[index], default, default, default, bytes);
+                _values[index] = new(_bindings[index], Constants: bytes);
             }
             _uses[index] = new(true);
         }

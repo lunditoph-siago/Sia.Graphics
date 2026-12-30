@@ -137,7 +137,7 @@ public sealed partial class VkGraphicsDevice
         public VkSurfaceKHR Handle => surface;
         public bool Lost { get; set; }
 
-        protected override SurfaceCapabilities QueryCapabilitiesCore()
+        protected override SurfaceCapabilities QueryCapabilities()
         {
             if (Lost) throw new SurfaceLostException("The Vulkan surface was lost.");
             try {
@@ -171,10 +171,13 @@ public sealed partial class VkGraphicsDevice
                 new(caps.MaxImageExtent.Width, caps.MaxImageExtent.Height));
         }
 
-        protected override SwapChainBase CreateSwapChainCore(Format format, PresentMode mode, TextureUsage usage)
+        protected override SwapChainBase OpenSwapChain(
+            Format format,
+            PresentMode mode,
+            TextureUsage usage)
             => new VulkanSwapChain(device, this, format, mode, usage);
 
-        protected override void DisposeCore() => Vk.DestroySurface(device._instance, surface);
+        protected override void ReleaseSurface() => Vk.DestroySurface(device._instance, surface);
     }
 
     private static VkPresentModeKHR NativeMode(PresentMode mode) => mode switch {

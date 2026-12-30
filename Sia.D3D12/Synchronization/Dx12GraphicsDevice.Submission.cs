@@ -48,7 +48,7 @@ public sealed partial class Dx12GraphicsDevice
         }
     }
 
-    protected override Commands BeginCore()
+    protected override Commands BeginCommands()
     {
         try {
             var completed = _inFlight.Count == 0 ? 0 : Dx12.GetCompletedValue(_fence);
@@ -78,7 +78,7 @@ public sealed partial class Dx12GraphicsDevice
         } while (Dx12.GetCompletedValue(_fence) < point);
     }
 
-    protected override void SubmitCore(Commands commands)
+    protected override void SubmitCommands(Commands commands)
     {
         try {
             Dx12.Close(commands);
@@ -95,14 +95,14 @@ public sealed partial class Dx12GraphicsDevice
         }
     }
 
-    protected override void EndCore(Commands commands)
+    protected override void CloseCommands(Commands commands)
     {
         // Destroy abandoned command lists before releasing their allocator.
         _recording?.Dispose();
         _recording = null;
     }
 
-    protected override Task CompletionCore() => _completion;
+    protected override Task CaptureQueueCompletion() => _completion;
 
     private Task SignalCompletion(ulong point)
     {

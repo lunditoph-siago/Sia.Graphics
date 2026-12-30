@@ -11,7 +11,7 @@ public sealed partial class Dx12GraphicsDevice
 {
     protected override ShaderTarget Target => ShaderTarget.Dxil;
 
-    protected override IDisposable? RenderEmptyCore(Commands commands, in RenderTarget target)
+    protected override IDisposable? EncodeEmptyPass(Commands commands, in RenderTarget target)
     {
         if (target.Load != LoadOp.Clear) return null;
         var texture = GetTexture(target.Color.Id);
@@ -23,7 +23,7 @@ public sealed partial class Dx12GraphicsDevice
         return null;
     }
 
-    protected override NativePipeline CreateComputeCore(ShaderArtifact shader)
+    protected override NativePipeline CreateNativeComputePipeline(ShaderArtifact shader)
     {
         var group = shader.Entry.Workgroup!.Value;
         if (group.X > 1024 || group.Y > 1024 || group.Z > 64 || group.X * group.Y * group.Z > 1024)
@@ -31,7 +31,10 @@ public sealed partial class Dx12GraphicsDevice
         return new Pipeline(this, shader);
     }
 
-    protected override NativePipeline CreateRenderCore(ShaderArtifact vertex, ShaderArtifact fragment, Format color)
+    protected override NativePipeline CreateNativeRenderPipeline(
+        ShaderArtifact vertex,
+        ShaderArtifact fragment,
+        Format color)
         => new Pipeline(this, vertex, fragment, color);
 
     private sealed class Pipeline : NativePipeline

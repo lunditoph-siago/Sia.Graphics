@@ -1,4 +1,5 @@
 using Sia.Shader.Compiler;
+using Sia.Shader.Compiler.Diagnostics;
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Model;
 using Sia.Spirv.Compiler.LLVM;
@@ -14,6 +15,30 @@ internal static class OfflineShaderCompiler
         if (backend is null) LlvmToolchain.ValidateTarget(request.Target);
         else request.Target.ValidateForSpirv();
         if (request.EmitWgsl) request.Target.ValidateForWgsl();
+    }
+
+    internal static void ValidateSignature(ShaderKernel kernel)
+    {
+        foreach (var parameter in kernel.Parameters) {
+            if (parameter.Kind == KernelParameterKind.PushConstant &&
+                parameter.ScalarType is not (ShaderScalarType.Int32 or ShaderScalarType.UInt32 or
+                    ShaderScalarType.Float32)) {
+                var type = parameter.PhysicalLayout?.LogicalType.Name ?? parameter.ScalarType.ToString();
+                throw Unsupported($"Offline SPIR-V value parameter '{parameter.Name}' has type '{type}'. " +
+                    "Only int, uint and float scalars are supported.");
+            }
+            if (parameter.PhysicalLayout is not { LogicalType: var element }) continue;
+            foreach (var field in element.Fields) {
+                if (field.Type == ShaderScalarType.Struct) {
+                    throw Unsupported("Offline SPIR-V requires flat buffer elements. " +
+                        $"Buffer '{parameter.Name}' contains nested field '{element.Name}.{field.Name}'.");
+                }
+            }
+        }
+
+        ShaderCompilationException Unsupported(string message)
+            => new([new(CompilationDiagnosticIds.InvalidKernelSignature,
+                CompilationDiagnosticSeverity.Error, message, kernel.QualifiedName)]);
     }
 
     public static IReadOnlyList<SpirvArtifact> Compile(
@@ -32,6 +57,7 @@ internal static class OfflineShaderCompiler
         }
         foreach (var kernel in frontend.Kernels) {
             request.Target.ValidateStage(kernel.Stage);
+            ValidateSignature(kernel);
         }
 
         backend ??= LlvmShaderBackend.Open(request);

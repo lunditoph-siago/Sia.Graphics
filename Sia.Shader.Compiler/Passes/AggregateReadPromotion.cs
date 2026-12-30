@@ -8,7 +8,7 @@ internal static class AggregateReadPromotion
 {
     private sealed record Address(SsaValue Root, IReadOnlyList<ControlFlowInstruction> Path);
 
-    internal static void Run(ControlFlowFunction graph, bool dynamicCompositeIndexing = false)
+    public static void Run(ControlFlowFunction graph, bool dynamicCompositeIndexing = false)
     {
         var instructions = graph.Blocks.SelectMany(b => b.Instructions).ToArray();
         var definitions = instructions.Where(i => i.Result is not null).ToDictionary(i => i.Result!.Value.Id, i => i.Operation);
@@ -39,14 +39,17 @@ internal static class AggregateReadPromotion
         foreach (var instruction in instructions)
             foreach (var operand in instruction.Operation.Operands) {
                 if (!addresses.TryGetValue(operand.Id, out var address)) continue;
-                bool allowed = instruction.Operation switch {
+                var allowed = instruction.Operation switch {
                     ValueOperation.Let alias => alias.Value == operand,
                     ValueOperation.Access access => access.Base == operand && (dynamicCompositeIndexing
                         || access.Base.Type is not ShaderType.Pointer { Base: ShaderType.Array or ShaderType.Matrix }
                         || definitions.GetValueOrDefault(access.Index.Id) is ValueOperation.Literal),
                     ValueOperation.Member member => member.Base == operand,
                     ValueOperation.Load { MemoryAccess: null } load => load.Pointer == operand,
-                    ValueOperation.Store { MemoryAccess: null } store => store.Pointer == operand && address.Path.Count == 0 && store.Value != operand,
+                    ValueOperation.Store { MemoryAccess: null } store => store.Pointer == operand && store.Value != operand
+                        && (address.Path.Count == 0 || address.Path is [{ Operation: ValueOperation.Member }]
+                            && address.Root.Type is ShaderType.Pointer { Base: ShaderType.Structure { IsLocal: true } }
+                            && definitions[address.Root.Id] is ValueOperation.Local { ZeroInitialize: true }),
                     _ => false
                 };
                 if (!allowed) eligible.Remove(address.Root.Id);
@@ -64,7 +67,7 @@ internal static class AggregateReadPromotion
                     }
                     var value = graph.Value(((ShaderType.Pointer)address.Root.Type).Base);
                     block.Instructions.Add(instruction with { Result = value, Operation = new ValueOperation.Load(address.Root) });
-                    for (int index = 0; index < address.Path.Count; index++) {
+                    for (var index = 0; index < address.Path.Count; index++) {
                         var step = address.Path[index];
                         var result = index == address.Path.Count - 1 ? instruction.Result!.Value
                             : graph.Value(((ShaderType.Pointer)step.Result!.Value.Type).Base);
@@ -79,12 +82,30 @@ internal static class AggregateReadPromotion
                 }
                 if (instruction.Operation is ValueOperation.Store store && addresses.TryGetValue(store.Pointer.Id, out var target)
                     && eligible.Contains(target.Root.Id)) {
-                    block.Instructions.Add(instruction with { Operation = store with { Pointer = target.Root } }); continue;
+                    var value = target.Path is [{ Operation: ValueOperation.Member member }]
+                        ? UpdateField(graph, block, instruction, target.Root, member.Name, store.Value)
+                        : store.Value;
+                    block.Instructions.Add(instruction with { Operation = store with { Pointer = target.Root, Value = value } }); continue;
                 }
                 if (instruction.Result is { } alias && addresses.TryGetValue(alias.Id, out var projection)
                     && eligible.Contains(projection.Root.Id) && alias.Id != projection.Root.Id) continue;
                 block.Instructions.Add(instruction);
             }
         }
+    }
+
+    private static SsaValue UpdateField(ControlFlowFunction graph, ControlFlowBlock block, ControlFlowInstruction site,
+        SsaValue root, string name, SsaValue value)
+    {
+        SsaValue Emit(ShaderType type, ValueOperation operation)
+        {
+            var result = graph.Value(type);
+            block.Instructions.Add(site with { Result = result, Operation = operation });
+            return result;
+        }
+        var type = (ShaderType.Structure)((ShaderType.Pointer)root.Type).Base;
+        var previous = Emit(type, new ValueOperation.Load(root));
+        var fields = type.Members.Select(m => m.Name == name ? value : Emit(m.Type, new ValueOperation.Member(previous, m.Name)));
+        return Emit(type, new ValueOperation.Construct(fields.ToArray()));
     }
 }

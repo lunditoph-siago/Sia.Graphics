@@ -23,15 +23,19 @@ public sealed class ShapedText
 
 public static class TextShaper
 {
-    public static ShapedText Shape(string text, Font font, float fontSize, float? availableWidth) =>
-        Shape(text, font, [], fontSize, availableWidth);
+    public static ShapedText Shape(
+        string text,
+        Font font,
+        float fontSize,
+        float? availableWidth = null)
+        => Shape(text, font, [], fontSize, availableWidth);
 
     public static ShapedText Shape(
         string text,
         Font font,
         IReadOnlyList<Font> fallbackFonts,
         float fontSize,
-        float? availableWidth)
+        float? availableWidth = null)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(font);
@@ -82,7 +86,10 @@ public static class TextShaper
         return result;
     }
 
-    private static List<ResolvedGlyph?> ResolveGlyphs(string text, IReadOnlyList<Font> fonts, float fontSize)
+    private static List<ResolvedGlyph?> ResolveGlyphs(
+        string text,
+        IReadOnlyList<Font> fonts,
+        float fontSize)
     {
         var result = new List<ResolvedGlyph?>();
         Font? previousFont = null;
@@ -121,7 +128,8 @@ public static class TextShaper
     }
 
     private static List<(int Start, int Count)> Wrap(
-        IReadOnlyList<ResolvedGlyph?> glyphs, float? availableWidth)
+        IReadOnlyList<ResolvedGlyph?> glyphs,
+        float? availableWidth)
     {
         var lines = new List<(int Start, int Count)>();
         var start = 0;

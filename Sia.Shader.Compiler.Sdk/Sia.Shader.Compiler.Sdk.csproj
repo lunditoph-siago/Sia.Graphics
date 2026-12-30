@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <PackageDescription>Build-time shader compilation and typed binding generation for Sia.Graphics.</PackageDescription>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);CollectShaderCompiler</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Sia.Shader.Compiler.Tool/Sia.Shader.Compiler.Tool.csproj"
+                      ReferenceOutputAssembly="false" Private="false" OutputItemType="_ShaderCompiler" />
+    <Content Include="../Sia.Shader.Compiler.Tool/build/Sia.Shader.Compiler.targets" PackagePath="Sdk/Sdk.targets" />
+    <Content Include="AutoImport.props" PackagePath="Sdk/" />
+    <PackageReference Include="Microsoft.Direct3D.DXC" Version="[1.9.2602.17]"
+                      GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all" />
+    <Content Include="$(PkgMicrosoft_Direct3D_DXC)/build/native/bin/**/dxc.exe;
+                      $(PkgMicrosoft_Direct3D_DXC)/build/native/bin/**/dxcompiler.dll;
+                      $(PkgMicrosoft_Direct3D_DXC)/build/native/bin/**/dxil.dll"
+             PackagePath="tools/$(TargetFramework)/dxc/" />
+    <Content Include="$(PkgMicrosoft_Direct3D_DXC)/LICEN*.txt;$(PkgMicrosoft_Direct3D_DXC)/distributable_files.txt"
+             PackagePath="licenses/" />
+  </ItemGroup>
+
+  <Target Name="CollectShaderCompiler" DependsOnTargets="Build">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="@(_ShaderCompiler);
+                                       @(_ShaderCompiler->'%(RootDir)%(Directory)%(Filename).deps.json');
+                                       @(_ShaderCompiler->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');
+                                       @(_ShaderCompiler->'%(RootDir)%(Directory)Microsoft.CodeAnalysis.dll');
+                                       @(_ShaderCompiler->'%(RootDir)%(Directory)Microsoft.CodeAnalysis.CSharp.dll');
+                                       @(_ShaderCompiler->'%(RootDir)%(Directory)Sia.Shader.Compiler.dll');
+                                       @(_ShaderCompiler->'%(RootDir)%(Directory)Sia.Shader.dll')"
+                              PackagePath="tools/$(TargetFramework)/" />
+    </ItemGroup>
+  </Target>
+</Project>

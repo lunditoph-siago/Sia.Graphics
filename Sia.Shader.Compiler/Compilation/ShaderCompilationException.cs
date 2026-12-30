@@ -2,22 +2,15 @@ using Sia.Shader.Compiler.Diagnostics;
 
 namespace Sia.Shader.Compiler;
 
-public sealed class ShaderCompilationException : Exception
+public sealed class ShaderCompilationException(string message) : Exception(message)
 {
     public ShaderCompilationException(IReadOnlyList<CompilationDiagnostic> diagnostics)
-        : base(CreateMessage(diagnostics))
+        : this(string.Join(
+            Environment.NewLine,
+            diagnostics.Select(static diagnostic => diagnostic.ToString())))
     {
-        Diagnostics = diagnostics;
+        Diagnostics = Array.AsReadOnly(diagnostics.ToArray());
     }
 
-    public ShaderCompilationException(string message)
-        : base(message)
-    {
-        Diagnostics = [];
-    }
-
-    public IReadOnlyList<CompilationDiagnostic> Diagnostics { get; }
-
-    private static string CreateMessage(IReadOnlyList<CompilationDiagnostic> diagnostics) =>
-        string.Join(Environment.NewLine, diagnostics.Select(static diagnostic => diagnostic.ToString()));
+    public IReadOnlyList<CompilationDiagnostic> Diagnostics { get; } = [];
 }

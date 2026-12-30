@@ -10,9 +10,9 @@ internal sealed partial class RuntimeShaderLowering
     private Dictionary<string, ControlFlowFunction> ReadGraphs()
     {
         var graphs = new Dictionary<string, ControlFlowFunction>(StringComparer.Ordinal);
-        foreach (var function in cilFunctions) {
-            var returnOverride = ReferenceEquals(function.Signature, entry) ? entryResult : null;
-            var graph = ReadGraph(function, module, returnOverride);
+        foreach (var function in _cilFunctions) {
+            var returnOverride = ReferenceEquals(function.Signature, _entry) ? _entryResult : null;
+            var graph = ReadGraph(function, _module, returnOverride);
             function.Signature.Body = new();
             graphs.Add(function.Signature.Name, graph);
         }
@@ -28,6 +28,7 @@ internal sealed partial class RuntimeShaderLowering
         var blocks = input.Blocks.ToDictionary(static block => block.Id, _ => graph.Block());
         foreach (var block in input.Blocks) {
             foreach (var parameter in input.Incoming[block.Id]) {
+                if (parameter.Place) continue;
                 var value = graph.Value(parameter.Expression.Type);
                 blocks[block.Id].Parameters.Add(value);
                 reader.NativeBind(((Expression.Reference)parameter.Expression).Name, value);

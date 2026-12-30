@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 
@@ -10,7 +11,8 @@ public sealed class IntrinsicCatalog : IDisposable
     private readonly Stream? _stream;
     private readonly PEReader? _peReader;
     private readonly MetadataReader? _reader;
-    private readonly Dictionary<(string DeclaringType, string Name, string Parameters), IntrinsicKind?> _cache = [];
+    private readonly Dictionary<(string DeclaringType, string Name),
+        List<(MethodSignature<KernelType> Signature, IntrinsicKind? Kind)>> _cache = [];
 
     private IntrinsicCatalog(Stream? stream, PEReader? peReader, MetadataReader? reader)
     {
@@ -35,17 +37,17 @@ public sealed class IntrinsicCatalog : IDisposable
     }
 
     public static IntrinsicCatalog Open(ReadOnlyMemory<byte> assemblyImage)
+        => Open(ImmutableArray.Create(assemblyImage.Span));
+
+    public static IntrinsicCatalog Open(ImmutableArray<byte> assemblyImage)
     {
-        if (assemblyImage.IsEmpty) return new IntrinsicCatalog(null, null, null);
-        var stream = new MemoryStream(assemblyImage.ToArray(), writable: false);
-        PEReader? peReader = null;
+        if (assemblyImage.IsDefaultOrEmpty) return new IntrinsicCatalog(null, null, null);
+        var peReader = new PEReader(assemblyImage);
         try {
-            peReader = new PEReader(stream, PEStreamOptions.PrefetchEntireImage);
-            return new IntrinsicCatalog(stream, peReader, peReader.GetMetadataReader());
+            return new IntrinsicCatalog(null, peReader, peReader.GetMetadataReader());
         }
         catch {
-            peReader?.Dispose();
-            stream.Dispose();
+            peReader.Dispose();
             throw;
         }
     }
@@ -59,22 +61,25 @@ public sealed class IntrinsicCatalog : IDisposable
             return null;
         }
 
-        var key = (declaringType, name, FormatParameters(signature));
-        if (_cache.TryGetValue(key, out var cached)) {
-            return cached;
+        var key = (declaringType, name);
+        if (!_cache.TryGetValue(key, out var overloads)) {
+            _cache.Add(key, overloads = []);
+        }
+        foreach (var candidate in overloads) {
+            if (KernelType.SignatureMatches(candidate.Signature, signature)) return candidate.Kind;
         }
 
-        var kind = ResolveCore(declaringType, name, signature);
-        _cache[key] = kind;
+        var kind = FindInMetadata(_reader, declaringType, name, signature);
+        overloads.Add((signature, kind));
         return kind;
     }
 
-    private IntrinsicKind? ResolveCore(
+    private static IntrinsicKind? FindInMetadata(
+        MetadataReader reader,
         string declaringType,
         string name,
         MethodSignature<KernelType> signature)
     {
-        var reader = _reader!;
         foreach (var typeHandle in reader.TypeDefinitions) {
             if (MetadataNames.GetTypeName(reader, typeHandle) != declaringType) {
                 continue;
@@ -88,7 +93,7 @@ public sealed class IntrinsicCatalog : IDisposable
                 }
 
                 var candidate = method.DecodeSignature(new KernelTypeProvider(), genericContext: null);
-                if (!SignatureMatches(candidate, signature)) {
+                if (!KernelType.SignatureMatches(candidate, signature)) {
                     continue;
                 }
 
@@ -99,17 +104,11 @@ public sealed class IntrinsicCatalog : IDisposable
         return null;
     }
 
-    private static bool SignatureMatches(
-        MethodSignature<KernelType> candidate,
-        MethodSignature<KernelType> target) =>
-        candidate.Header.IsInstance == target.Header.IsInstance &&
-        candidate.ParameterTypes.SequenceEqual(target.ParameterTypes);
-
     private static IntrinsicKind? FindIntrinsicKind(MetadataReader reader, MethodDefinition method)
     {
         foreach (var attributeHandle in method.GetCustomAttributes()) {
             var attribute = reader.GetCustomAttribute(attributeHandle);
-            if (MetadataNames.GetAttributeTypeName(reader, attribute) != MetadataNames.IntrinsicAttributeName) {
+            if (MetadataNames.GetAttributeTypeName(reader, attribute) != MetadataNames.k_IntrinsicAttributeName) {
                 continue;
             }
 
@@ -119,9 +118,6 @@ public sealed class IntrinsicCatalog : IDisposable
 
         return null;
     }
-
-    private static string FormatParameters(MethodSignature<KernelType> signature) =>
-        string.Join('|', signature.ParameterTypes.Select(static type => type.Name));
 
     public void Dispose()
     {

@@ -73,7 +73,7 @@ public sealed class NativeCompilerTests
 
     private static void AssertIlStorageResults(string compiler, string name, uint first, uint second)
     {
-        // Compile SPIR-V 1.3 directly for Tint's reader; never rewrite a header.
+        // Tint reads SPIR-V 1.3. Compile for that version so the instructions match the header.
         byte[] binary = SpirvTestAssembly.CompileRuntime(typeof(MemorySemanticsShaders), name, new() { Spirv = new() { Version = 0x00010300 } });
         string output = NativeCompiler.ReadSpirv(compiler, binary);
         Assert.False(string.IsNullOrWhiteSpace(output));

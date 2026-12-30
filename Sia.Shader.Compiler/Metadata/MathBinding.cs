@@ -22,6 +22,13 @@ internal static class MathBinding
         if (declaringType == k_MathTypeName) {
             return ResolveMathFunction(name, signature);
         }
+        // Only the estimate permits either fused or separate rounding on the GPU.
+        if (declaringType == k_FloatTypeName && name == nameof(float.MultiplyAddEstimate)
+            && !signature.Header.IsInstance && signature.GenericParameterCount == 0
+            && signature.ReturnType is { Name: k_FloatTypeName, IsByReference: false }
+            && IsParams(signature.ParameterTypes, k_FloatTypeName, k_FloatTypeName, k_FloatTypeName)) {
+            return IntrinsicKind.MultiplyAddEstimate;
+        }
         return null;
     }
 
@@ -68,13 +75,15 @@ internal static class MathBinding
             }
         }
         return name switch {
-            "asfloat" when IsAsFloat(parameters, signature.ReturnType.Name) => IntrinsicKind.AsFloat,
+            "asfloat" when IsBitcast(signature, k_FloatTypeName, k_UIntTypeName) => IntrinsicKind.AsFloat,
+            "asuint" when IsBitcast(signature, k_UIntTypeName, k_FloatTypeName) => IntrinsicKind.AsUInt,
             "f16tof32" when IsF16ToF32(parameters, signature.ReturnType.Name) => IntrinsicKind.UnpackHalf,
             "sqrt" when IsSameFloatShape(parameters, 1) => IntrinsicKind.Sqrt,
             "sin" when IsSameFloatShape(parameters, 1) => IntrinsicKind.Sin,
             "cos" when IsSameFloatShape(parameters, 1) => IntrinsicKind.Cos,
             "pow" when IsSameFloatShape(parameters, 2) => IntrinsicKind.Pow,
             "abs" when IsSameFloatShape(parameters, 1) => IntrinsicKind.Abs,
+            "floor" when IsSameFloatShape(parameters, 1) => IntrinsicKind.Floor,
             "rsqrt" when IsSameFloatShape(parameters, 1) => IntrinsicKind.InverseSqrt,
             "min" when IsSameFloatShape(parameters, 2) => IntrinsicKind.MathMin,
             "max" when IsSameFloatShape(parameters, 2) => IntrinsicKind.MathMax,
@@ -152,18 +161,19 @@ internal static class MathBinding
         TryGetVectorShape(parameters[0].Name, out var scalarType, out _) &&
         scalarType == k_BoolTypeName;
 
-    private static bool IsAsFloat(IReadOnlyList<KernelType> parameters, string returnType)
+    private static bool IsBitcast(MethodSignature<KernelType> signature, string target, string source)
     {
-        if (parameters.Count != 1) {
+        if (signature.Header.IsInstance || signature.GenericParameterCount != 0 || signature.ReturnType.IsByReference ||
+            signature.ParameterTypes is not [{ IsByReference: false } input]) {
             return false;
         }
-        if (returnType == k_FloatTypeName) {
-            return parameters[0].Name is k_IntTypeName or k_UIntTypeName;
+        var result = signature.ReturnType.Name;
+        if (result == target) {
+            return input.Name == source || input.Name == k_IntTypeName;
         }
-        return TryGetVectorShape(returnType, out var resultScalar, out var resultLength) &&
-            resultScalar == k_FloatTypeName &&
-            TryGetVectorShape(parameters[0].Name, out var inputScalar, out var inputLength) &&
-            inputScalar is k_IntTypeName or k_UIntTypeName && inputLength == resultLength;
+        return TryGetVectorShape(result, out var resultScalar, out var resultLength) &&
+            resultScalar == target && TryGetVectorShape(input.Name, out var inputScalar, out var inputLength) &&
+            (inputScalar == source || inputScalar == k_IntTypeName) && inputLength == resultLength;
     }
 
     private static bool IsF16ToF32(IReadOnlyList<KernelType> parameters, string returnType)

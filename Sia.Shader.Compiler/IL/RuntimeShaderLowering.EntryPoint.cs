@@ -1,4 +1,7 @@
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using Sia.Shader.Compiler.Legalization;
+using Sia.Shader.Compiler.Metadata;
 using Sia.Shader.Compiler.Model;
 using Sia.Shader.Compiler.Translation.IR;
 
@@ -8,7 +11,7 @@ internal sealed partial class RuntimeShaderLowering
 {
     private void LowerEntryPoint(ShaderKernel kernel, KernelAbiLayout layout)
     {
-        entry = new ShaderFunction(kernel.Name) {
+        _entry = new ShaderFunction(kernel.Name) {
             Stage = kernel.Stage,
             WorkgroupSize = [
                 Expression.U32(kernel.WorkgroupSize.X),
@@ -16,31 +19,70 @@ internal sealed partial class RuntimeShaderLowering
                 Expression.U32(kernel.WorkgroupSize.Z)
             ]
         };
-        module.Functions.Add(entry);
+        _module.Functions.Add(_entry);
         if (kernel.ReturnLayout is { } result) {
-            entry.ReturnType = IoType(result);
+            _entry.ReturnType = IoType(result);
         }
 
         var arguments = BindEntryParameters(kernel, layout);
-        Function(entry, kernel.MetadataToken, arguments, kernel.ControlFlowGraph);
+        Function(_entry, kernel.MetadataToken, arguments, kernel.ControlFlowGraph);
         BindOutputIntrinsics();
+    }
+
+    private HashSet<int>? AtomicParameters(ShaderKernel kernel)
+    {
+        // Cache parameter indices because each caller can supply different buffers.
+        var cache = new Dictionary<int, HashSet<int>?>();
+        return Visit(kernel.MetadataToken, kernel.ControlFlowGraph);
+
+        HashSet<int>? Visit(int token, CilControlFlowGraph? graph = null)
+        {
+            if (cache.TryGetValue(token, out var cached)) return cached;
+            cache[token] = null; // Cycles and unknown origins require conservative binding.
+            var handle = (MethodDefinitionHandle)MetadataTokens.EntityHandle(token);
+            if (graph is null) {
+                var method = metadata.GetMethodDefinition(handle);
+                if (method.RelativeVirtualAddress == 0 ||
+                    pe.GetMethodBody(method.RelativeVirtualAddress).GetILBytes() is not { } bytes) return null;
+                graph = CilControlFlowGraph.Decode(bytes);
+            }
+            var view = new ShaderCilView(graph, calls);
+            var stack = new CilStackAnalyzer(metadata, handle);
+            var parameters = new HashSet<int>();
+            foreach (var block in view.ReachableBlocks) {
+                for (var index = 0; index < block.Instructions.Count; index++) {
+                    if (block.Instructions[index].OpCode.Name is not ("call" or "callvirt" or "newobj")) continue;
+                    var call = view.ResolveCall(block, index);
+                    if (call.Intrinsic is IntrinsicKind.AtomicAdd or IntrinsicKind.AtomicExchange) {
+                        if (stack.ArgumentSource(view, block, index, call.ParameterCount) is not int receiver) return null;
+                        parameters.Add(receiver);
+                    }
+                    else if (call.Intrinsic is null && MetadataTokens.EntityHandle(call.MetadataToken).Kind == HandleKind.MethodDefinition
+                        && call.Signature.ParameterTypes.Any(static p => p.Name is MetadataNames.k_StorageBufferName or MetadataNames.k_WorkgroupMemoryName)) {
+                        if (Visit(call.MetadataToken) is not { } used) return null;
+                        foreach (var position in used) {
+                            var depth = call.ParameterCount + (call.IsInstance ? 1 : 0) - 1 - position;
+                            if (stack.ArgumentSource(view, block, index, depth) is not int source) return null;
+                            parameters.Add(source);
+                        }
+                    }
+                }
+            }
+            return cache[token] = parameters;
+        }
     }
 
     private Value[] BindEntryParameters(ShaderKernel kernel, KernelAbiLayout layout)
     {
-        var (parameters, packedType) = DeclarePushConstants(kernel, layout);
-        var usesAtomics = kernel.ControlFlowGraph.Blocks
-            .SelectMany(static block => block.Instructions)
-            .Any(instruction => instruction.OpCode.Name is "call" or "callvirt"
-                && calls.Resolve(instruction.Operand.GetInt32(instruction.Offset)).Intrinsic
-                    is IntrinsicKind.AtomicAdd or IntrinsicKind.AtomicExchange);
+        var (parameters, packedType) = DeclarePushConstants(layout);
+        var atomics = AtomicParameters(kernel);
 
         var arguments = new Value[kernel.Parameters.Count];
         foreach (var (parameter, slot) in layout.GetParameters(kernel)) {
             var name = $"sia_resource_{parameter.Position}";
             if (parameter.StageIoLayout is { } input) {
                 var type = IoType(input);
-                entry.Arguments.Add(new(name, type));
+                _entry.Arguments.Add(new(name, type));
                 arguments[parameter.Position] = new(new Expression.Reference(name, type));
                 continue;
             }
@@ -50,16 +92,17 @@ internal sealed partial class RuntimeShaderLowering
                 case KernelParameterKind.SampledTexture2DArray:
                 case KernelParameterKind.Sampler:
                     var handle = HandleType(parameter.Kind);
-                    module.Globals.Add(new(name, handle, AddressSpace.Handle, StorageAccess.Read,
+                    _module.Globals.Add(new(name, handle, AddressSpace.Handle, StorageAccess.Read,
                         new(KernelAbiLayout.DescriptorSet, (uint)slot.Binding!.Value)));
                     arguments[parameter.Position] = new(new Expression.Reference(name, handle));
                     break;
                 case KernelParameterKind.PushConstant:
                     var element = ParameterElementType(parameter);
-                    arguments[parameter.Position] = new(LoadPushConstant(parameters!, packedType, slot.Scalar!.Value, element));
+                    var index = slot.Scalar!.Value.Index;
+                    arguments[parameter.Position] = new(LoadPushConstant(parameters!, packedType, ref index, element));
                     break;
                 default:
-                    arguments[parameter.Position] = BindBuffer(kernel, parameter, name, usesAtomics, slot.Binding);
+                    arguments[parameter.Position] = BindBuffer(kernel, parameter, name, atomics?.Contains(parameter.Position) ?? true, slot.Binding);
                     break;
             }
         }
@@ -67,7 +110,6 @@ internal sealed partial class RuntimeShaderLowering
     }
 
     private (Expression.Reference? Reference, ShaderType.Array? PackedType) DeclarePushConstants(
-        ShaderKernel kernel,
         KernelAbiLayout layout)
     {
         if (layout.ScalarCount == 0) {
@@ -79,19 +121,15 @@ internal sealed partial class RuntimeShaderLowering
             ? new ShaderType.Array(new ShaderType.Vector(ScalarSlot.VectorWidth, ShaderType.U32), (uint)block.VectorCount)
             : null;
         var members = packedType is null
-            ? layout.GetParameters(kernel)
-                .Where(static entry => entry.Slot.Scalar is not null)
-                .Select(static entry => {
-                    var slot = entry.Slot.Scalar!.Value;
-                    return new StructMember($"p{slot.Index}", Type(entry.Parameter.ScalarType), (uint)slot.ByteOffset);
-                }).ToArray()
+            ? layout.Scalars.Select(static (scalar, i) =>
+                new StructMember($"p{i}", Type(scalar.Type), (uint)scalar.ByteOffset)).ToArray()
             : [new StructMember("data", packedType)];
         var type = new ShaderType.Structure("SiaParameters", members);
-        module.Structures.Add(type);
+        _module.Structures.Add(type);
 
         var space = packedType is null ? AddressSpace.Immediate : AddressSpace.Uniform;
         const string name = "sia_parameters";
-        module.Globals.Add(new(name, type, space, StorageAccess.Read,
+        _module.Globals.Add(new(name, type, space, StorageAccess.Read,
             packed is { } binding ? new(KernelAbiLayout.DescriptorSet, (uint)binding.Binding) : null));
         return (new(name, new ShaderType.Pointer(type, space, StorageAccess.Read)), packedType);
     }
@@ -99,9 +137,22 @@ internal sealed partial class RuntimeShaderLowering
     private static Expression LoadPushConstant(
         Expression parameters,
         ShaderType.Array? packedType,
-        ScalarSlot slot,
+        ref int index,
         ShaderType element)
     {
+        if (element is ShaderType.Structure structure) {
+            var values = new Expression[structure.Members.Count];
+            for (var i = 0; i < values.Length; i++)
+                values[i] = LoadPushConstant(parameters, packedType, ref index, structure.Members[i].Type);
+            return new Expression.Construct(element, values);
+        }
+        if (element is ShaderType.Vector shape) {
+            var lanes = new Expression[shape.Size];
+            for (var i = 0; i < lanes.Length; i++)
+                lanes[i] = LoadPushConstant(parameters, packedType, ref index, shape.Component);
+            return new Expression.Construct(element, lanes);
+        }
+        var slot = new ScalarSlot(index++);
         if (packedType is null) {
             return new Expression.Load(new Expression.Member(parameters, $"p{slot.Index}", Pointer(parameters, element)));
         }
@@ -141,36 +192,36 @@ internal sealed partial class RuntimeShaderLowering
         var array = new ShaderType.Array(element, count,
             parameter.PhysicalLayout is { } layout ? (uint)layout.ArrayStride : null);
         if (space == AddressSpace.Workgroup) {
-            module.Globals.Add(new(name, array, space, access));
+            _module.Globals.Add(new(name, array, space, access));
             return new(new Expression.Reference(name, new ShaderType.Pointer(array, space, access)), Place: true);
         }
 
         var wrapper = new ShaderType.Structure($"SiaResource{parameter.Position}", [new("data", array)]);
-        module.Structures.Add(wrapper);
-        module.Globals.Add(new(name, wrapper, space, access, new(KernelAbiLayout.DescriptorSet, (uint)binding!.Value)));
+        _module.Structures.Add(wrapper);
+        _module.Globals.Add(new(name, wrapper, space, access, new(KernelAbiLayout.DescriptorSet, (uint)binding!.Value)));
         var reference = new Expression.Reference(name, new ShaderType.Pointer(wrapper, space, access));
         return new(new Expression.Member(reference, "data", Pointer(reference, array)), Place: true);
     }
 
     private void BindOutputIntrinsics()
     {
-        if (outputs.Count == 0) return;
-        if (entry.ReturnType is not ShaderType.Void) {
+        if (_outputs.Count == 0) return;
+        if (_entry.ReturnType is not ShaderType.Void) {
             throw Error(0, "Explicit stage results cannot be combined with GPU output intrinsics.");
         }
 
-        var members = new StructMember[outputs.Count];
-        var values = new Expression[outputs.Count];
+        var members = new StructMember[_outputs.Count];
+        var values = new Expression[_outputs.Count];
         var index = 0;
-        foreach (var ((location, flat), target) in outputs) {
+        foreach (var ((location, flat), target) in _outputs) {
             var name = location.HasValue ? $"output{location}" : "position";
             members[index] = new(name, ValueType(target), Binding: IntrinsicBinding(location, flat));
             values[index++] = new Expression.Load(target);
         }
         var type = new ShaderType.Structure("SiaOutput", members);
-        module.Structures.Add(type);
-        entry.ReturnType = type;
-        entryResult = new Expression.Construct(type, values);
+        _module.Structures.Add(type);
+        _entry.ReturnType = type;
+        _entryResult = new Expression.Construct(type, values);
     }
 
     private static ShaderType HandleType(KernelParameterKind kind)
@@ -185,28 +236,29 @@ internal sealed partial class RuntimeShaderLowering
 
     private ShaderType.Structure PhysicalType(PhysicalStructLayout layout)
     {
-        if (structures.TryGetValue(layout.LogicalType.Name, out var existing)) {
+        if (_structures.TryGetValue(layout.LogicalType.Name, out var existing)) {
             return existing;
         }
         var fields = layout.LogicalType.Fields.Select((field, index) => {
             var physical = layout.GetLogicalMember(index);
-            return new StructMember(field.Name, Type(field.Type), (uint)physical.Offset);
+            var type = physical.Structure is { } child ? PhysicalType(child) : Type(field.Type);
+            return new StructMember(field.Name, type, (uint)physical.Offset);
         }).ToArray();
         var type = new ShaderType.Structure(Name("structure"), fields);
-        structures.Add(layout.LogicalType.Name, type);
-        module.Structures.Add(type);
+        _structures.Add(layout.LogicalType.Name, type);
+        _module.Structures.Add(type);
         return type;
     }
 
     private ShaderType.Structure IoType(StageIoLayout layout)
     {
-        if (structures.TryGetValue(layout.Name, out var existing)) {
+        if (_structures.TryGetValue(layout.Name, out var existing)) {
             return existing;
         }
         var fields = layout.Fields.Select(StageIoMember).ToArray();
         var type = new ShaderType.Structure(Name("io"), fields);
-        structures.Add(layout.Name, type);
-        module.Structures.Add(type);
+        _structures.Add(layout.Name, type);
+        _module.Structures.Add(type);
         return type;
     }
 

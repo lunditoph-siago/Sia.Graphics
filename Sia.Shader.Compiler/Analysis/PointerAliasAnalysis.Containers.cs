@@ -5,7 +5,7 @@ namespace Sia.Shader.Compiler.Translation.Proc;
 
 internal static partial class PointerAliasAnalysis
 {
-    internal static bool IsZero(SsaValue value, IReadOnlyDictionary<int, ControlFlowInstruction> definitions)
+    public static bool IsZero(SsaValue value, IReadOnlyDictionary<int, ControlFlowInstruction> definitions)
         => definitions.GetValueOrDefault(value.Id)?.Operation switch {
             ValueOperation.Literal literal => literal.Value is 0 or 0u or 0L or 0UL or (short)0 or (ushort)0,
             ValueOperation.Construct { Components.Count: 0 } => true,
@@ -14,7 +14,7 @@ internal static partial class PointerAliasAnalysis
             _ => false
         };
 
-    internal static Dictionary<int, HashSet<ShaderType?>> Containers(Module module, ControlFlowFunction graph)
+    public static Dictionary<int, HashSet<ShaderType?>> Containers(Module module, ControlFlowFunction graph)
     {
         var roots = Origins(module, graph);
         var containers = roots.Keys.ToDictionary(id => id, _ => new HashSet<ShaderType?>());
@@ -28,11 +28,11 @@ internal static partial class PointerAliasAnalysis
             void Add(SsaValue value, IEnumerable<ShaderType?> incoming)
             {
                 if (!containers.TryGetValue(value.Id, out var current)) return;
-                int before = current.Count; current.UnionWith(incoming); changed |= before != current.Count;
+                var before = current.Count; current.UnionWith(incoming); changed |= before != current.Count;
             }
             foreach (var instruction in instructions) {
                 if (instruction.Result is not { Type: ShaderType.Pointer } result) continue;
-                IEnumerable<ShaderType?> incoming = instruction.Operation switch {
+                var incoming = instruction.Operation switch {
                     ValueOperation.Symbol or ValueOperation.Local or ValueOperation.Construct { Components.Count: 0 } => [null],
                     ValueOperation.Let alias => Of(alias.Value),
                     ValueOperation.Access access => [((ShaderType.Pointer)access.Base.Type).Base],
@@ -45,7 +45,7 @@ internal static partial class PointerAliasAnalysis
                 Add(result, incoming);
             }
             foreach (var edge in graph.Blocks.SelectMany(b => b.Terminator!.Edges))
-                for (int i = 0; i < edge.Arguments.Count; i++) Add(blocks[edge.Target].Parameters[i], Of(edge.Arguments[i]));
+                for (var i = 0; i < edge.Arguments.Count; i++) Add(blocks[edge.Target].Parameters[i], Of(edge.Arguments[i]));
         } while (changed);
         return containers;
     }

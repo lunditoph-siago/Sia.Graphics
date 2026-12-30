@@ -1,0 +1,87 @@
+<Project>
+  <PropertyGroup>
+    <_SiaShaderTargetsImported>true</_SiaShaderTargetsImported>
+    <_SiaShaderHost Condition="'$(DotNetHostPath)' != ''">$(DotNetHostPath)</_SiaShaderHost>
+    <_SiaShaderHost Condition="'$(_SiaShaderHost)' == ''">$(DOTNET_HOST_PATH)</_SiaShaderHost>
+    <_SiaShaderHost Condition="'$(_SiaShaderHost)' == ''">dotnet</_SiaShaderHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <_SiaShaderReference Include="@(ProjectReference->WithMetadataValue('OutputItemType','SiaShader'))" />
+    <ProjectReference Update="@(_SiaShaderReference)" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../Sia.Shader.Compiler.Tool.csproj"
+                      Condition="'$(_SiaShaderUseWorkload)' != 'true'"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained"
+                      ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" OutputItemType="_SiaShaderTool" />
+  </ItemGroup>
+
+  <Target Name="_PrepareSiaShaders" DependsOnTargets="ResolveReferences">
+    <Error Condition="'$(DesignTimeBuild)' != 'true' And '@(_SiaShaderReference)' != '' And '@(SiaShader->Count())' != '1'"
+           Text="Expected one implementation assembly from ProjectReference OutputItemType=&quot;SiaShader&quot;." />
+    <PropertyGroup>
+      <SiaShaderTargets Condition="'$(SiaShaderTargets)' == '' And ('$(TargetPlatformIdentifier)' == 'browser' Or '$(RuntimeIdentifier)' == 'browser-wasm')">wgsl</SiaShaderTargets>
+      <SiaShaderTargets Condition="'$(SiaShaderTargets)' == '' And $([MSBuild]::IsOSPlatform('Windows'))">wgsl,spirv,dxil</SiaShaderTargets>
+      <SiaShaderTargets Condition="'$(SiaShaderTargets)' == ''">wgsl,spirv</SiaShaderTargets>
+      <SiaShaderGraph Condition="'$(SiaShaderGraph)' == ''">false</SiaShaderGraph>
+      <_SiaShaderGraph Condition="'$(SiaShaderGraph)' == 'true'">--graph</_SiaShaderGraph>
+      <_SiaShaderOutput>$(IntermediateOutputPath)Shaders/$(SiaShaderTargets)/$(SiaShaderGraph)</_SiaShaderOutput>
+      <_SiaShaderDeclarations Condition="'$(DesignTimeBuild)' == 'true' And '$(_SiaShaderUseWorkload)' == 'true' And '@(_SiaShaderReference)' == ''">--declarations</_SiaShaderDeclarations>
+      <_SiaShaderOutput Condition="'$(_SiaShaderDeclarations)' != ''">$(_SiaShaderOutput)/DesignTime</_SiaShaderOutput>
+      <_SiaShaderStamp>$(_SiaShaderOutput)/Shaders.cache</_SiaShaderStamp>
+      <_SiaShaderStamp Condition="!Exists('$(_SiaShaderOutput)/Shaders.g.cs')">$(_SiaShaderOutput)/NoShaders.cache</_SiaShaderStamp>
+      <_SiaShaderEntry Condition="'$(SiaShaderEntry)' != ''">--entry &quot;$(SiaShaderEntry)&quot;</_SiaShaderEntry>
+      <_SiaShaderSelection>$(_SiaShaderEntry) @(SiaShaderRender->'--render &quot;%(Identity)=%(Vertex),%(Fragment)&quot;', ' ')</_SiaShaderSelection>
+      <_SiaShaderDxcDir Condition="'$(_SiaShaderUseWorkload)' == 'true' And $([MSBuild]::IsOSPlatform('Windows'))">dxc/$(NETCoreSdkRuntimeIdentifier.Replace('win-', ''))/</_SiaShaderDxcDir>
+      <_SiaShaderInput>--assembly &quot;@(SiaShader)&quot;</_SiaShaderInput>
+      <_SiaShaderInput Condition="'@(_SiaShaderReference)' == ''">$(_SiaShaderDeclarations) --sources &quot;$(_SiaShaderOutput)/Inline.rsp&quot;</_SiaShaderInput>
+    </PropertyGroup>
+    <ItemGroup>
+      <_SiaShaderTool Include="$(MSBuildThisFileDirectory)../tools/net11.0/Sia.Shader.Compiler.Tool.dll"
+                      Condition="'$(_SiaShaderUseWorkload)' == 'true'" />
+      <_SiaShaderDependencies Include="@(_SiaShaderTool->'%(RootDir)%(Directory)Sia.Shader.dll');
+                                       @(_SiaShaderTool->'%(RootDir)%(Directory)Sia.Shader.Compiler.dll');
+                                       @(SiaShader->'%(RootDir)%(Directory)Sia.Shader.dll'->Exists())" />
+      <_SiaShaderDependencies Include="@(_SiaShaderTool->'%(RootDir)%(Directory)$(_SiaShaderDxcDir)dxc.exe');
+                                       @(_SiaShaderTool->'%(RootDir)%(Directory)$(_SiaShaderDxcDir)dxcompiler.dll');
+                                       @(_SiaShaderTool->'%(RootDir)%(Directory)$(_SiaShaderDxcDir)dxil.dll')"
+                              Condition="'$(DesignTimeBuild)' != 'true' And $([MSBuild]::IsOSPlatform('Windows')) And $(SiaShaderTargets.ToLowerInvariant().Contains('dxil'))" />
+    </ItemGroup>
+    <ItemGroup Condition="'@(_SiaShaderReference)' == '' And ('$(DesignTimeBuild)' != 'true' Or '$(_SiaShaderDeclarations)' != '')">
+      <_SiaShaderOptions Include="-target:library;-nostdlib;-optimize+;-deterministic" />
+      <_SiaShaderOptions Include="-langversion:$(LangVersion)" Condition="'$(LangVersion)' != ''" />
+      <_SiaShaderOptions Include="-define:$(DefineConstants.Replace(';', ','))" Condition="'$(DefineConstants)' != ''" />
+      <_SiaShaderOptions Include="-checked+" Condition="'$(CheckForOverflowUnderflow)' == 'true'" />
+      <_SiaShaderOptions Include="-unsafe+" Condition="'$(AllowUnsafeBlocks)' == 'true'" />
+      <_SiaShaderDependencies Include="@(Compile);@(ReferencePath);$(_SiaShaderOutput)/Inline.rsp;
+                                       @(_SiaShaderTool->'%(RootDir)%(Directory)Microsoft.CodeAnalysis.dll');
+                                       @(_SiaShaderTool->'%(RootDir)%(Directory)Microsoft.CodeAnalysis.CSharp.dll')" />
+    </ItemGroup>
+    <!-- Nested response files are missing from the target's Inputs. -->
+    <PropertyGroup>
+      <_SiaShaderOptionText>@(_SiaShaderOptions)</_SiaShaderOptionText>
+      <_SiaShaderDirectOptions>true</_SiaShaderDirectOptions>
+      <_SiaShaderDirectOptions Condition="$(_SiaShaderOptionText.Contains('@'))">false</_SiaShaderDirectOptions>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_SiaShaderOutput)/Inline.rsp" Condition="'@(_SiaShaderOptions)' != ''"
+                      Lines="@(_SiaShaderOptions);@(ReferencePath->'-r:&quot;%(FullPath)&quot;');@(Compile->'&quot;%(FullPath)&quot;')"
+                      Overwrite="true" WriteOnlyWhenDifferent="$(_SiaShaderDirectOptions)" />
+    <WriteLinesToFile File="$(_SiaShaderOutput)/Selection.cache" Condition="'$(DesignTimeBuild)' != 'true' Or '$(_SiaShaderDeclarations)' != ''"
+                      Lines="$(_SiaShaderSelection);@(_SiaShaderTool);$(_SiaShaderInput)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target Name="CompileSiaShaders" DependsOnTargets="_PrepareSiaShaders"
+          Inputs="@(SiaShader);@(_SiaShaderTool);@(_SiaShaderDependencies);$(MSBuildAllProjects);$(MSBuildThisFileFullPath);$(_SiaShaderOutput)/Selection.cache"
+          Outputs="$(_SiaShaderStamp)">
+    <Exec Condition="'$(DesignTimeBuild)' != 'true' Or '$(_SiaShaderDeclarations)' != ''"
+          Command="&quot;$(_SiaShaderHost)&quot; &quot;@(_SiaShaderTool)&quot; $(_SiaShaderInput) --targets &quot;$(SiaShaderTargets)&quot; --output &quot;$(_SiaShaderOutput)&quot; $(_SiaShaderGraph) $(_SiaShaderSelection)" />
+  </Target>
+
+  <Target Name="_IncludeSiaShaders" BeforeTargets="CoreCompile" DependsOnTargets="CompileSiaShaders"
+          Condition="'@(_SiaShaderReference)' != '' Or '@(ReferencePath->WithMetadataValue('Filename','Sia.Graphics'))' != ''">
+    <ItemGroup>
+      <Compile Include="$(_SiaShaderOutput)/Shaders.g.cs" AutoGen="true" Visible="false"
+               Condition="Exists('$(_SiaShaderOutput)/Shaders.g.cs')" />
+      <FileWrites Include="$(_SiaShaderOutput)/*" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -9,9 +9,7 @@ namespace Sia.Shader.Compiler.Translation.Legalization;
 
 public static class TargetHelperLowering
 {
-    public static CanonicalModule Run(CanonicalModule canonical) => Run(canonical, taskDispatch: false);
-
-    internal static CanonicalModule Run(CanonicalModule canonical, bool taskDispatch = false,
+    public static CanonicalModule Run(CanonicalModule canonical, bool taskDispatch = false,
         IReadOnlySet<string>? additionalHelpers = null)
     {
         ModuleValidator.Validate(canonical, native: true);
@@ -37,7 +35,7 @@ public static class TargetHelperLowering
             .Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
         IncludeCallers(privateHelpers);
 
-        bool nativeImageAtomics = graphs.Values.SelectMany(g => g.Blocks).SelectMany(b => b.Instructions)
+        var nativeImageAtomics = graphs.Values.SelectMany(g => g.Blocks).SelectMany(b => b.Instructions)
             .Any(i => i.Operation is ValueOperation.Builtin { AtomicMemory: not null } call
                 && call.Function.StartsWith("textureAtomic", StringComparison.Ordinal));
         bool ImageAtomicHelper(ShaderFunction f) => nativeImageAtomics && f.Arguments.Any(a => CanonicalTypes.Resource(a.Type));

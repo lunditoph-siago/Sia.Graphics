@@ -1,0 +1,23 @@
+<Project>
+  <PropertyGroup>
+    <_D3D12Rid>$(RuntimeIdentifier)</_D3D12Rid>
+    <_D3D12Rid Condition="'$(_D3D12Rid)' == '' and $(NETCoreSdkRuntimeIdentifier.StartsWith('win-'))
+                          and '$(PlatformTarget)' != '' and '$(PlatformTarget)' != 'AnyCPU'">win-$(PlatformTarget.ToLowerInvariant())</_D3D12Rid>
+    <_D3D12Rid Condition="'$(_D3D12Rid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_D3D12Rid>
+  </PropertyGroup>
+
+  <Target Name="SelectD3D12Runtime" AfterTargets="ResolvePackageAssets" BeforeTargets="AssignTargetPaths">
+    <PropertyGroup Condition="'$(D3D12RuntimeRoot)' == ''">
+      <D3D12RuntimeRoot Condition="'@(AgilityRuntime)' != ''">$(BaseOutputPath)runtimes</D3D12RuntimeRoot>
+      <D3D12RuntimeRoot Condition="'@(AgilityRuntime)' == ''">$(MSBuildThisFileDirectory)../../runtimes</D3D12RuntimeRoot>
+    </PropertyGroup>
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems->WithMetadataValue('NuGetPackageId', 'Sia.D3D12.Native'))" />
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems->WithMetadataValue('NuGetPackageId', 'Sia.D3D12.Native'))" />
+      <ContentWithTargetPath Include="$(D3D12RuntimeRoot)/$(_D3D12Rid)/native/D3D12Core.dll"
+                             Condition="'$(_D3D12Rid)' == 'win-x86' Or '$(_D3D12Rid)' == 'win-x64' Or '$(_D3D12Rid)' == 'win-arm64'"
+                             TargetPath="D3D12/D3D12Core.dll" CopyToOutputDirectory="PreserveNewest"
+                             CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>

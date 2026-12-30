@@ -8,10 +8,9 @@ internal static class ShaderEffectAnalysis
     public static Dictionary<string, ShaderEffects> Compute(CanonicalModule module)
         => Compute(module.Declarations, module.Functions);
 
-    public static Dictionary<string, ShaderEffects> Compute(Module module)
-        => Compute(module, null);
-
-    internal static Dictionary<string, ShaderEffects> Compute(Module module, IReadOnlyDictionary<string, ControlFlowFunction>? graphs)
+    public static Dictionary<string, ShaderEffects> Compute(
+        Module module,
+        IReadOnlyDictionary<string, ControlFlowFunction>? graphs = null)
     {
         var functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         var effects = new Dictionary<string, ShaderEffects>(StringComparer.Ordinal);
@@ -31,7 +30,7 @@ internal static class ShaderEffectAnalysis
         }
         ShaderEffects Expr(Expression expression)
         {
-            ShaderEffects result = expression switch {
+            var result = expression switch {
                 Expression.HelperInvocation => ShaderEffects.Convergent | ShaderEffects.ReadInvocationState,
                 Expression.Call call => (call.Binding == CallBinding.Builtin ? ShaderBuiltinEffects.For(call.Function)
                     : functions.ContainsKey(call.Function) ? Function(call.Function)
@@ -82,7 +81,7 @@ internal static class ShaderEffectAnalysis
             }
             return result;
         }
-        foreach (string name in functions.Keys) _ = Function(name);
+        foreach (var name in functions.Keys) _ = Function(name);
         return effects;
     }
 }

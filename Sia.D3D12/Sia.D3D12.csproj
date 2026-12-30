@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsRidAgnostic>false</IsRidAgnostic>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PackageDescription>Direct3D 12 and DXGI devices, resources, commands and presentation.</PackageDescription>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Sia.D3D12.Native/Sia.D3D12.Native.csproj" />
+    <ProjectReference Include="../Sia.Graphics/Sia.Graphics.csproj" />
+    <Using Include="Sia.D3D12.Native" />
+  </ItemGroup>
+</Project>

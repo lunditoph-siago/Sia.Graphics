@@ -1,0 +1,5 @@
+<Project>
+  <PropertyGroup>
+    <_SiaShaderSdkTargets>$(MSBuildThisFileDirectory)Sdk.targets</_SiaShaderSdkTargets>
+  </PropertyGroup>
+</Project>

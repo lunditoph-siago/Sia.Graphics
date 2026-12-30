@@ -10,6 +10,9 @@ public sealed record ResolvedCall(
     MethodSignature<KernelType> Signature,
     IntrinsicKind? Intrinsic)
 {
+    internal KernelType Owner { get; init; } = new(DeclaringType);
+    internal GenericContext? Context { get; init; }
+
     public int ParameterCount => Signature.ParameterTypes.Length;
 
     public bool IsInstance => Signature.Header.IsInstance;

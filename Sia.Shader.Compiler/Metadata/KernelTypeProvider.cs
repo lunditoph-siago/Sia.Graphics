@@ -17,17 +17,25 @@ internal sealed class KernelTypeProvider : ISignatureTypeProvider<KernelType, ob
     public KernelType GetGenericInstantiation(
         KernelType genericType,
         ImmutableArray<KernelType> typeArguments) =>
-        genericType.Name is MetadataNames.ReadOnlyStorageBufferName or
-            MetadataNames.StorageBufferName or
-            MetadataNames.WorkgroupMemoryName && typeArguments.Length == 1
+        genericType.Name is MetadataNames.k_ReadOnlyStorageBufferName or
+            MetadataNames.k_StorageBufferName or
+            MetadataNames.k_WorkgroupMemoryName && typeArguments.Length == 1
             ? new(genericType.Name, typeArguments[0])
-            : new(genericType.Name);
+            : genericType with { Arguments = typeArguments };
 
     public KernelType GetGenericMethodParameter(object? genericContext, int index) =>
-        new($"!!{index}");
+        genericContext is GenericContext context && index < context.Method.Length
+            ? context.Method[index] : new($"!!{index}");
 
-    public KernelType GetGenericTypeParameter(object? genericContext, int index) =>
-        new($"!{index}");
+    public KernelType GetGenericTypeParameter(object? genericContext, int index)
+    {
+        var types = genericContext switch {
+            GenericContext context => context.Type,
+            ImmutableArray<KernelType> arguments => arguments,
+            _ => []
+        };
+        return index < types.Length ? types[index] : new($"!{index}");
+    }
 
     public KernelType GetModifiedType(
         KernelType modifier,
@@ -57,7 +65,7 @@ internal sealed class KernelTypeProvider : ISignatureTypeProvider<KernelType, ob
     public KernelType GetTypeFromDefinition(
         MetadataReader reader,
         TypeDefinitionHandle handle,
-        byte rawTypeKind) => new(MetadataNames.GetTypeName(reader, handle));
+        byte rawTypeKind) => KernelType.Local(reader, handle);
 
     public KernelType GetTypeFromReference(
         MetadataReader reader,
@@ -71,3 +79,5 @@ internal sealed class KernelTypeProvider : ISignatureTypeProvider<KernelType, ob
         byte rawTypeKind) =>
         reader.GetTypeSpecification(handle).DecodeSignature(this, genericContext);
 }
+
+internal sealed record GenericContext(ImmutableArray<KernelType> Type, ImmutableArray<KernelType> Method);

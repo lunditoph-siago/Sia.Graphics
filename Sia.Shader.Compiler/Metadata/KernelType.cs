@@ -11,11 +11,41 @@ public sealed record KernelType(
 {
     public static KernelType Void { get; } = new("System.Void");
 
+    public TypeDefinitionHandle Definition { get; internal init; }
+    public ImmutableArray<KernelType> Arguments { get; internal init; } = [];
+    internal string Key => ElementType is not null ? $"{Name}<{ElementType.Key}>" :
+        Arguments.IsEmpty ? Name : $"{Name}<{string.Join(",", Arguments.Select(a => a.Key))}>";
+
+    public bool Equals(KernelType? other) =>
+        other is not null && Name == other.Name && IsByReference == other.IsByReference &&
+        ElementType == other.ElementType && Arguments.SequenceEqual(other.Arguments);
+
+    public static bool SignatureMatches(MethodSignature<KernelType> candidate, MethodSignature<KernelType> target) =>
+        candidate.Header.Equals(target.Header) &&
+        candidate.GenericParameterCount == target.GenericParameterCount &&
+        candidate.RequiredParameterCount == target.RequiredParameterCount &&
+        candidate.ReturnType == target.ReturnType &&
+        candidate.ParameterTypes.SequenceEqual(target.ParameterTypes);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Name);
+        hash.Add(IsByReference);
+        hash.Add(ElementType);
+        foreach (var argument in Arguments) hash.Add(argument);
+        return hash.ToHashCode();
+    }
+
+    internal static KernelType Local(MetadataReader reader, TypeDefinitionHandle handle) =>
+        new(MetadataNames.GetTypeName(reader, handle)) { Definition = handle };
+
     public static KernelType Decode(MetadataReader reader, int token)
     {
         var handle = MetadataTokens.EntityHandle(token);
         return handle.Kind switch {
-            HandleKind.TypeDefinition or HandleKind.TypeReference => new(MetadataNames.GetTypeName(reader, handle)),
+            HandleKind.TypeDefinition => Local(reader, (TypeDefinitionHandle)handle),
+            HandleKind.TypeReference => new(MetadataNames.GetTypeName(reader, handle)),
             HandleKind.TypeSpecification => reader.GetTypeSpecification(
                     (TypeSpecificationHandle)handle)
                 .DecodeSignature(new KernelTypeProvider(), genericContext: null),

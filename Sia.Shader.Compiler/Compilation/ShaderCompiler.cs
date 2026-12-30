@@ -2,6 +2,7 @@ using Sia.Shader.Compiler.IL;
 using Sia.Shader.Compiler.Legalization;
 using Sia.Shader.Compiler.Model;
 using Sia.Shader.Compiler.Spirv;
+using Sia.Shader.Compiler.Translation.Back;
 using Sia.Shader.Compiler.Translation.IR;
 using Sia.Shader.Compiler.Translation.IR.ControlFlow;
 using Sia.Shader.Compiler.Translation.Legalization;
@@ -13,7 +14,7 @@ public sealed class ShaderCompiler
 {
     public ComputeCoroutineCompilation CompileCoroutine(ShaderCompilationRequest request)
     {
-        var (kernel, layout) = Resolve(request, null);
+        var (kernel, layout) = Resolve(request);
         if (kernel.Stage != ShaderStage.Compute)
             throw new ArgumentException("Expected a compute entry point.", nameof(request));
         return RuntimeShaderLowering.CompileCoroutine(request, kernel, layout);
@@ -21,53 +22,59 @@ public sealed class ShaderCompiler
 
     public ComputeShaderCompilation CompileCompute(ShaderCompilationRequest request)
     {
-        var module = Prepare(request, null, out var kernel, out var layout);
+        var (module, kernel, layout) = Prepare(request);
         if (kernel.Stage != ShaderStage.Compute)
             throw new ArgumentException("Expected a compute entry point.", nameof(request));
         return new(StructuredModuleLowering.Run(module), request.Target, kernel, layout);
     }
 
     public string CompileWgsl(ShaderCompilationRequest request)
+        => Compile(request, WgslBackend.Instance);
+
+    public byte[] CompileSpirv(
+        ShaderCompilationRequest request,
+        SpirvWriteOptions? options = null)
+        => Compile(request, options is null ? SpirvBackend.Default : new SpirvBackend(options)).ToBytes();
+
+    public TArtifact Compile<TPrepared, TArtifact>(
+        ShaderCompilationRequest request,
+        IShaderBackend<TPrepared, TArtifact> backend)
     {
-        var module = Prepare(request);
+        ArgumentNullException.ThrowIfNull(backend);
+        var module = Prepare(request).Module;
         return RuntimeShaderLowering.TryPrepareDirectOutput(module)
-            ? WgslWriter.WriteCanonical(module, request.Target)
-            : WgslWriter.Write(StructuredModuleLowering.Run(module), request.Target);
+            ? ShaderOutputPipeline.WriteCanonical(module, request.Target, backend)
+            : ShaderOutputPipeline.Write(StructuredModuleLowering.Run(module), request.Target, backend);
     }
 
-    public byte[] CompileSpirv(ShaderCompilationRequest request, SpirvWriteOptions? options = null)
+    public Module CompileModule(
+        ShaderCompilationRequest request,
+        ShaderKernel? kernel = null)
+        => StructuredModuleLowering.Run(Prepare(request, kernel).Module);
+
+    internal static (CanonicalModule Module, ShaderKernel Kernel, KernelAbiLayout Layout) Prepare(
+        ShaderCompilationRequest request,
+        ShaderKernel? kernel = null,
+        CompilationSession? session = null)
     {
-        var module = Prepare(request);
-        return RuntimeShaderLowering.TryPrepareDirectOutput(module)
-            ? SpirvWriter.WriteCanonical(module, request.Target, options)
-            : SpirvWriter.Write(StructuredModuleLowering.Run(module), request.Target, options);
+        var (resolved, layout) = Resolve(request, kernel);
+        var module = session is null
+            ? RuntimeShaderLowering.Prepare(
+                request.AssemblyImage,
+                request.IntrinsicImage,
+                resolved,
+                layout)
+            : session.Prepare(resolved, layout);
+        return (module, resolved, layout);
     }
 
-    public Module CompileModule(ShaderCompilationRequest request)
-        => StructuredModuleLowering.Run(Prepare(request));
-
-    public Module CompileModule(ShaderCompilationRequest request, ShaderKernel kernel)
+    private static (ShaderKernel Kernel, KernelAbiLayout Layout) Resolve(
+        ShaderCompilationRequest request,
+        ShaderKernel? kernel = null)
     {
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(kernel);
-        if (kernel.MetadataToken != request.MetadataToken)
+        if (kernel is not null && kernel.MetadataToken != request.MetadataToken)
             throw new ArgumentException("Kernel token does not match the compilation request.", nameof(kernel));
-        return StructuredModuleLowering.Run(Prepare(request, kernel));
-    }
-
-    private static CanonicalModule Prepare(ShaderCompilationRequest request, ShaderKernel? kernel = null)
-        => Prepare(request, kernel, out _, out _);
-
-    private static CanonicalModule Prepare(ShaderCompilationRequest request, ShaderKernel? kernel,
-        out ShaderKernel resolved, out KernelAbiLayout layout)
-    {
-        (resolved, layout) = Resolve(request, kernel);
-        return RuntimeShaderLowering.Prepare(request.AssemblyImage, request.IntrinsicImage, resolved, layout);
-    }
-
-    private static (ShaderKernel, KernelAbiLayout) Resolve(ShaderCompilationRequest request, ShaderKernel? kernel)
-    {
-        ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Target);
         request.Target.Validate();
         if (kernel is null) {
@@ -78,7 +85,9 @@ public sealed class ShaderCompiler
         }
         request.Target.ValidateStage(kernel.Stage);
         var (plan, abi) = new ShaderLegalizationPlanner().ResolveWithLayout(
-            kernel, request.Target.ResourceLimits, request.Target.KernelAbi);
+            kernel,
+            request.Target.ResourceLimits,
+            request.Target.KernelAbi);
         return (plan.Kernel, abi);
     }
 }

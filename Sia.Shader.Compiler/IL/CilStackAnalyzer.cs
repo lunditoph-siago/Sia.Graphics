@@ -51,6 +51,26 @@ internal sealed class CilStackAnalyzer(
         }
     }
 
+    public int? ArgumentSource(ShaderCilView view, CilBasicBlock block, int callIndex, int depth)
+    {
+        // Buffer addresses cannot cross block boundaries during lowering.
+        for (var index = callIndex - 1; index >= 0; index--) {
+            var instruction = block.Instructions[index];
+            var (pop, push) = GetStackChange(view, block, index, instruction);
+            if (depth >= push) {
+                depth += pop - push;
+            }
+            else if (instruction.OpCode == OpCodes.Dup) {
+                depth = 0;
+            }
+            else {
+                return instruction.OpCode.Name!.StartsWith("ldarg", StringComparison.Ordinal)
+                    ? instruction.VariableIndex : null;
+            }
+        }
+        return null;
+    }
+
     private (int Pop, int Push) GetStackChange(
         ShaderCilView view,
         CilBasicBlock block,
@@ -119,22 +139,17 @@ internal sealed class CilStackAnalyzer(
     private MethodSignature<SignatureType> GetMethodSignature(int token)
     {
         var handle = MetadataTokens.EntityHandle(token);
+        if (handle.Kind == HandleKind.MethodSpecification) {
+            var specification = reader.GetMethodSpecification((MethodSpecificationHandle)handle);
+            return GetMethodSignature(MetadataTokens.GetToken(specification.Method));
+        }
         return handle.Kind switch {
             HandleKind.MethodDefinition => reader.GetMethodDefinition((MethodDefinitionHandle)handle)
                 .DecodeSignature(SignatureTypeProvider.Instance, genericContext: null),
             HandleKind.MemberReference => reader.GetMemberReference((MemberReferenceHandle)handle)
                 .DecodeMethodSignature(SignatureTypeProvider.Instance, genericContext: null),
-            HandleKind.MethodSpecification => GetMethodSpecificationSignature(
-                reader.GetMethodSpecification((MethodSpecificationHandle)handle)),
             _ => throw new InvalidDataException($"Token 0x{token:x8} is not a method.")
         };
-    }
-
-    private MethodSignature<SignatureType> GetMethodSpecificationSignature(
-        MethodSpecification specification)
-    {
-        var token = MetadataTokens.GetToken(specification.Method);
-        return GetMethodSignature(token);
     }
 
     private MethodSignature<SignatureType> GetStandaloneMethodSignature(int token)

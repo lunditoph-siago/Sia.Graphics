@@ -9,9 +9,6 @@ internal static class WgslFixtureInterpreter
 {
     private sealed record Cell(Func<object> Read, Action<object> Write, string? Name = null);
 
-    // Scalar fixture interpreter with parallel phi transfers and observable
-    // memory/call/barrier ordering. The expected memory values are separate
-    // oracles; this does not compare strings or reproduce the optimization.
     internal static (uint[] Memory, string[] Effects) Execute(string source)
     {
         var module = CanonicalShaderPipeline.Prepare(WgslReader.Parse(source));

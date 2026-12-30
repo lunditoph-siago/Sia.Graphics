@@ -11,7 +11,7 @@ public static class ConstantConversionFolding
             .Where(i => i.Result is not null && i.Operation is ValueOperation.Literal)
             .ToDictionary(i => i.Result!.Value.Id, i => new Expression.Literal(((ValueOperation.Literal)i.Operation).Value, i.Result!.Value.Type));
         foreach (var block in graph.Blocks)
-            for (int index = 0; index < block.Instructions.Count; index++) {
+            for (var index = 0; index < block.Instructions.Count; index++) {
                 var instruction = block.Instructions[index];
                 if (instruction.Result is not { } result || instruction.Operation is not ValueOperation.Convert conversion
                     || !constants.TryGetValue(conversion.Operand.Id, out var operand)) continue;

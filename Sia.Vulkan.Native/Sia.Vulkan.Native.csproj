@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PackageDescription>Static Vulkan bindings with typed extension lookups.</PackageDescription>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Sia.Vulkan.Generators/Sia.Vulkan.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <CompilerVisibleProperty Include="NuGetPackageRoot;VulkanWin32Surface" />
+    <AdditionalFiles Include="Input/Bindings.json;Input/*.h" />
+    <Content Include="Input/LICENSE.Vulkan-Headers.txt" PackagePath="/" />
+  </ItemGroup>
+</Project>

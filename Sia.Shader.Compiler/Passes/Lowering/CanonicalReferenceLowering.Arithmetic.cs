@@ -8,7 +8,7 @@ internal static partial class CanonicalReferenceLowering
     private static ShaderType? Container(Shape shape)
     {
         if (shape.Parts.Length == 0) return null;
-        ShaderType type = ((ShaderType.Pointer)shape.Root.Type).Base;
+        var type = ((ShaderType.Pointer)shape.Root.Type).Base;
         foreach (var part in shape.Parts[..^1])
             type = part.Member is { } member ? ((ShaderType.Structure)type).Members.Single(m => m.Name == member).Type : type switch {
                 ShaderType.Array array => array.Element,

@@ -4,10 +4,11 @@ using Sia.Shader.Compiler.Translation.IR.ControlFlow;
 
 namespace Sia.Shader.Compiler.Translation.Valid;
 
-internal static class ControlFlowVerifier
+public static class ControlFlowVerifier
 {
     public static void Validate(CanonicalModule module)
     {
+        ArgumentNullException.ThrowIfNull(module);
         void Require(bool condition, string message)
         {
             if (!condition) throw new ShaderException(DiagnosticStage.Validation, "Canonical module: " + message);
@@ -34,9 +35,14 @@ internal static class ControlFlowVerifier
         foreach (var function in module.Functions.Values) Validate(function, module.Declarations, calleeEffects: effects);
     }
 
-    public static void Validate(ControlFlowFunction function, Module module, ControlFlowAnalysisContext? analyses = null,
+    public static void Validate(ControlFlowFunction function, Module module)
+        => Validate(function, module, null);
+
+    internal static void Validate(ControlFlowFunction function, Module module, ControlFlowAnalysisContext? analyses = null,
         IReadOnlyDictionary<string, ShaderEffects>? calleeEffects = null)
     {
+        ArgumentNullException.ThrowIfNull(function);
+        ArgumentNullException.ThrowIfNull(module);
         analyses?.RequireFunction(function);
         analyses ??= new ControlFlowAnalysisContext(function);
         void Require(bool condition, string message, SourceSpan span = default)
@@ -59,7 +65,7 @@ internal static class ControlFlowVerifier
         foreach (var block in function.Blocks) {
             Require(block.Terminator is not null, "b" + block.Id + " has no terminator");
             foreach (var parameter in block.Parameters) Define(parameter, block.Id, -1);
-            for (int i = 0; i < block.Instructions.Count; i++) {
+            for (var i = 0; i < block.Instructions.Count; i++) {
                 var instruction = block.Instructions[i];
                 Require((instruction.Operation is ValueOperation.Store or ValueOperation.InterfaceStore or ValueOperation.MeshStore or ValueOperation.MeshSetOutputs or ValueOperation.Barrier or ValueOperation.Demote or ValueOperation.Call { ReturnType: ShaderType.Void } or ValueOperation.Builtin { ReturnType: ShaderType.Void })
                     == (instruction.Result is null), "instruction result/effect mismatch", instruction.Span);
@@ -68,7 +74,7 @@ internal static class ControlFlowVerifier
             foreach (var edge in block.Terminator!.Edges) {
                 Require(blocks.TryGetValue(edge.Target, out var target), "edge to missing block b" + edge.Target);
                 Require(edge.Arguments.Count == target!.Parameters.Count, "merge arity mismatch at b" + edge.Target);
-                for (int i = 0; i < edge.Arguments.Count; i++)
+                for (var i = 0; i < edge.Arguments.Count; i++)
                     Require(edge.Arguments[i].Type == target.Parameters[i].Type
                         || edge.Arguments[i].Type is ShaderType.Pointer from && target.Parameters[i].Type is ShaderType.Pointer to
                             && from.Base == to.Base && from.Space == to.Space && (from.Access & to.Access) == to.Access,
@@ -103,11 +109,11 @@ internal static class ControlFlowVerifier
         var validateInstruction = ModuleValidator.CanonicalInstructions(module, function);
         calleeEffects ??= ShaderEffectAnalysis.Compute(module);
         foreach (var block in function.Blocks) {
-            for (int i = 0; i < block.Instructions.Count; i++) {
+            for (var i = 0; i < block.Instructions.Count; i++) {
                 var instruction = block.Instructions[i];
                 foreach (var operand in instruction.Operation.Operands) Use(operand, block.Id, i);
-                ShaderType? result = instruction.Result?.Type;
-                bool valid = instruction.Operation switch {
+                var result = instruction.Result?.Type;
+                var valid = instruction.Operation switch {
                     ValueOperation.Undefined => result is ShaderType.Pointer || result is not null && CanonicalTypes.Data(result),
                     ValueOperation.Symbol symbol => symbols.TryGetValue(symbol.Name, out var type) && type == result,
                     ValueOperation.Local local => result is ShaderType.Pointer { Space: AddressSpace.Function } p

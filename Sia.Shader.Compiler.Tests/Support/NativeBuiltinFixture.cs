@@ -4,10 +4,6 @@ namespace Sia.Shader.Compiler.Tests.Support;
 
 internal static class NativeBuiltinFixture
 {
-    // Evaluate the emitted straight-line fixture with its known private inputs.
-    // Expected numbers above are independent of the reader's opcode mapping.
-    // ConstantEvaluator supplies scalar/vector arithmetic; refract is evaluated
-    // separately because it is not implemented by the compiler's constant folder.
     internal static double[] Evaluate(Module module)
     {
         var values = module.Globals.Where(g => g.Initializer is not null).ToDictionary(g => g.Name, g => g.Initializer!);
@@ -24,6 +20,7 @@ internal static class NativeBuiltinFixture
                 Expression.Swizzle s => s with { Vector = E(s.Vector) },
                 Expression.Call c => c with { Arguments = c.Arguments.Select(E).ToArray() }, _ => expression
             };
+            // Evaluate refract here because the constant folder does not implement it.
             if (mapped is Expression.Call { Function: "refract" } refract) {
                 double[] i = Numbers(refract.Arguments[0]), n = Numbers(refract.Arguments[1]);
                 double eta = Numbers(refract.Arguments[2])[0], dot = i.Zip(n, (a, b) => a * b).Sum();

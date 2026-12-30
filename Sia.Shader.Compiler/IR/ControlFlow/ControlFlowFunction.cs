@@ -6,23 +6,23 @@ public sealed class ControlFlowFunction(ShaderFunction signature)
 {
     public ShaderFunction Signature { get; } = signature;
     public List<ControlFlowBlock> Blocks { get; } = [];
-    internal IReadOnlyList<DiagnosticFilter> BodyDiagnosticFilters { get; private set; } = signature.Body.DiagnosticFilters.ToArray();
-    internal List<IReadOnlyList<DiagnosticFilter>> DiagnosticRanges { get; } = [];
-    internal Dictionary<int, int?> SelectionMerges { get; } = [];
-    internal Dictionary<int, ControlFlowLoop> Loops { get; } = [];
+    public IReadOnlyList<DiagnosticFilter> BodyDiagnosticFilters { get; private set; } = signature.Body.DiagnosticFilters.ToArray();
+    public List<IReadOnlyList<DiagnosticFilter>> DiagnosticRanges { get; } = [];
+    public Dictionary<int, int?> SelectionMerges { get; } = [];
+    public Dictionary<int, ControlFlowLoop> Loops { get; } = [];
     public int Entry { get; set; }
-    private int nextValue;
-    private int nextBlock;
-    public SsaValue Value(ShaderType type) => new(nextValue++, type);
+    private int _nextValue;
+    private int _nextBlock;
+    public SsaValue Value(ShaderType type) => new(_nextValue++, type);
     public ControlFlowBlock Block()
     {
-        var block = new ControlFlowBlock(nextBlock++);
+        var block = new ControlFlowBlock(_nextBlock++);
         Blocks.Add(block); return block;
     }
 
-    internal ControlFlowFunction Copy(ShaderFunction? signature = null)
+    public ControlFlowFunction Copy(ShaderFunction? signature = null)
     {
-        var output = new ControlFlowFunction(signature ?? Signature) { Entry = Entry, nextValue = nextValue, nextBlock = nextBlock };
+        var output = new ControlFlowFunction(signature ?? Signature) { Entry = Entry, _nextValue = _nextValue, _nextBlock = _nextBlock };
         output.BodyDiagnosticFilters = BodyDiagnosticFilters.ToArray();
         output.DiagnosticRanges.AddRange(DiagnosticRanges.Select(r => (IReadOnlyList<DiagnosticFilter>)r.ToArray()));
         ControlFlowEdge Edge(ControlFlowEdge edge) => new(edge.Target, edge.Arguments);
@@ -44,7 +44,7 @@ public sealed class ControlFlowFunction(ShaderFunction signature)
     }
 }
 
-internal sealed record ControlFlowLoop(int? Continuing, int? Merge);
+public sealed record ControlFlowLoop(int? Continuing, int? Merge);
 
 public readonly record struct SsaValue(int Id, ShaderType Type);
 
@@ -58,8 +58,8 @@ public sealed class ControlFlowBlock(int id)
 
 public sealed record ControlFlowInstruction(SsaValue? Result, ValueOperation Operation, SourceSpan Span = default)
 {
-    internal IReadOnlyList<DiagnosticFilter> DiagnosticFilters { get; init; } = [];
-    internal ShaderEffects Effects => Operation switch {
+    public IReadOnlyList<DiagnosticFilter> DiagnosticFilters { get; init; } = [];
+    public ShaderEffects Effects => Operation switch {
         ValueOperation.Local { ZeroInitialize: true } => ShaderEffects.WriteMemory,
         ValueOperation.Load load => ShaderEffects.ReadMemory | ShaderBuiltinEffects.Memory(load.MemoryAccess),
         ValueOperation.Store store => ShaderEffects.WriteMemory | ShaderBuiltinEffects.Memory(store.MemoryAccess),
@@ -80,7 +80,7 @@ public sealed record ControlFlowInstruction(SsaValue? Result, ValueOperation Ope
 public abstract record ValueOperation
 {
     public sealed record Literal(object Value) : ValueOperation;
-    internal sealed record Undefined : ValueOperation;
+    public sealed record Undefined : ValueOperation;
     public sealed record Symbol(string Name) : ValueOperation;
     public sealed record Local(string Name, bool ZeroInitialize = true) : ValueOperation;
     public sealed record Let(string Name, SsaValue Value) : ValueOperation;
@@ -91,23 +91,23 @@ public abstract record ValueOperation
     public sealed record Select(SsaValue Condition, SsaValue Accept, SsaValue Reject) : ValueOperation;
     public sealed record Access(SsaValue Base, SsaValue Index) : ValueOperation;
     public sealed record Member(SsaValue Base, string Name) : ValueOperation;
-    internal sealed record Swizzle(SsaValue Vector, string Components) : ValueOperation;
+    public sealed record Swizzle(SsaValue Vector, string Components) : ValueOperation;
     public sealed record Builtin(string Function, IReadOnlyList<SsaValue> Arguments, ShaderType ReturnType,
         SpirvAtomicMemory? AtomicMemory = null, SpirvMemoryAccess? MemoryAccess = null, SpirvImageAccess? ImageAccess = null) : ValueOperation;
     public sealed record Call(string Function, IReadOnlyList<SsaValue> Arguments, ShaderType ReturnType,
         SpirvAtomicMemory? AtomicMemory = null, SpirvMemoryAccess? MemoryAccess = null, ShaderEffects CalleeEffects = ShaderEffects.None) : ValueOperation;
     public sealed record Load(SsaValue Pointer, SpirvMemoryAccess? MemoryAccess = null) : ValueOperation;
     public sealed record Store(SsaValue Pointer, SsaValue Value, SpirvMemoryAccess? MemoryAccess = null) : ValueOperation;
-    internal sealed record MeshStore(MeshOutputField Field, SsaValue Index, SsaValue Value) : ValueOperation;
-    internal sealed record InterfaceLoad(EntryInterfaceField Field) : ValueOperation;
-    internal sealed record InterfaceStore(EntryInterfaceField Field, SsaValue Value) : ValueOperation;
-    internal sealed record MeshSetOutputs(SsaValue Vertices, SsaValue Primitives) : ValueOperation;
-    internal sealed record Demote : ValueOperation;
+    public sealed record MeshStore(MeshOutputField Field, SsaValue Index, SsaValue Value) : ValueOperation;
+    public sealed record InterfaceLoad(EntryInterfaceField Field) : ValueOperation;
+    public sealed record InterfaceStore(EntryInterfaceField Field, SsaValue Value) : ValueOperation;
+    public sealed record MeshSetOutputs(SsaValue Vertices, SsaValue Primitives) : ValueOperation;
+    public sealed record Demote : ValueOperation;
     public sealed record HelperInvocation : ValueOperation;
     public sealed record Barrier(bool Control, bool Storage, bool Workgroup, bool Texture, bool Subgroup,
         SpirvBarrierMemory? NativeMemory = null) : ValueOperation;
 
-    internal IEnumerable<SsaValue> Operands => this switch {
+    public IEnumerable<SsaValue> Operands => this switch {
         Let l => [l.Value],
         Unary u => [u.Operand],
         Binary b => [b.Left, b.Right],
@@ -127,7 +127,7 @@ public abstract record ValueOperation
         _ => []
     };
 
-    internal ValueOperation Map(Func<SsaValue, SsaValue> value) => this switch {
+    public ValueOperation Map(Func<SsaValue, SsaValue> value) => this switch {
         Let l => l with { Value = value(l.Value) },
         Unary u => u with { Operand = value(u.Operand) },
         Binary b => b with { Left = value(b.Left), Right = value(b.Right) },
@@ -165,10 +165,10 @@ public abstract record ControlFlowTerminator
     {
         public SourceSpan Span { get; init; }
     }
-    internal sealed record TaskDispatch(SsaValue Dimensions, string? Payload, SourceSpan Span = default) : ControlFlowTerminator;
-    internal sealed record Unreachable(SourceSpan Span = default) : ControlFlowTerminator;
-    internal sealed record InvocationKill(SourceSpan Span = default, bool ExplicitTermination = false) : ControlFlowTerminator;
-    internal ShaderEffects Effects => this is TaskDispatch ? ShaderBuiltinEffects.Barrier(true) | ShaderEffects.InvocationTermination
+    public sealed record TaskDispatch(SsaValue Dimensions, string? Payload, SourceSpan Span = default) : ControlFlowTerminator;
+    public sealed record Unreachable(SourceSpan Span = default) : ControlFlowTerminator;
+    public sealed record InvocationKill(SourceSpan Span = default, bool ExplicitTermination = false) : ControlFlowTerminator;
+    public ShaderEffects Effects => this is TaskDispatch ? ShaderBuiltinEffects.Barrier(true) | ShaderEffects.InvocationTermination
         : this is InvocationKill ? ShaderEffects.Convergent | ShaderEffects.InvocationTermination : ShaderEffects.None;
 
     public IEnumerable<ControlFlowEdge> Edges => this switch {
@@ -177,14 +177,14 @@ public abstract record ControlFlowTerminator
         Switch s => s.Cases.Select(c => c.Edge).Append(s.Default),
         _ => []
     };
-    internal IEnumerable<SsaValue> Operands => this switch {
+    public IEnumerable<SsaValue> Operands => this switch {
         Conditional c => [c.Condition],
         Switch s => [s.Selector],
         Return { Value: { } value } => [value],
         TaskDispatch d => [d.Dimensions],
         _ => []
     };
-    internal ControlFlowTerminator Map(Func<SsaValue, SsaValue> value) => this switch {
+    public ControlFlowTerminator MapOperands(Func<SsaValue, SsaValue> value) => this switch {
         Conditional c => c with { Condition = value(c.Condition) },
         Switch s => s with { Selector = value(s.Selector) },
         Return { Value: { } v } r => r with { Value = value(v) },

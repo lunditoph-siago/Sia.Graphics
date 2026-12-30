@@ -21,8 +21,9 @@ public sealed class ShaderLayoutEngine : IShaderLayoutEngine
             logicalFieldIndex < type.Fields.Count;
             logicalFieldIndex++) {
             var field = type.Fields[logicalFieldIndex];
-            var alignment = ShaderTypeLayout.GetAlignment(field.Type);
-            var size = ShaderTypeLayout.GetSize(field.Type);
+            var nested = field.Structure is { } child ? Legalize(child, addressSpace) : null;
+            var alignment = nested?.Alignment ?? ShaderTypeLayout.GetAlignment(field.Type);
+            var size = nested?.Size ?? ShaderTypeLayout.GetSize(field.Type);
             var fieldOffset = AlignUp(offset, alignment);
             AddPadding(members, offset, fieldOffset - offset);
             members.Add(new PhysicalStructMember(
@@ -30,7 +31,7 @@ public sealed class ShaderLayoutEngine : IShaderLayoutEngine
                 logicalFieldIndex,
                 fieldOffset,
                 alignment,
-                size));
+                size) { Structure = nested });
             offset = checked(fieldOffset + size);
             structAlignment = Math.Max(structAlignment, alignment);
         }
@@ -43,7 +44,7 @@ public sealed class ShaderLayoutEngine : IShaderLayoutEngine
             structAlignment,
             sizeAligned,
             sizeAligned,
-            members);
+            members.AsReadOnly());
     }
 
     private static void AddPadding(

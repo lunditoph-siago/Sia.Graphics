@@ -4,7 +4,7 @@ namespace Sia.Shader.Compiler;
 
 internal static class WavefrontCountdown
 {
-    private const uint Width = 4;
+    private const uint k_Width = 4;
     public const uint ShortBudget = 32;
 
     public static Block Expand(Block source, bool entry = false)
@@ -63,8 +63,8 @@ internal static class WavefrontCountdown
         var remaining = new Expression.Binary("-", count, limit, ShaderType.U32);
         var partial = new Block { Statements = { new Statement.Store(done, Expression.Bool(false)), new Statement.Break() } };
         var fast = new Block();
-        fast.Statements.Add(new Statement.If(new Expression.Binary("<", remaining, Expression.U32(Width), ShaderType.Bool), partial, new()));
-        for (var i = 0; i < Width; i++) fast.Statements.Add(new Statement.Nested(step));
+        fast.Statements.Add(new Statement.If(new Expression.Binary("<", remaining, Expression.U32(k_Width), ShaderType.Bool), partial, new()));
+        for (var i = 0; i < k_Width; i++) fast.Statements.Add(new Statement.Nested(step));
         var tail = new Block();
         tail.Statements.AddRange(loop.Body.Statements.Take(loop.Body.Statements.Count - 1));
         tail.Statements.Add(guard with { Condition = new Expression.Binary(">", count, limit, ShaderType.Bool) });

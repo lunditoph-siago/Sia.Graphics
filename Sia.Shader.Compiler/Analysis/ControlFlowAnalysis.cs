@@ -5,21 +5,21 @@ namespace Sia.Shader.Compiler.Translation.Analysis;
 
 public static class ControlFlowAnalysis
 {
-    internal static HashSet<string> EntryFunctions(Module module, IReadOnlyDictionary<string, ControlFlowFunction>? frontendGraphs = null)
+    public static HashSet<string> EntryFunctions(Module module, IReadOnlyDictionary<string, ControlFlowFunction>? frontendGraphs = null)
         => CalledFunctions(module, module.Functions.Where(f => f.Stage is not null).Select(f => f.Name), frontendGraphs);
 
-    internal static HashSet<string> CalledFunctions(Module module, IEnumerable<string> roots,
+    public static HashSet<string> CalledFunctions(Module module, IEnumerable<string> roots,
         IReadOnlyDictionary<string, ControlFlowFunction>? frontendGraphs = null)
     {
         var functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         var reachable = new HashSet<string>(StringComparer.Ordinal);
         var pending = new Queue<string>(roots);
-        while (pending.TryDequeue(out string? name)) {
+        while (pending.TryDequeue(out var name)) {
             if (!reachable.Add(name)) continue;
             var calls = frontendGraphs?.TryGetValue(name, out var graph) == true
                 ? Calls(graph)
                 : Calls(functions[name].Body);
-            foreach (string callee in calls) if (functions.ContainsKey(callee)) pending.Enqueue(callee);
+            foreach (var callee in calls) if (functions.ContainsKey(callee)) pending.Enqueue(callee);
         }
         return reachable;
     }
@@ -39,78 +39,82 @@ public static class ControlFlowAnalysis
                 Statement.Declare { Initializer: { } value } => [value],
                 Statement.Store s => [s.Target, s.Value],
                 Statement.Evaluate e => [e.Value],
+                Statement.MeshStore store => [store.Index, store.Value],
+                Statement.MeshSetOutputs counts => [counts.Vertices, counts.Primitives],
+                Statement.TaskDispatch dispatch => [dispatch.Dimensions],
                 Statement.If i => [i.Condition],
                 Statement.Loop { BreakIf: { } value } => [value],
                 Statement.Switch s => [s.Selector],
                 Statement.Return { Value: { } value } => [value],
                 _ => []
             };
-            foreach (string name in values.SelectMany(Calls)) yield return name;
-            IEnumerable<Block> children = statement switch {
+            foreach (var name in values.SelectMany(Calls)) yield return name;
+            var children = statement switch {
                 Statement.Nested n => [n.Body],
                 Statement.If i => [i.Accept, i.Reject],
                 Statement.Loop l => [l.Body, l.Continuing],
                 Statement.Switch s => s.Cases.Select(c => c.Body),
                 _ => []
             };
-            foreach (string name in children.SelectMany(Calls)) yield return name;
+            foreach (var name in children.SelectMany(Calls)) yield return name;
         }
     }
 
     private static IEnumerable<string> Calls(Expression expression)
     {
         if (expression is Expression.Call { Binding: CallBinding.Function } call) yield return call.Function;
-        IEnumerable<Expression> children = expression switch {
-            Expression.Load l => [l.Pointer],
-            Expression.Unary u => [u.Operand],
-            Expression.Binary b => [b.Left, b.Right],
-            Expression.Call c => c.Arguments,
-            Expression.Construct c => c.Components,
-            Expression.Convert c => [c.Operand],
-            Expression.Access a => [a.Base, a.Index],
-            Expression.Member m => [m.Base],
-            Expression.Swizzle s => [s.Vector],
-            Expression.Select s => [s.Condition, s.Accept, s.Reject],
-            _ => []
-        };
-        foreach (string name in children.SelectMany(Calls)) yield return name;
+        foreach (var name in Children(expression).SelectMany(Calls)) yield return name;
     }
 
-    internal static HashSet<int> Reachable(ControlFlowFunction function)
+    internal static IEnumerable<Expression> Children(Expression expression) => expression switch {
+        Expression.Load l => [l.Pointer],
+        Expression.Unary u => [u.Operand],
+        Expression.Binary b => [b.Left, b.Right],
+        Expression.Call c => c.Arguments,
+        Expression.Construct c => c.Components,
+        Expression.Convert c => [c.Operand],
+        Expression.Access a => [a.Base, a.Index],
+        Expression.Member m => [m.Base],
+        Expression.Swizzle s => [s.Vector],
+        Expression.Select s => [s.Condition, s.Accept, s.Reject],
+        _ => []
+    };
+
+    public static HashSet<int> Reachable(ControlFlowFunction function)
     {
         var blocks = function.Blocks.ToDictionary(b => b.Id);
         var visited = new HashSet<int>(); var queue = new Queue<int>(); queue.Enqueue(function.Entry);
-        while (queue.TryDequeue(out int id)) {
+        while (queue.TryDequeue(out var id)) {
             if (!visited.Add(id)) continue;
             foreach (var edge in blocks[id].Terminator?.Edges ?? []) queue.Enqueue(edge.Target);
         }
         return visited;
     }
-    internal static Dictionary<int, List<(ControlFlowBlock Block, ControlFlowEdge Edge)>> Predecessors(ControlFlowFunction function)
+    public static Dictionary<int, List<(ControlFlowBlock Block, ControlFlowEdge Edge)>> Predecessors(ControlFlowFunction function)
     {
         var result = function.Blocks.ToDictionary(b => b.Id, _ => new List<(ControlFlowBlock, ControlFlowEdge)>());
         foreach (var block in function.Blocks)
             foreach (var edge in block.Terminator?.Edges ?? []) result[edge.Target].Add((block, edge));
         return result;
     }
-    internal static Dictionary<int, HashSet<int>> Dominators(ControlFlowFunction function)
+    public static Dictionary<int, HashSet<int>> Dominators(ControlFlowFunction function)
         => Dominators(function, Predecessors(function).ToDictionary(p => p.Key,
             p => (IReadOnlyList<(ControlFlowBlock Block, ControlFlowEdge Edge)>)p.Value));
 
-    internal static Dictionary<int, HashSet<int>> Dominators(ControlFlowFunction function,
+    public static Dictionary<int, HashSet<int>> Dominators(ControlFlowFunction function,
         IReadOnlyDictionary<int, IReadOnlyList<(ControlFlowBlock Block, ControlFlowEdge Edge)>> predecessors)
         => IntersectDominators(function.Blocks.Select(b => b.Id).ToArray(),
             predecessors.ToDictionary(p => p.Key, p => p.Value.Select(v => v.Block.Id).ToArray()), function.Entry);
 
-    internal static Dictionary<int, HashSet<int>> IntersectDominators(IReadOnlyList<int> ids,
+    public static Dictionary<int, HashSet<int>> IntersectDominators(IReadOnlyList<int> ids,
         IReadOnlyDictionary<int, int[]> incoming, int root)
     {
         var positions = ids.Select((id, i) => (id, i)).ToDictionary(p => p.id, p => p.i);
         var neighbors = ids.Select(id => incoming[id].Select(n => positions[n]).ToArray()).ToArray();
         int words = (ids.Count + 63) / 64, rootIndex = positions[root];
-        ulong tail = ulong.MaxValue >> ((64 - ids.Count % 64) % 64);
+        var tail = ulong.MaxValue >> ((64 - ids.Count % 64) % 64);
         var sets = new ulong[ids.Count][];
-        for (int i = 0; i < ids.Count; i++) {
+        for (var i = 0; i < ids.Count; i++) {
             sets[i] = new ulong[words];
             if (i == rootIndex) sets[i][i / 64] = 1UL << (i % 64);
             else { Array.Fill(sets[i], ulong.MaxValue); sets[i][^1] = tail; }
@@ -118,24 +122,24 @@ public static class ControlFlowAnalysis
         bool changed;
         do {
             changed = false;
-            for (int i = 0; i < ids.Count; i++) {
+            for (var i = 0; i < ids.Count; i++) {
                 if (i == rootIndex) continue;
                 var edges = neighbors[i];
-                for (int word = 0; word < words; word++) {
-                    ulong value = edges.Length == 0 ? 0 : sets[edges[0]][word];
-                    for (int edge = 1; edge < edges.Length; edge++) value &= sets[edges[edge]][word];
+                for (var word = 0; word < words; word++) {
+                    var value = edges.Length == 0 ? 0 : sets[edges[0]][word];
+                    for (var edge = 1; edge < edges.Length; edge++) value &= sets[edges[edge]][word];
                     if (word == i / 64) value |= 1UL << (i % 64);
                     if (sets[i][word] != value) { sets[i][word] = value; changed = true; }
                 }
             }
         } while (changed);
         var result = new Dictionary<int, HashSet<int>>();
-        for (int i = 0; i < ids.Count; i++) {
+        for (var i = 0; i < ids.Count; i++) {
             var values = new HashSet<int>();
-            for (int word = 0; word < words; word++) {
-                ulong bits = sets[i][word];
+            for (var word = 0; word < words; word++) {
+                var bits = sets[i][word];
                 while (bits != 0) {
-                    int bit = System.Numerics.BitOperations.TrailingZeroCount(bits);
+                    var bit = System.Numerics.BitOperations.TrailingZeroCount(bits);
                     values.Add(ids[word * 64 + bit]); bits &= bits - 1;
                 }
             }
@@ -143,14 +147,14 @@ public static class ControlFlowAnalysis
         }
         return result;
     }
-    internal static void RemoveUnreachable(ControlFlowFunction function)
+    public static void RemoveUnreachable(ControlFlowFunction function)
     {
         var reachable = Reachable(function); function.Blocks.RemoveAll(b => !reachable.Contains(b.Id));
-        foreach (int header in function.SelectionMerges.Keys.ToArray()) {
+        foreach (var header in function.SelectionMerges.Keys.ToArray()) {
             if (!reachable.Contains(header)) function.SelectionMerges.Remove(header);
             else if (function.SelectionMerges[header] is int merge && !reachable.Contains(merge)) function.SelectionMerges[header] = null;
         }
-        foreach (int header in function.Loops.Keys.ToArray()) {
+        foreach (var header in function.Loops.Keys.ToArray()) {
             if (!reachable.Contains(header)) function.Loops.Remove(header);
             else {
                 var loop = function.Loops[header];
@@ -162,14 +166,14 @@ public static class ControlFlowAnalysis
         }
     }
 
-    internal static Dictionary<int, HashSet<int>> ControlDependencies(ControlFlowFunction function)
+    public static Dictionary<int, HashSet<int>> ControlDependencies(ControlFlowFunction function)
     {
         const int exit = -1;
         var blocks = function.Blocks.ToDictionary(b => b.Id);
         var predecessors = Predecessors(function);
         var canReturn = new HashSet<int>();
         var pending = new Queue<int>(function.Blocks.Where(b => b.Terminator is ControlFlowTerminator.Return).Select(b => b.Id));
-        while (pending.TryDequeue(out int id)) {
+        while (pending.TryDequeue(out var id)) {
             if (!canReturn.Add(id)) continue;
             foreach (var predecessor in predecessors[id]) pending.Enqueue(predecessor.Block.Id);
         }
@@ -182,16 +186,16 @@ public static class ControlFlowAnalysis
             changed = false;
             foreach (var pair in successors) if (pair.Value.Any(reachesExit.Contains)) changed |= reachesExit.Add(pair.Key);
         } while (changed);
-        foreach (int id in blocks.Keys.Where(id => !reachesExit.Contains(id))) successors[id] = successors[id].Append(exit).ToArray();
+        foreach (var id in blocks.Keys.Where(id => !reachesExit.Contains(id))) successors[id] = successors[id].Append(exit).ToArray();
         successors.Add(exit, []);
         var postdominators = IntersectDominators(blocks.Keys.Append(exit).ToArray(), successors, exit);
         var result = blocks.Keys.ToDictionary(id => id, _ => new HashSet<int>());
         foreach (var branch in function.Blocks.Where(b => b.Terminator is ControlFlowTerminator.Conditional or ControlFlowTerminator.Switch)) {
-            int merge = postdominators[branch.Id].Where(id => id != branch.Id).MaxBy(id => postdominators[id].Count);
+            var merge = postdominators[branch.Id].Where(id => id != branch.Id).MaxBy(id => postdominators[id].Count);
             var seen = new HashSet<int>(); var probe = new Stack<int>(branch.Terminator!.Edges.Select(e => e.Target));
-            bool crossesIteration = function.SelectionMerges.TryGetValue(branch.Id, out var selectionMerge) && selectionMerge != merge
+            var crossesIteration = function.SelectionMerges.TryGetValue(branch.Id, out var selectionMerge) && selectionMerge != merge
                 && function.Loops.Any(p => dominators[branch.Id].Contains(p.Key) && (p.Value.Continuing == merge || p.Key == merge));
-            while (probe.TryPop(out int id)) {
+            while (probe.TryPop(out var id)) {
                 if (id == merge || !seen.Add(id)) continue;
                 foreach (var edge in blocks[id].Terminator!.Edges) {
                     if (dominators[id].Contains(edge.Target) && dominators[branch.Id].Contains(edge.Target)) crossesIteration = true;
@@ -203,7 +207,7 @@ public static class ControlFlowAnalysis
                 merge = exit;
                 foreach (var loop in enclosing) {
                     var region = new HashSet<int>(); var regionWork = new Stack<int>(); regionWork.Push(loop.Key);
-                    while (regionWork.TryPop(out int id)) {
+                    while (regionWork.TryPop(out var id)) {
                         if (id == loop.Value.Merge || !region.Add(id)) continue;
                         foreach (var edge in blocks[id].Terminator!.Edges) regionWork.Push(edge.Target);
                     }
@@ -213,7 +217,7 @@ public static class ControlFlowAnalysis
                 }
             }
             var visited = new HashSet<int>(); var work = new Stack<int>(branch.Terminator!.Edges.Select(e => e.Target));
-            while (work.TryPop(out int id)) {
+            while (work.TryPop(out var id)) {
                 if (id == merge || !visited.Add(id)) continue;
                 result[id].Add(branch.Id);
                 foreach (var edge in blocks[id].Terminator!.Edges) work.Push(edge.Target);

@@ -19,7 +19,7 @@ internal static partial class CanonicalReferenceLowering
                 if (instruction is not { Result: { } result, Operation: ValueOperation.Binary { Left.Type: ShaderType.Pointer, Right.Type: ShaderType.Pointer } binary }) {
                     block.Instructions.Add(instruction); continue;
                 }
-                int first = block.Instructions.Count;
+                var first = block.Instructions.Count;
                 SsaValue Emit(ShaderType type, ValueOperation operation)
                 {
                     var value = graph.Value(type); block.Instructions.Add(instruction with { Result = value, Operation = operation }); return value;
@@ -32,7 +32,7 @@ internal static partial class CanonicalReferenceLowering
                     var type = new ShaderType.Scalar(ScalarKind.Uint, Math.Max(4, Math.Max(((ShaderType.Scalar)a.Type).Width, ((ShaderType.Scalar)b.Type).Width)));
                     return Binary("==", IndexAs(a, type), IndexAs(b, type));
                 }
-                bool difference = binary.Operator == "-";
+                var difference = binary.Operator == "-";
                 var answer = difference ? Emit(result.Type, new ValueOperation.Construct([])) : Bool(false);
                 if (Source(binary.Left) == Source(binary.Right)) {
                     if (!difference) answer = Bool(true);
@@ -51,12 +51,12 @@ internal static partial class CanonicalReferenceLowering
                                     "Cross-buffer pointer comparison requires address equivalence for potentially aliased bindings.", instruction.Span);
                             continue;
                         }
-                        int count = a.Shape.Parts.Length;
+                        var count = a.Shape.Parts.Length;
                         if (count != b.Shape.Parts.Length || difference && count == 0) continue;
                         var condition = Binary("&&", a.Condition, b.Condition);
-                        ShaderType parent = ((ShaderType.Pointer)a.Shape.Root.Type).Base;
-                        bool same = true;
-                        for (int i = 0; i < count - (difference ? 1 : 0); i++) {
+                        var parent = ((ShaderType.Pointer)a.Shape.Root.Type).Base;
+                        var same = true;
+                        for (var i = 0; i < count - (difference ? 1 : 0); i++) {
                             var x = a.Shape.Parts[i]; var y = b.Shape.Parts[i];
                             if (x.Member != y.Member) { same = false; break; }
                             if (x.Member is { } member) parent = ((ShaderType.Structure)parent).Members.Single(m => m.Name == member).Type;
@@ -80,7 +80,7 @@ internal static partial class CanonicalReferenceLowering
                     }
                 }
                 if (binary.Operator == "!=") answer = Emit(ShaderType.Bool, new ValueOperation.Unary("!", answer));
-                for (int i = first; i < block.Instructions.Count; i++)
+                for (var i = first; i < block.Instructions.Count; i++)
                     if (block.Instructions[i].Span == default)
                         block.Instructions[i] = block.Instructions[i] with { Span = instruction.Span, DiagnosticFilters = instruction.DiagnosticFilters };
                 block.Instructions.Add(instruction with { Operation = new ValueOperation.Let("pointer_comparison", answer) });

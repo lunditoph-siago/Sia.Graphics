@@ -9,7 +9,7 @@ public static partial class ModuleValidator
         private void BarrierMemory(SpirvBarrierMemory memory, bool control, SourceSpan span)
         {
             Require(control ? memory.ExecutionScope is 2 or 3 : memory.ExecutionScope is null, "Invalid barrier execution scope.", span);
-            if (control && memory.ExecutionScope == 2 || memory.Scope == 2) Restrict(WorkgroupStages);
+            if (control && memory.ExecutionScope == 2 || memory.Scope == 2) Restrict(k_WorkgroupStages);
             Require(memory.Scope <= 5, "Unsupported barrier memory scope.", span);
             Require(memory.Scope != 5 || module.VulkanMemoryModel, "Queue-family barrier scope requires the Vulkan memory model.", span);
             const uint orders = 2 | 4 | 8 | 16, classes = 64 | 128 | 256 | 512 | 1024 | 2048 | 4096;

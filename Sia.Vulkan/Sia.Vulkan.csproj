@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PackageDescription>Typed Vulkan commands, resources, synchronization and presentation for Sia.</PackageDescription>
+    <DefineConstants Condition="'$(VulkanWin32Surface)' != 'false'">$(DefineConstants);VK_USE_PLATFORM_WIN32_KHR</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Sia.Vulkan.Native/Sia.Vulkan.Native.csproj" />
+    <ProjectReference Include="../Sia.Graphics/Sia.Graphics.csproj" />
+    <Using Include="Sia.Vulkan.Native" />
+  </ItemGroup>
+</Project>

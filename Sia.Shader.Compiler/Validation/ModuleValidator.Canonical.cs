@@ -17,37 +17,37 @@ public static partial class ModuleValidator
             var instruction = checker.Canonical(graph);
             foreach (var block in graph.Blocks) {
                 foreach (var value in block.Instructions) instruction(value);
-                if (block.Terminator is ControlFlowTerminator.InvocationKill) checker.Restrict(Fragment);
+                if (block.Terminator is ControlFlowTerminator.InvocationKill) checker.Restrict(k_Fragment);
                 if (block.Terminator is ControlFlowTerminator.TaskDispatch dispatch) {
-                    checker.Restrict(Task);
-                    if (dispatch.Payload is { } payload) checker.payloadUses[graph.Signature.Name].Add(payload);
+                    checker.Restrict(k_Task);
+                    if (dispatch.Payload is { } payload) checker._payloadUses[graph.Signature.Name].Add(payload);
                 }
             }
-            stages[graph.Signature.Name] &= checker.stages[graph.Signature.Name];
-            calls[graph.Signature.Name].UnionWith(checker.calls[graph.Signature.Name]);
-            payloadUses[graph.Signature.Name].UnionWith(checker.payloadUses[graph.Signature.Name]);
-            arrayLengthOverrides.UnionWith(checker.arrayLengthOverrides);
+            _stages[graph.Signature.Name] &= checker._stages[graph.Signature.Name];
+            _calls[graph.Signature.Name].UnionWith(checker._calls[graph.Signature.Name]);
+            _payloadUses[graph.Signature.Name].UnionWith(checker._payloadUses[graph.Signature.Name]);
+            _arrayLengthOverrides.UnionWith(checker._arrayLengthOverrides);
         }
 
         public Action<ControlFlowInstruction> Canonical(ControlFlowFunction graph)
         {
-            function = graph.Signature;
+            _function = graph.Signature;
             foreach (var global in module.Globals)
-                globals.Add(global.Name, new(global.Type, global.Space != AddressSpace.Handle,
+                _globals.Add(global.Name, new(global.Type, global.Space != AddressSpace.Handle,
                     global.Space != AddressSpace.Uniform && (global.Access & StorageAccess.Write) != 0, global.Space, global.Space == AddressSpace.Handle));
-            foreach (var constant in module.Constants) globals.Add(constant.Name, new(constant.Type, false, false));
-            foreach (var f in module.Functions.Append(function).DistinctBy(f => f.Name)) {
-                functions.Add(f.Name, f); calls.Add(f.Name, new(StringComparer.Ordinal)); stages.Add(f.Name, AllStages);
-                payloadUses.Add(f.Name, new(StringComparer.Ordinal));
+            foreach (var constant in module.Constants) _globals.Add(constant.Name, new(constant.Type, false, false));
+            foreach (var f in module.Functions.Append(_function).DistinctBy(f => f.Name)) {
+                _functions.Add(f.Name, f); _calls.Add(f.Name, new(StringComparer.Ordinal)); _stages.Add(f.Name, k_AllStages);
+                _payloadUses.Add(f.Name, new(StringComparer.Ordinal));
             }
-            var values = new Dictionary<string, Variable>(StringComparer.Ordinal); scopes.Push(values);
+            var values = new Dictionary<string, Variable>(StringComparer.Ordinal); _scopes.Push(values);
             var definitions = graph.Blocks.SelectMany(b => b.Instructions).Where(i => i.Result is not null).ToDictionary(i => i.Result!.Value.Id);
             foreach (var value in graph.Blocks.SelectMany(b => b.Parameters.Concat(b.Instructions.Where(i => i.Result is not null).Select(i => i.Result!.Value)))) Type(value.Type);
             Expression Operand(SsaValue value)
             {
                 if (definitions.TryGetValue(value.Id, out var definition)) {
                     if (definition.Operation is ValueOperation.Literal literal) return new Expression.Literal(literal.Value, value.Type);
-                    if (definition.Operation is ValueOperation.Symbol symbol && globals.ContainsKey(symbol.Name)
+                    if (definition.Operation is ValueOperation.Symbol symbol && _globals.ContainsKey(symbol.Name)
                         && !graph.Signature.Arguments.Any(a => a.Name == symbol.Name))
                         return new Expression.Reference(symbol.Name, value.Type);
                     if (value.Type is ShaderType.Image or ShaderType.Sampler or ShaderType.BindingArray) {
@@ -55,15 +55,15 @@ public static partial class ModuleValidator
                         if (definition.Operation is ValueOperation.Let alias) return Operand(alias.Value);
                     }
                 }
-                string name = "sia_ssa_" + value.Id;
+                var name = "sia_ssa_" + value.Id;
                 values[name] = value.Type is ShaderType.Pointer p ? new(p.Base, true, (p.Access & StorageAccess.Write) != 0, p.Space) : new(value.Type, false, false);
-                if (value.Type is ShaderType.Pointer { Space: AddressSpace.Workgroup }) Restrict(WorkgroupStages);
+                if (value.Type is ShaderType.Pointer { Space: AddressSpace.Workgroup }) Restrict(k_WorkgroupStages);
                 return new Expression.Reference(name, value.Type);
             }
             void Stage()
             {
-                if (function.Stage is ShaderStage stage)
-                    Require((stages[function.Name] & (stage switch { ShaderStage.Vertex => Vertex, ShaderStage.Fragment => Fragment, ShaderStage.Task => Task, ShaderStage.Mesh => Mesh, _ => Compute })) != 0,
+                if (_function.Stage is ShaderStage stage)
+                    Require((_stages[_function.Name] & (stage switch { ShaderStage.Vertex => k_Vertex, ShaderStage.Fragment => k_Fragment, ShaderStage.Task => k_Task, ShaderStage.Mesh => k_Mesh, _ => k_Compute })) != 0,
                         "Canonical operation is unavailable in its stage.");
             }
             return instruction => {
@@ -89,7 +89,7 @@ public static partial class ModuleValidator
                     return;
                 }
                 if (instruction.Operation is ValueOperation.Demote) {
-                    Restrict(Fragment); Stage(); return;
+                    Restrict(k_Fragment); Stage(); return;
                 }
                 if (instruction.Operation is ValueOperation.Store store) {
                     var body = new Block(); body.Statements.Add(new Statement.Store(Operand(store.Pointer), Operand(store.Value)) { MemoryAccess = store.MemoryAccess, Span = instruction.Span });

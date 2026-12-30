@@ -17,12 +17,12 @@ internal sealed partial class RuntimeShaderLowering
         bool CanBatch,
         bool NeedsToken)
     {
-        private readonly Dictionary<int, uint> tokens = Stages.Select((stage, i) => (stage.Entry, Token: (uint)i))
+        private readonly Dictionary<int, uint> _tokens = Stages.Select((stage, i) => (stage.Entry, Token: (uint)i))
             .ToDictionary(static s => s.Entry, static s => s.Token);
 
         public Dictionary<int, uint> InvocationAxes { get; } = [];
 
-        public uint Token(int entry) => tokens[entry];
+        public uint Token(int entry) => _tokens[entry];
     }
 
     private static CoroutinePlan SplitCoroutine(ShaderKernel kernel, CilCallResolver calls)
@@ -119,7 +119,7 @@ internal sealed partial class RuntimeShaderLowering
                 !store.OpCode.Name!.StartsWith("stloc", StringComparison.Ordinal) ||
                 calls.Resolve(id.Operand.GetInt32(id.Offset))?.Intrinsic != IntrinsicKind.GlobalInvocationId ||
                 calls.Resolve(component.Operand.GetInt32(component.Offset)) is not {
-                    DeclaringType: MetadataNames.UInt3Name, Name: "get_X" or "get_Y" or "get_Z"
+                    DeclaringType: MetadataNames.k_UInt3Name, Name: "get_X" or "get_Y" or "get_Z"
                 } getter) continue;
             if (plan.Stages.Skip(1).Any(s => plan.Live[s.Entry].Contains(store.VariableIndex)))
                 axes[store.VariableIndex] = getter.Name switch { "get_X" => 0u, "get_Y" => 1u, _ => 2u };

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Sunset · Sia.Graphics</title>
+        <link rel="icon" href="data:," />
+        <style>
+            body {
+                margin: 0;
+                min-height: 100svh;
+                display: grid;
+                place-items: center;
+                background: #101020;
+                color: #fff3e6;
+                font: 16px system-ui, sans-serif;
+            }
+            main { width: min(94vw, 1100px); }
+            header { display: flex; align-items: baseline; justify-content: space-between; }
+            h1 { font-size: 1.4rem; font-weight: 500; }
+            header span, footer { font-size: 0.9rem; color: #b6b5d4; }
+            canvas { width: 100%; aspect-ratio: 16 / 9; display: block; border-radius: 0.6rem; }
+            footer { padding-top: 1rem; }
+            #status { overflow-wrap: anywhere; }
+        </style>
+    </head>
+    <body>
+        <main>
+            <header><h1>Sunset</h1><span>Sia.Graphics · WebGPU</span></header>
+            <p id="status" role="status">Starting WebGPU…</p>
+            <canvas id="canvas" width="960" height="540" aria-label="Sunset over a mountain lake"></canvas>
+            <footer>Browser · WebGPU &nbsp; / &nbsp; Desktop · WebGPU, Vulkan, D3D12</footer>
+        </main>
+        <script type="module" src="./main.js"></script>
+    </body>
+</html>

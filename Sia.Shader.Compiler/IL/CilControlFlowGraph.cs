@@ -51,27 +51,27 @@ public sealed record CilControlFlowGraph(IReadOnlyList<CilBasicBlock> Blocks)
             }
 
             var last = blockInstructions[^1];
-            var successors = GetBranchTargets(last)
-                .Select(target => blockIdsByOffset[target])
-                .ToList();
-            if (HasFallthrough(last) && last.EndOffset < codeSize) {
-                successors.Add(blockIdsByOffset[last.EndOffset]);
-            }
+            var targets = GetBranchTargets(last);
+            var fallsThrough = HasFallthrough(last) && last.EndOffset < codeSize;
+            var successors = new List<int>(targets.Length + (fallsThrough ? 1 : 0));
+            foreach (var target in targets) successors.Add(blockIdsByOffset[target]);
+            if (fallsThrough) successors.Add(blockIdsByOffset[last.EndOffset]);
 
-            blocks.Add(new CilBasicBlock(id, start, blockInstructions, successors.Distinct().ToArray()));
+            blocks.Add(new CilBasicBlock(id, start, Array.AsReadOnly(blockInstructions),
+                Array.AsReadOnly(successors.Distinct().ToArray())));
         }
 
-        return new CilControlFlowGraph(blocks);
+        return new CilControlFlowGraph(blocks.AsReadOnly());
     }
 
-    private static IEnumerable<int> GetBranchTargets(CilInstruction instruction)
+    private static ReadOnlySpan<int> GetBranchTargets(CilInstruction instruction)
     {
         if (instruction.OpCode.OperandType is
             OperandType.InlineBrTarget or OperandType.ShortInlineBrTarget) {
-            return [instruction.Operand.GetInt32(instruction.Offset)];
+            return new[] { instruction.Operand.GetInt32(instruction.Offset) };
         }
         if (instruction.OpCode.OperandType == OperandType.InlineSwitch) {
-            return instruction.Operand.GetSwitchTargets(instruction.Offset);
+            return CilOperand.SwitchTargets.Read(instruction.Operand, instruction.Offset);
         }
         return [];
     }

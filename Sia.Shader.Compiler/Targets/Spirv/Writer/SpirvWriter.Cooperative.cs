@@ -1,0 +1,25 @@
+using Sia.Shader.Compiler.Translation.IR;
+
+namespace Sia.Shader.Compiler.Spirv;
+
+public static partial class SpirvWriter
+{
+    private sealed partial class Writer
+    {
+        private sealed partial class FunctionEmitter
+        {
+            private uint Cooperative(Expression.Call call)
+            {
+                if (call.Function == "coopMultiplyAdd") return Result(Op.CooperativeMatrixMulAddKHR, call.Type, call.Arguments.Select(Value).ToArray());
+                var load = call.Function is "coopLoad" or "coopLoadT";
+                if (call.Arguments[load ? 0 : 1].Type is not ShaderType.Pointer { Space: AddressSpace.Storage or AddressSpace.Workgroup })
+                    throw owner.Error("Vulkan cooperative memory operations require storage or workgroup memory.", call.Span);
+                var args = call.Arguments.Select(Value).ToArray();
+                var layout = owner.Constant(Expression.U32(call.Function.EndsWith('T') ? 0u : 1u));
+                var memory = call.MemoryAccess;
+                if (load) return Result(Op.CooperativeMatrixLoadKHR, call.Type, new[] { args[0], layout, args[1] }.Concat(MemoryOperands(memory)).ToArray());
+                Add(Op.CooperativeMatrixStoreKHR, new[] { args[1], args[0], layout, args[2] }.Concat(MemoryOperands(memory)).ToArray()); return 0;
+            }
+        }
+    }
+}

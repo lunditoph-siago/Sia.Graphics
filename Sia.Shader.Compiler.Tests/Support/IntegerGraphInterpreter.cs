@@ -5,9 +5,6 @@ namespace Sia.Shader.Compiler.Tests.Support;
 
 internal static class IntegerGraphInterpreter
 {
-    // A small strict interpreter checks the lowered graph, including helper
-    // calls. Invalid raw SPIR-V shifts/divides throw instead of inheriting the
-    // host's masked shift behavior. Test cases supply independent expected values.
     internal static object Evaluate(CanonicalModule module, string function, object[] arguments)
     {
         var graph = module.Functions[function];
@@ -45,6 +42,7 @@ internal static class IntegerGraphInterpreter
         if (op == "==") return Equals(left, right);
         if (op is "<<" or ">>") {
             uint count = (uint)right;
+            // C# masks shift counts. Reject out-of-range counts in raw SPIR-V.
             if (count >= 32) throw new InvalidOperationException("Out-of-range raw SPIR-V shift.");
             return left is int signed ? (object)(op == "<<" ? signed << (int)count : signed >> (int)count)
                 : op == "<<" ? (uint)left << (int)count : (uint)left >> (int)count;

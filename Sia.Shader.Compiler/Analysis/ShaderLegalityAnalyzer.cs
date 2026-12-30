@@ -72,7 +72,7 @@ internal static class ShaderLegalityAnalyzer
     private static bool IsProvablyNonVirtualCall(ShaderCilView view, CilBasicBlock block, int index)
     {
         var call = view.ResolveCall(block, index);
-        return call.Intrinsic is not null || call.DeclaringType == MetadataNames.UInt3Name;
+        return call.Intrinsic is not null || call.DeclaringType == MetadataNames.k_UInt3Name;
     }
 
     private static bool IsRecognizedValueTypeConstructor(
@@ -83,7 +83,7 @@ internal static class ShaderLegalityAnalyzer
     {
         var call = view.ResolveCall(block, index);
         return call.Intrinsic == IntrinsicKind.MathConstruct ||
-            call.DeclaringType == stageOutputType;
+            call.DeclaringType == stageOutputType || view.Resolver.IsValueConstructor(call);
     }
 
     private static void Add(

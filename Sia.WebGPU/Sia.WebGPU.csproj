@@ -4,19 +4,30 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <NoWarn>$(NoWarn);CS0649</NoWarn>
-    <IsPackable>true</IsPackable>
-    <PackageId>Sia.WebGPU</PackageId>
-    <PackageDescription>Generated WebGPU bindings with first-class Sia ECS resource integration.</PackageDescription>
-    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <PackageDescription>WebGPU bindings, rendering and presentation for desktop and browser.</PackageDescription>
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="Sia.WebGPU.targets" Pack="true" PackagePath="buildTransitive" />
-    <ProjectReference Include="..\Sia.RenderGraph\Sia.RenderGraph.csproj" />
-    <ProjectReference Include="..\Sia.Shader.Compiler\Sia.Shader.Compiler.csproj" />
-    <ProjectReference Include="..\Sia.WebGPU.Generators\Sia.WebGPU.Generators.csproj" OutputItemType="Analyzer"
-                      ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Sia.Graphics/Sia.Graphics.csproj" />
+    <ProjectReference Include="../Sia.RenderGraph/Sia.RenderGraph.csproj" />
+    <Using Include="Sia.WebGPU.Native" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Sia.WebGPU.Generators/Sia.WebGPU.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <CompilerVisibleProperty Include="NuGetPackageRoot" />
+    <AdditionalFiles Include="../Sia.WebGPU.Native/Input/webgpu.h" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Sia" Version="2.1.7" />
+    <PackageReference Include="Sia.Prelude" Version="2.1.7" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Devices/Capabilities/gpu-capabilities.json"
+                      LogicalName="Sia.WebGPU.Devices.Capabilities.gpu-capabilities.json" />
+    <Content Include="buildTransitive/*" PackagePath="buildTransitive/net11.0-browser1.0/" />
   </ItemGroup>
 </Project>

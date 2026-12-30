@@ -4,7 +4,7 @@ namespace Sia.Shader.Compiler.Legalization;
 
 public interface IShaderLayoutEngine
 {
-    PhysicalStructLayout Legalize(
+    public PhysicalStructLayout Legalize(
         ShaderStructType type,
         ShaderAddressSpace addressSpace);
 }

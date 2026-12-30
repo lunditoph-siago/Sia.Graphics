@@ -1,27 +1,17 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Sia.Shader.Layout;
 
 namespace Sia.Shader.Compiler;
 
-public sealed record ShaderResourceLimits
+public sealed record ShaderResourceLimits : ShaderLimits
 {
     public static ShaderResourceLimits Default { get; } = new();
 
-    public bool SupportsStorageBuffers { get; init; } = true;
-
     public bool PreferUniformForBoundedReadOnlyBuffers { get; init; }
 
-    public int MaxStorageBuffersPerShaderStage { get; init; } = int.MaxValue;
-
-    public int MaxStorageBuffersInVertexStage { get; init; } = int.MaxValue;
-
-    public int MaxStorageBuffersInFragmentStage { get; init; } = int.MaxValue;
-
-    public ulong MaxStorageBufferBindingSize { get; init; } = ulong.MaxValue;
-
-    public int MaxUniformBuffersPerShaderStage { get; init; } = int.MaxValue;
-
-    public ulong MaxUniformBufferBindingSize { get; init; } = ulong.MaxValue;
+    public ShaderResourceLimits() { }
+    public ShaderResourceLimits(ShaderLimits limits) : base(limits ?? throw new ArgumentNullException(nameof(limits))) { }
 
     public static ShaderResourceLimits Load(string path)
     {
@@ -38,24 +28,5 @@ public sealed record ShaderResourceLimits
         catch (JsonException exception) {
             throw new InvalidDataException($"The shader target profile '{path}' is not valid JSON.", exception);
         }
-    }
-
-    public void Validate()
-    {
-        if (MaxStorageBuffersPerShaderStage < 0 || MaxStorageBuffersInVertexStage < 0 ||
-            MaxStorageBuffersInFragmentStage < 0 || MaxUniformBuffersPerShaderStage < 0) {
-            throw new InvalidDataException("Shader target buffer limits must be non-negative.");
-        }
-    }
-
-    public int GetStorageBufferLimit(ShaderStage stage)
-    {
-        var stageLimit = stage switch {
-            ShaderStage.Vertex => MaxStorageBuffersInVertexStage,
-            ShaderStage.Fragment => MaxStorageBuffersInFragmentStage,
-            ShaderStage.Compute => MaxStorageBuffersPerShaderStage,
-            _ => throw new ArgumentOutOfRangeException(nameof(stage))
-        };
-        return SupportsStorageBuffers ? Math.Min(MaxStorageBuffersPerShaderStage, stageLimit) : 0;
     }
 }

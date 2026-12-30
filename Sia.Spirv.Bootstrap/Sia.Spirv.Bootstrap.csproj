@@ -7,7 +7,6 @@
     <RollForward>Major</RollForward>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>dotnet-spirv</ToolCommandName>
-    <PackageId>Sia.Spirv.Bootstrap</PackageId>
     <PackageDescription>Bootstraps and installs the Sia LLVM SPIR-V workload for a .NET SDK.</PackageDescription>
   </PropertyGroup>
   <ItemGroup>

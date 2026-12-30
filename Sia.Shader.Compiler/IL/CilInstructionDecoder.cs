@@ -4,7 +4,7 @@ using System.Reflection.Emit;
 
 namespace Sia.Shader.Compiler.IL;
 
-internal static class CilInstructionDecoder
+public static class CilInstructionDecoder
 {
     private static readonly IReadOnlyDictionary<ushort, OpCode> s_OpCodesByValue =
         typeof(OpCodes)

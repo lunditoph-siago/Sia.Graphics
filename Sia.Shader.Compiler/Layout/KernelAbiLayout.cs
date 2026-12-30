@@ -10,18 +10,19 @@ public sealed class KernelAbiLayout
     private readonly ImmutableArray<ParameterSlot> _slots;
 
     public KernelAbi Abi { get; }
-    public int ScalarCount { get; }
+    public ImmutableArray<ComputeScalarParameter> Scalars { get; }
+    public int ScalarCount => Scalars.Length;
     public PackedParameters? PackedParameters { get; }
 
     private KernelAbiLayout(
         KernelAbi abi,
         ImmutableArray<ParameterSlot> slots,
-        int scalarCount,
+        ImmutableArray<ComputeScalarParameter> scalars,
         PackedParameters? packedParameters)
     {
         Abi = abi;
         _slots = slots;
-        ScalarCount = scalarCount;
+        Scalars = scalars;
         PackedParameters = packedParameters;
     }
 
@@ -31,17 +32,41 @@ public sealed class KernelAbiLayout
         if (!Enum.IsDefined(abi)) throw new ArgumentOutOfRangeException(nameof(abi));
         var slots = ImmutableArray.CreateBuilder<ParameterSlot>(parameters.Count);
         var binding = 0;
-        var scalar = 0;
+        var scalars = ImmutableArray.CreateBuilder<ComputeScalarParameter>();
         foreach (var parameter in parameters) {
-            slots.Add(parameter.Kind == KernelParameterKind.PushConstant
-                ? new(Scalar: new ScalarSlot(scalar++))
-                : parameter.IsResource ? new(Binding: binding++) : default);
+            if (parameter.Kind == KernelParameterKind.PushConstant) {
+                slots.Add(new(Scalar: new ScalarSlot(scalars.Count)));
+                AddConstant(parameter.Name, parameter.ScalarType, parameter.PhysicalLayout?.LogicalType);
+            }
+            else slots.Add(parameter.IsResource ? new(Binding: binding++) : default);
         }
 
-        PackedParameters? packed = abi == KernelAbi.WebGpu && scalar != 0
-            ? new(binding, (int)(((long)scalar + ScalarSlot.VectorWidth - 1) / ScalarSlot.VectorWidth))
+        PackedParameters? packed = abi == KernelAbi.WebGpu && scalars.Count != 0
+            ? new(binding, (int)(((long)scalars.Count + ScalarSlot.VectorWidth - 1) / ScalarSlot.VectorWidth))
             : null;
-        return new(abi, slots.MoveToImmutable(), scalar, packed);
+        return new(abi, slots.MoveToImmutable(), scalars.ToImmutable(), packed);
+
+        // The scalar block packs lanes consecutively, independent of storage-buffer padding.
+        void AddConstant(string name, ShaderScalarType type, ShaderStructType? structure)
+        {
+            if (structure != null) {
+                foreach (var field in structure.Fields)
+                    AddConstant(name + "." + field.Name, field.Type, field.Structure);
+                return;
+            }
+            var scalar = type switch {
+                ShaderScalarType.Int32x2 or ShaderScalarType.Int32x3 or ShaderScalarType.Int32x4 => ShaderScalarType.Int32,
+                ShaderScalarType.UInt32x2 or ShaderScalarType.UInt32x3 or ShaderScalarType.UInt32x4 => ShaderScalarType.UInt32,
+                ShaderScalarType.Float32x2 or ShaderScalarType.Float32x3 or ShaderScalarType.Float32x4 => ShaderScalarType.Float32,
+                _ => type
+            };
+            if (type == scalar) scalars.Add(new(name, type, scalars.Count * ScalarSlot.Size));
+            else {
+                var lanes = ShaderTypeLayout.GetSize(type) / ScalarSlot.Size;
+                for (var i = 0; i < lanes; ++i)
+                    scalars.Add(new(name + "." + "XYZW"[i], scalar, scalars.Count * ScalarSlot.Size));
+            }
+        }
     }
 
     public IEnumerable<(KernelParameter Parameter, ParameterSlot Slot)> GetParameters(ShaderKernel kernel)

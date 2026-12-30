@@ -45,7 +45,7 @@ public static class StructuredHelperAdapter
         do {
             changed = false;
             foreach (var function in module.Functions.Where(f => adapterHelpers.Contains(f.Name)))
-                foreach (string name in Calls(function).Where(selected.Contains)) changed |= adapterHelpers.Add(name);
+                foreach (var name in Calls(function).Where(selected.Contains)) changed |= adapterHelpers.Add(name);
         } while (changed);
 
         var callerNames = callers.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);

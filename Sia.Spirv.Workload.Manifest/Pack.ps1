@@ -1,4 +1,3 @@
-# Packs and validates the packages that compose the spirv-tools workload.
 [CmdletBinding()]
 param(
   [string]$Configuration = "Release",

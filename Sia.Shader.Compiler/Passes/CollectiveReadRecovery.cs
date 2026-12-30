@@ -18,19 +18,19 @@ internal static class CollectiveReadRecovery
         MemoryAccess: null, Pointer.Type: ShaderType.Pointer { Space: AddressSpace.Workgroup, Base: var type }
     } && instruction.Result is { } result && result.Type == type && CanonicalTypes.Data(type);
 
-    internal static IReadOnlyDictionary<string, ControlFlowFunction> Recover(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
+    public static IReadOnlyDictionary<string, ControlFlowFunction> Recover(Module module, IReadOnlyDictionary<string, ControlFlowFunction> graphs)
     {
         var effects = ShaderEffectAnalysis.Compute(module, graphs);
         var candidates = new Dictionary<(string Function, int Value), Candidate>();
         foreach (var graph in graphs.Values) foreach (var block in graph.Blocks) {
-            for (int start = 0; start < block.Instructions.Count; start++) {
+            for (var start = 0; start < block.Instructions.Count; start++) {
                 if (!Barrier(block.Instructions[start])) continue;
-                int read = -1;
-                for (int end = start + 1; end < block.Instructions.Count; end++) {
+                var read = -1;
+                for (var end = start + 1; end < block.Instructions.Count; end++) {
                     var instruction = block.Instructions[end];
                     if (Barrier(instruction)) {
                         if (read >= 0) {
-                            int value = block.Instructions[read].Result!.Value.Id;
+                            var value = block.Instructions[read].Result!.Value.Id;
                             candidates.Add((graph.Signature.Name, value), new(graph.Signature.Name, block.Id, start, read, end, value));
                             start = end;
                         }
@@ -46,8 +46,8 @@ internal static class CollectiveReadRecovery
             var hypothesis = Rewrite(graphs, candidates.Values, false);
             foreach (var graph in hypothesis.Values) ControlFlowVerifier.Validate(graph, module, calleeEffects: effects);
             var divergent = new HashSet<(string Function, int Value)>();
-            _ = UniformityAnalysis.AnalyzeCore(module, hypothesis, divergent, privateInputCopies: true);
-            bool removed = false;
+            _ = UniformityAnalysis.AnalyzePreparedGraphs(module, hypothesis, divergent, privateInputCopies: true);
+            var removed = false;
             foreach (var site in divergent) removed |= candidates.Remove(site);
             if (!removed) {
                 var recovered = Rewrite(graphs, candidates.Values, true);
@@ -58,7 +58,7 @@ internal static class CollectiveReadRecovery
         return graphs;
     }
 
-    internal static CanonicalModule Run(CanonicalModule input)
+    public static CanonicalModule Run(CanonicalModule input)
     {
         ModuleValidator.Validate(input, native: true);
         var graphs = input.Functions.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
@@ -71,7 +71,7 @@ internal static class CollectiveReadRecovery
             }
         var prepared = UniformityAnalysis.PrepareGraphs(input.Declarations, graphs);
         var recovered = Recover(input.Declarations, prepared).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
-        foreach (string name in imported) {
+        foreach (var name in imported) {
             if (ReferenceEquals(prepared[name], recovered[name])) recovered.Remove(name);
             else deferred.Remove(name);
         }
@@ -91,7 +91,7 @@ internal static class CollectiveReadRecovery
                 var reads = selected.ToDictionary(c => c.Read);
                 var barriers = selected.SelectMany(c => new[] { c.Start, c.End }).ToHashSet();
                 var instructions = block.Instructions.ToArray(); block.Instructions.Clear();
-                for (int i = 0; i < instructions.Length; i++) {
+                for (var i = 0; i < instructions.Length; i++) {
                     if (removeBarriers && barriers.Contains(i)) continue;
                     var instruction = instructions[i];
                     if (reads.ContainsKey(i)) {
@@ -103,26 +103,6 @@ internal static class CollectiveReadRecovery
             }
             output[group.Key] = graph;
         }
-        return output;
-    }
-
-    internal static Module Run(Module input)
-    {
-        var parsed = new Dictionary<string, ControlFlowFunction>(StringComparer.Ordinal);
-        foreach (var function in input.Functions)
-            if (StructuredControlFlowReader.TryRead(function, input, out var graph, out _)) {
-                ControlFlowAnalysis.RemoveUnreachable(graph!); parsed.Add(function.Name, graph!);
-            }
-        var graphs = UniformityAnalysis.PrepareGraphs(input, parsed);
-        var recovered = Recover(input, graphs);
-        if (ReferenceEquals(recovered, graphs)) return input;
-        var output = new Module { VulkanMemoryModel = input.VulkanMemoryModel, WorkgroupInitializationRequired = input.WorkgroupInitializationRequired };
-        output.Structures.AddRange(input.Structures); output.Constants.AddRange(input.Constants); output.Globals.AddRange(input.Globals);
-        output.Enables.UnionWith(input.Enables); output.DiagnosticFilters.AddRange(input.DiagnosticFilters);
-        foreach (var function in input.Functions)
-            output.Functions.Add(recovered.TryGetValue(function.Name, out var graph) && !ReferenceEquals(graph, graphs[function.Name])
-                ? StructuredControlFlowLowering.Project(graph, input) : function);
-        ModuleValidator.Validate(output);
         return output;
     }
 }

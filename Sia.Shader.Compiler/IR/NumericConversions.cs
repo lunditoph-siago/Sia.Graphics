@@ -4,12 +4,12 @@ namespace Sia.Shader.Compiler.Translation.IR;
 
 internal static class NumericConversions
 {
-    internal static (double Minimum, double Maximum) IntegerFloatBounds(ShaderType.Scalar source, ShaderType.Scalar target)
+    public static (double Minimum, double Maximum) IntegerFloatBounds(ShaderType.Scalar source, ShaderType.Scalar target)
     {
-        int bits = target.Width * 8;
-        BigInteger maximum = (BigInteger.One << (target.Kind == ScalarKind.Uint ? bits : bits - 1)) - 1;
-        double minimum = target.Kind == ScalarKind.Uint ? 0 : -Math.Pow(2, bits - 1);
-        double upper = source.Width switch {
+        var bits = target.Width * 8;
+        var maximum = (BigInteger.One << (target.Kind == ScalarKind.Uint ? bits : bits - 1)) - 1;
+        var minimum = target.Kind == ScalarKind.Uint ? 0 : -Math.Pow(2, bits - 1);
+        var upper = source.Width switch {
             2 => (double)(Half)(double)maximum,
             4 => (double)(float)maximum,
             8 => (double)maximum,
@@ -22,7 +22,7 @@ internal static class NumericConversions
         return (minimum, upper);
     }
 
-    internal static object FloatValue(double value, ShaderType.Scalar type) => type.Width switch {
+    public static object FloatValue(double value, ShaderType.Scalar type) => type.Width switch {
         2 => (object)(Half)value,
         4 => (float)value,
         _ => value

@@ -13,11 +13,11 @@ public sealed class Module
     public HashSet<string> Enables { get; } = new(StringComparer.Ordinal);
     public List<DiagnosticFilter> DiagnosticFilters { get; } = [];
 
-    internal static bool SupportsEnable(string name) => name is "f16" or "subgroups" or "clip_distances" or "dual_source_blending"
+    public static bool SupportsEnable(string name) => name is "f16" or "subgroups" or "clip_distances" or "dual_source_blending"
         or "wgpu_mesh_shader" or "wgpu_ray_query" or "wgpu_ray_query_vertex_return" or "wgpu_ray_tracing_pipeline"
         or "wgpu_cooperative_matrix" or "draw_index" or "primitive_index" or "wgpu_per_vertex" or "wgpu_binding_array" or "wgpu_int16";
 
-    internal Module WithFunctions(IEnumerable<ShaderFunction> functions)
+    public Module WithFunctions(IEnumerable<ShaderFunction> functions)
     {
         var output = new Module {
             VulkanMemoryModel = VulkanMemoryModel,
@@ -48,7 +48,7 @@ public sealed record GlobalVariable(string Name, ShaderType Type, AddressSpace S
 }
 public sealed record FunctionArgument(string Name, ShaderType Type, IoBinding? Binding = null);
 
-public sealed class ShaderFunction(string name)
+public sealed class ShaderFunction(string name, Block? body = null)
 {
     public string Name { get; set; } = name;
     public List<FunctionArgument> Arguments { get; } = [];
@@ -58,10 +58,28 @@ public sealed class ShaderFunction(string name)
     public string? TaskPayload { get; set; }
     public string? MeshOutput { get; set; }
     public Expression[] WorkgroupSize { get; set; } = [Expression.U32(1), Expression.U32(1), Expression.U32(1)];
-    public Block Body { get; set; } = new();
+    public Block Body { get; set; } = body ?? new();
     public bool EarlyDepthTest { get; set; }
     public string? ConservativeDepth { get; set; }
     public List<DiagnosticFilter> DiagnosticFilters { get; } = [];
+
+    public ShaderFunction WithBody(Block body)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        var copy = new ShaderFunction(Name, body) {
+            ReturnType = ReturnType,
+            ReturnBinding = ReturnBinding,
+            Stage = Stage,
+            TaskPayload = TaskPayload,
+            MeshOutput = MeshOutput,
+            WorkgroupSize = [.. WorkgroupSize],
+            EarlyDepthTest = EarlyDepthTest,
+            ConservativeDepth = ConservativeDepth
+        };
+        copy.Arguments.AddRange(Arguments);
+        copy.DiagnosticFilters.AddRange(DiagnosticFilters);
+        return copy;
+    }
 }
 
 public enum CallBinding { Function = 1, Builtin = 2 }
@@ -70,8 +88,8 @@ public abstract record Expression(ShaderType Type)
 {
     public SourceSpan Span { get; init; }
     public sealed record Literal(object Value, ShaderType ValueType) : Expression(ValueType);
-    internal sealed record HelperInvocation() : Expression(ShaderType.Bool);
-    internal sealed record Undefined(ShaderType ValueType) : Expression(ValueType);
+    public sealed record HelperInvocation() : Expression(ShaderType.Bool);
+    public sealed record Undefined(ShaderType ValueType) : Expression(ValueType);
     public sealed record Reference(string Name, ShaderType ValueType) : Expression(ValueType);
     public sealed record Load(Expression Pointer) : Expression(Pointer.Type is ShaderType.Pointer p ? p.Base : Pointer.Type)
     {
@@ -83,7 +101,7 @@ public abstract record Expression(ShaderType Type)
     {
         public SpirvAtomicMemory? AtomicMemory { get; init; }
         public SpirvMemoryAccess? MemoryAccess { get; init; }
-        internal SpirvImageAccess? ImageAccess { get; init; }
+        public SpirvImageAccess? ImageAccess { get; init; }
     }
     public sealed record Construct(ShaderType ValueType, IReadOnlyList<Expression> Components) : Expression(ValueType);
     public sealed record Convert(ShaderType ValueType, Expression Operand, bool Bitcast = false) : Expression(ValueType);
@@ -102,8 +120,8 @@ public sealed class Block
     public List<DiagnosticFilter> DiagnosticFilters { get; } = [];
 }
 
-internal sealed record MeshOutputField(string Name, ShaderType Type, uint Capacity, IoBinding Binding, bool PerPrimitive);
-internal sealed record EntryInterfaceField(string Name, ShaderType Type, IoBinding Binding, bool Input);
+public sealed record MeshOutputField(string Name, ShaderType Type, uint Capacity, IoBinding Binding, bool PerPrimitive);
+public sealed record EntryInterfaceField(string Name, ShaderType Type, IoBinding Binding, bool Input);
 
 public abstract record Statement
 {
@@ -118,15 +136,15 @@ public abstract record Statement
         public SpirvMemoryAccess? MemoryAccess { get; init; }
     }
     public sealed record Evaluate(Expression Value) : Statement;
-    internal sealed record MeshStore(MeshOutputField Field, Expression Index, Expression Value) : Statement;
-    internal sealed record MeshSetOutputs(Expression Vertices, Expression Primitives) : Statement;
-    internal sealed record TaskDispatch(Expression Dimensions, string? Payload) : Statement;
+    public sealed record MeshStore(MeshOutputField Field, Expression Index, Expression Value) : Statement;
+    public sealed record MeshSetOutputs(Expression Vertices, Expression Primitives) : Statement;
+    public sealed record TaskDispatch(Expression Dimensions, string? Payload) : Statement;
     public sealed record If(Expression Condition, Block Accept, Block Reject) : Statement;
     public sealed record Loop(Block Body, Block Continuing, Expression? BreakIf = null) : Statement;
     public sealed record Switch(Expression Selector, IReadOnlyList<SwitchCase> Cases) : Statement;
     public sealed record Return(Expression? Value = null) : Statement;
-    internal sealed record Unreachable : Statement;
-    internal sealed record InvocationKill : Statement
+    public sealed record Unreachable : Statement;
+    public sealed record InvocationKill : Statement
     {
         public bool ExplicitTermination { get; init; }
     }

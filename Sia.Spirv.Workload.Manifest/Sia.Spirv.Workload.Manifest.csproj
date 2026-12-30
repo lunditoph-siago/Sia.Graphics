@@ -3,8 +3,6 @@
     <TargetFramework>net10.0</TargetFramework>
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
-    <IsPackable>true</IsPackable>
-    <PackageId>Sia.Spirv.Workload.Manifest</PackageId>
     <PackageDescription>Workload manifest for the Sia LLVM SPIR-V toolchain.</PackageDescription>
     <_GeneratedWorkloadManifest>$(BaseIntermediateOutputPath)$(Configuration)\WorkloadManifest.json</_GeneratedWorkloadManifest>
   </PropertyGroup>

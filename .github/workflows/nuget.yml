@@ -400,25 +400,24 @@ jobs:
 
       - uses: actions/cache@v6
         with:
-          path: artifacts/webgpu
+          path: Sia.WebGPU.Native/obj/dawn
           key: >-
             webgpu-native-${{ matrix.rid }}-${{
-            hashFiles('Sia.WebGPU.Native/Sia.WebGPU.Native.csproj', 'Sia.WebGPU.Native/Build/**') }}
+            hashFiles('Sia.WebGPU.Native/Sia.WebGPU.Native.csproj', 'Sia.WebGPU.Native/build/*.cs', 'Sia.WebGPU.Native/Input/**') }}
           restore-keys: webgpu-native-${{ matrix.rid }}-
 
       - name: Build native WebGPU library
-        shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: >-
           dotnet build Sia.WebGPU.Native/Sia.WebGPU.Native.csproj
-          -c Release
+          -c Release -t:BuildDawn
           -r '${{ matrix.rid }}'
 
       - uses: actions/upload-artifact@v7
         with:
           name: webgpu-native-${{ matrix.rid }}
-          path: artifacts/webgpu-runtimes
+          path: Sia.WebGPU.Native/bin/runtimes
           if-no-files-found: error
 
   managed:
@@ -444,12 +443,13 @@ jobs:
         with:
           pattern: webgpu-native-*
           merge-multiple: true
-          path: artifacts/webgpu-runtimes
+          path: Sia.WebGPU.Native/bin/runtimes
 
       - name: Pack managed packages
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          NativeRuntimeIdentifiers: win-x86;win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64
         run: |
           $ErrorActionPreference = 'Stop'
           $projects = @(
@@ -457,6 +457,15 @@ jobs:
             'Sia.RenderGraph/Sia.RenderGraph.csproj',
             'Sia.Shader/Sia.Shader.csproj',
             'Sia.Shader.Compiler/Sia.Shader.Compiler.csproj',
+            'Sia.Shader.Compiler.Sdk/Sia.Shader.Compiler.Sdk.csproj',
+            'Sia.Shader.Compiler.Workload.Manifest/Sia.Shader.Compiler.Workload.Manifest.csproj',
+            'Sia.Shader.Compiler.Bootstrap/Sia.Shader.Compiler.Bootstrap.csproj',
+            'Sia.D3D12.Generators/Sia.D3D12.Generators.csproj',
+            'Sia.D3D12.Native/Sia.D3D12.Native.csproj',
+            'Sia.D3D12/Sia.D3D12.csproj',
+            'Sia.Vulkan.Generators/Sia.Vulkan.Generators.csproj',
+            'Sia.Vulkan.Native/Sia.Vulkan.Native.csproj',
+            'Sia.Vulkan/Sia.Vulkan.csproj',
             'Sia.Spirv.Bootstrap/Sia.Spirv.Bootstrap.csproj',
             'Sia.Spirv.Compiler/Sia.Spirv.Compiler.csproj',
             'Sia.Spirv.Runtime/Sia.Spirv.Runtime.csproj',
@@ -466,13 +475,7 @@ jobs:
             'Sia.WebGPU.Generators/Sia.WebGPU.Generators.csproj',
             'Sia.WebGPU.Native/Sia.WebGPU.Native.csproj')
           foreach ($project in $projects) {
-            $packArguments = @()
-            if ($project -eq 'Sia.WebGPU.Native/Sia.WebGPU.Native.csproj') {
-              dotnet restore $project
-              if ($LASTEXITCODE -ne 0) { throw 'Native WebGPU restore failed.' }
-              $packArguments += '--no-build'
-            }
-            dotnet pack $project @packArguments --configuration Release `
+            dotnet pack $project --configuration Release `
               --output artifacts/packages `
               -p:Version=${{ needs.prepare.outputs.version }} `
               -p:SiaSpirvSdkFeatureBand=${{ needs.prepare.outputs.feature_band }}
@@ -522,6 +525,18 @@ jobs:
           pattern: packages-*
           merge-multiple: true
           path: artifacts/packages
+
+      - name: Install portable shader workload
+        shell: pwsh
+        run: |
+          $feed = (Resolve-Path artifacts/packages).Path
+          $tools = Join-Path $env:RUNNER_TEMP 'sia-shader-bootstrap'
+          dotnet tool install Sia.Shader.Compiler.Bootstrap `
+            --tool-path $tools --source $feed --version '${{ needs.prepare.outputs.version }}'
+          if ($LASTEXITCODE -ne 0) { throw 'Shader bootstrap install failed.' }
+          $shim = Join-Path $tools $(if ($IsWindows) { 'dotnet-shader.exe' } else { 'dotnet-shader' })
+          & $shim install --dotnet (Get-Command dotnet).Source --source $feed
+          if ($LASTEXITCODE -ne 0) { throw 'Shader workload install failed.' }
 
       - name: Verify and install packages
         shell: pwsh
@@ -633,6 +648,15 @@ jobs:
             'Sia.RenderGraph',
             'Sia.Shader',
             'Sia.Shader.Compiler',
+            'Sia.Shader.Compiler.Sdk',
+            "Sia.Shader.Compiler.Workload.Manifest-$featureBand",
+            'Sia.Shader.Compiler.Bootstrap',
+            'Sia.D3D12.Generators',
+            'Sia.D3D12.Native',
+            'Sia.D3D12',
+            'Sia.Vulkan.Generators',
+            'Sia.Vulkan.Native',
+            'Sia.Vulkan',
             'Sia.Spirv.Bootstrap',
             'Sia.Spirv.Compiler',
             'Sia.Spirv.Runtime',

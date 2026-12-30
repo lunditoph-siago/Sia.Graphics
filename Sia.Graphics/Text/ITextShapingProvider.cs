@@ -7,5 +7,5 @@ public interface ITextShapingProvider
         Font primaryFont,
         IReadOnlyList<Font> fallbackFonts,
         float fontSize,
-        float? availableWidth);
+        float? availableWidth = null);
 }

@@ -11,4 +11,5 @@ public static class CompilationDiagnosticIds
     public const string ManagedHeapAllocation = "SPV1007";
     public const string ExceptionHandling = "SPV1008";
     public const string DynamicDispatch = "SPV1009";
+    public const string InvalidAtomicElement = "SPV1010";
 }

@@ -3,7 +3,6 @@
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <IsPackable>true</IsPackable>
     <PackageDescription>Offline compilation of C# shaders to SPIR-V artifacts.</PackageDescription>
   </PropertyGroup>
 

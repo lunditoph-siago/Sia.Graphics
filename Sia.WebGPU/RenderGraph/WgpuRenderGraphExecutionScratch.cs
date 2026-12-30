@@ -16,11 +16,11 @@ public sealed class WgpuRenderGraphExecutionScratch
     internal CompiledRenderGraphPass? Pass { get; private set; }
     internal WgpuHandle<WGPUCommandEncoder> CommandEncoder { get; private set; }
     internal WgpuRenderGraphViewCache? ViewCache { get; private set; }
-    private bool _executing;
+    private WgpuRenderGraphBindings? _bindings;
 
     public void Clear()
     {
-        if (_executing) {
+        if (_bindings != null) {
             throw new InvalidOperationException("Render graph execution scratch is already in use.");
         }
         _buffers.Clear();
@@ -35,12 +35,17 @@ public sealed class WgpuRenderGraphExecutionScratch
     internal WgpuHandle<WGPUBuffer> _loopStatus;
     internal bool _firstIteration;
 
-    internal void BeginExecution(WgpuHandle<WGPUDevice> device, WgpuRenderGraphResourcePool? resourcePool)
+    internal void BeginExecution(
+        WgpuHandle<WGPUDevice> device,
+        WgpuRenderGraphBindings bindings,
+        WgpuRenderGraphResourcePool? resourcePool)
     {
+        bindings.CheckMutable();
         Clear();
         Device = device;
         ResourcePool = resourcePool;
-        _executing = true;
+        _bindings = bindings;
+        bindings.IsExecuting = true;
     }
 
     internal void EndExecution()
@@ -49,7 +54,8 @@ public sealed class WgpuRenderGraphExecutionScratch
         ResourcePool = null;
         _loopStatus = default;
         _firstIteration = false;
-        _executing = false;
+        _bindings!.IsExecuting = false;
+        _bindings = null;
     }
 
     internal void InvokePass(

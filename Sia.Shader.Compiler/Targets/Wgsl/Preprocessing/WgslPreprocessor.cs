@@ -16,6 +16,14 @@ public static class WgslPreprocessor
         var diagnostics = new List<WgslDiagnostic>();
 
         var modules = WgslModuleGraph.BuildAndSort("main", source, importResolver, diagnostics, context);
+        return Combine(modules, context, diagnostics);
+    }
+
+    private static WgslProcessResult Combine(
+        List<WgslModuleNode> modules,
+        WgslCompilationContext? context,
+        List<WgslDiagnostic> diagnostics)
+    {
         if (diagnostics.Any(d => d.Severity == WgslDiagnosticSeverity.Error)) {
             return WgslProcessResult.Failure(diagnostics);
         }
@@ -40,17 +48,19 @@ public static class WgslPreprocessor
     {
         var fullPath = Path.GetFullPath(filePath);
         if (!File.Exists(fullPath)) {
+            var name = Path.IsPathRooted(filePath) ? Path.GetFileName(fullPath) : filePath;
             return WgslProcessResult.Failure(
             [
                 new WgslDiagnostic(
                     WgslDiagnosticSeverity.Error,
-                    $"File not found: '{filePath}'", 0, filePath)
+                    $"File not found: '{name}'", 0, name)
             ]);
         }
 
         var source = File.ReadAllText(fullPath);
-        var resolver = new WgslFileSystemImportResolver(Path.GetDirectoryName(fullPath)!, fullPath);
-
-        return ProcessWithContext(source, context, resolver.Resolve);
+        var resolver = new WgslFileSystemImportResolver(Path.GetDirectoryName(fullPath)!, context);
+        var diagnostics = new List<WgslDiagnostic>();
+        var modules = WgslModuleGraph.BuildAndSort("main", source, fullPath, resolver.Resolve, diagnostics, context);
+        return Combine(modules, context, diagnostics);
     }
 }

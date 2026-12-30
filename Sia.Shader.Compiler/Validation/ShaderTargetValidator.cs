@@ -68,26 +68,12 @@ internal abstract class ShaderTargetValidator
         }
     }
 
-    private static IEnumerable<Expression> Children(Expression expression) => expression switch {
-        Expression.Load l => [l.Pointer],
-        Expression.Unary u => [u.Operand],
-        Expression.Binary b => [b.Left, b.Right],
-        Expression.Call c => c.Arguments,
-        Expression.Construct c => c.Components,
-        Expression.Convert c => [c.Operand],
-        Expression.Access a => [a.Base, a.Index],
-        Expression.Member m => [m.Base],
-        Expression.Swizzle s => [s.Vector],
-        Expression.Select s => [s.Condition, s.Accept, s.Reject],
-        _ => []
-    };
-
     private void ValidateRequirements(Block block, ShaderTarget target)
     {
         void Expr(Expression expression)
         {
             ValidateExpression(expression, target);
-            foreach (var child in Children(expression)) Expr(child);
+            foreach (var child in ControlFlowAnalysis.Children(expression)) Expr(child);
         }
         foreach (var statement in block.Statements) {
             ValidateStatement(statement, target);
@@ -95,6 +81,9 @@ internal abstract class ShaderTargetValidator
                 case Statement.Declare { Initializer: { } value }: Expr(value); break;
                 case Statement.Store store: Expr(store.Target); Expr(store.Value); break;
                 case Statement.Evaluate evaluate: Expr(evaluate.Value); break;
+                case Statement.MeshStore store: Expr(store.Index); Expr(store.Value); break;
+                case Statement.MeshSetOutputs counts: Expr(counts.Vertices); Expr(counts.Primitives); break;
+                case Statement.TaskDispatch dispatch: Expr(dispatch.Dimensions); break;
                 case Statement.Return { Value: { } value }: Expr(value); break;
                 case Statement.Nested nested: ValidateRequirements(nested.Body, target); break;
                 case Statement.If branch:
@@ -119,7 +108,7 @@ internal abstract class ShaderTargetValidator
         void Expr(Expression value)
         {
             if (value is Expression.Reference reference && globals.Contains(reference.Name) && !scopes.Any(s => s.Contains(reference.Name))) used.Add(reference.Name);
-            foreach (var child in Children(value)) Expr(child);
+            foreach (var child in ControlFlowAnalysis.Children(value)) Expr(child);
         }
         void Body(Block body, bool scope = true)
         {
@@ -128,6 +117,9 @@ internal abstract class ShaderTargetValidator
                     case Statement.Declare d: if (d.Initializer is { } value) Expr(value); scopes.Peek().Add(d.Name); break;
                     case Statement.Store s: Expr(s.Target); Expr(s.Value); break;
                     case Statement.Evaluate e: Expr(e.Value); break;
+                    case Statement.MeshStore store: Expr(store.Index); Expr(store.Value); break;
+                    case Statement.MeshSetOutputs counts: Expr(counts.Vertices); Expr(counts.Primitives); break;
+                    case Statement.TaskDispatch dispatch: Expr(dispatch.Dimensions); break;
                     case Statement.Return { Value: { } returned }: Expr(returned); break;
                     case Statement.Nested n: Body(n.Body); break;
                     case Statement.If i: Expr(i.Condition); Body(i.Accept); Body(i.Reject); break;

@@ -13,10 +13,18 @@ public sealed class WgpuRenderGraphBindings(WgpuRenderGraphPlan plan)
 
     public WgpuRenderGraphPlan Plan { get; } = plan ?? throw new ArgumentNullException(nameof(plan));
 
+    internal bool IsExecuting { get; set; }
+
+    internal void CheckMutable()
+    {
+        if (IsExecuting) throw new InvalidOperationException("Cannot change or re-enter an executing graph.");
+    }
+
     public void Bind(
         RenderGraphBufferHandle buffer,
         WgpuHandle<WGPUBuffer> handle)
     {
+        CheckMutable();
         var resource = Plan.Graph.GetBuffer(buffer);
         if (!resource.IsImported) {
             throw new ArgumentException(
@@ -36,6 +44,7 @@ public sealed class WgpuRenderGraphBindings(WgpuRenderGraphPlan plan)
         RenderGraphTextureHandle texture,
         WgpuHandle<WGPUTexture> handle)
     {
+        CheckMutable();
         var resource = Plan.Graph.GetTexture(texture);
         if (!resource.IsImported) {
             throw new ArgumentException(
@@ -55,6 +64,7 @@ public sealed class WgpuRenderGraphBindings(WgpuRenderGraphPlan plan)
         RenderGraphPassHandle pass,
         WgpuRenderGraphPassHandler handler)
     {
+        CheckMutable();
         Plan.Graph.GetPass(pass);
         ArgumentNullException.ThrowIfNull(handler);
         _handlers[pass] = handler;
@@ -65,6 +75,7 @@ public sealed class WgpuRenderGraphBindings(WgpuRenderGraphPlan plan)
         Func<ComputeKernel, WgpuComputeKernel> resolve,
         Func<int, (uint X, uint Y, uint Z)> workgroups)
     {
+        CheckMutable();
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(resolve);
         ArgumentNullException.ThrowIfNull(workgroups);
@@ -212,6 +223,7 @@ public sealed class WgpuRenderGraphBindings(WgpuRenderGraphPlan plan)
 
     public void Clear()
     {
+        CheckMutable();
         _buffers.Clear();
         _textures.Clear();
         _handlers.Clear();

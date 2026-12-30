@@ -246,7 +246,7 @@ public sealed class WgpuComputeDevice : IDisposable
         var status = new byte[sizeof(uint)];
         var descriptor = new RenderGraphBufferDescriptor("Compute loop status", sizeof(uint));
         var groups = _plan.Graph.PassGroups;
-        _scratch.BeginExecution(_device, _pool);
+        _scratch.BeginExecution(_device, _bindings, _pool);
         try {
             _encoding = batch;
             WgpuRenderGraphExecutor.CreateResources(_bindings, _scratch);
@@ -295,8 +295,12 @@ public sealed class WgpuComputeDevice : IDisposable
         finally {
             lock (_gate) {
                 _encoding = null;
-                _pool.ReturnBuffer(descriptor, k_StagingUsage, _scratch._loopStatus);
-                WgpuRenderGraphExecutor.ReleaseResources(_bindings.Plan, _views, _scratch);
+                try {
+                    _pool.ReturnBuffer(descriptor, k_StagingUsage, _scratch._loopStatus);
+                }
+                finally {
+                    WgpuRenderGraphExecutor.ReleaseResources(_bindings.Plan, _views, _scratch);
+                }
             }
         }
     }

@@ -43,7 +43,7 @@ public sealed class PortableProgram
             SpirvWriteOptions? options = null)
             => SpirvWriter.WriteCanonical(_canonical.Value, target ?? ShaderTarget.Default, options);
 
-        public string WriteHlsl() => HlslWriter.Write(_module, _fragmentInputs);
+        public string WriteHlsl() => HlslWriter.WritePrepared(_module, _fragmentInputs);
 
         public TArtifact Write<TPrepared, TArtifact>(
             ShaderTarget target,

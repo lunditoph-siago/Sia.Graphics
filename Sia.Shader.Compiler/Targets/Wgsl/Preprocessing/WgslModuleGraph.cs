@@ -1,5 +1,11 @@
 namespace Sia.Shader.Compiler.Wgsl.Preprocessing;
 
+internal readonly record struct WgslResolvedImport(
+    string Name,
+    string? Source,
+    string? Path = null,
+    string? Error = null);
+
 public static class WgslModuleGraph
 {
     public static List<WgslModuleNode> BuildAndSort(
@@ -8,53 +14,53 @@ public static class WgslModuleGraph
         WgslImportResolver importResolver,
         List<WgslDiagnostic> diagnostics,
         WgslCompilationContext? context = null)
-    {
-        var registry = new Dictionary<string, WgslModuleNode>();
+        => BuildAndSort(
+            entryName, entrySource, null,
+            (path, importer) => new(path, importResolver(path, importer)),
+            diagnostics, context);
 
-        var entry = Build(entryName, entrySource, importResolver, registry, diagnostics, context);
-        if (HasErrors(diagnostics)) {
-            return [];
-        }
-
-        return TopologicalSort(entry, diagnostics);
-    }
-
-    private static WgslModuleNode Build(
-        string name,
-        string source,
-        WgslImportResolver importResolver,
-        Dictionary<string, WgslModuleNode> registry,
+    internal static List<WgslModuleNode> BuildAndSort(
+        string entryName,
+        string entrySource,
+        string? entryPath,
+        Func<string, string, WgslResolvedImport> resolve,
         List<WgslDiagnostic> diagnostics,
         WgslCompilationContext? context)
     {
-        source = WgslConditionalCompiler.CompileModule(source, context, diagnostics, name);
-        var directives = WgslDirectiveParser.Parse(source);
-        var canonicalName = directives.ImportPath ?? name;
+        var registry = new Dictionary<string, WgslModuleNode>(
+            entryPath is null ? StringComparer.Ordinal : WgslFileSystemImportResolver.PathComparer);
+        var entry = Build(entryName, entrySource, entryPath);
+        if (HasErrors(diagnostics)) return [];
+        return TopologicalSort(entry, diagnostics);
 
-        if (registry.TryGetValue(canonicalName, out var existing)) {
-            return existing;
-        }
+        WgslModuleNode Build(string name, string source, string? path)
+        {
+            // Files have a stable identity before parsing. Virtual imports can declare theirs in the source.
+            if (path is not null && registry.TryGetValue(path, out var cached)) return cached;
 
-        var node = new WgslModuleNode(canonicalName, source);
-        registry[canonicalName] = node;
+            source = WgslConditionalCompiler.CompileModule(source, context, diagnostics, name);
+            var directives = WgslDirectiveParser.Parse(source);
+            var canonicalName = directives.ImportPath ?? name;
+            if (path is null && registry.TryGetValue(canonicalName, out var existing)) return existing;
 
-        foreach (var imp in directives.Imports) {
-            var resolvedSource = importResolver(imp.Path, node.Name);
-            if (resolvedSource == null) {
-                diagnostics.Add(new WgslDiagnostic(
-                    WgslDiagnosticSeverity.Error,
-                    $"Import not found: '{imp.Path}'",
-                    imp.Line, name));
-                continue;
+            var node = new WgslModuleNode(canonicalName, source);
+            registry.Add(path ?? canonicalName, node);
+            foreach (var import in directives.Imports) {
+                var resolved = resolve(import.Path, path ?? node.Name);
+                if (resolved.Source is null) {
+                    diagnostics.Add(new(
+                        WgslDiagnosticSeverity.Error,
+                        resolved.Error ?? $"Import not found: '{resolved.Name}'",
+                        import.Line,
+                        name));
+                    continue;
+                }
+
+                var dependency = Build(resolved.Name, resolved.Source, resolved.Path);
+                if (!node.Dependencies.Contains(dependency)) node.Dependencies.Add(dependency);
             }
-
-            var dep = Build(imp.Path, resolvedSource, importResolver, registry, diagnostics, context);
-            if (!node.Dependencies.Contains(dep)) {
-                node.Dependencies.Add(dep);
-            }
+            return node;
         }
-
-        return node;
     }
 
     private static List<WgslModuleNode> TopologicalSort(

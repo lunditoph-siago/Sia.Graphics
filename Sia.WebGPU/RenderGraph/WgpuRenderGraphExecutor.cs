@@ -94,7 +94,7 @@ public static class WgpuRenderGraphExecutor
                 throw new InvalidOperationException($"Render graph pass '{pass.Name}' has no execution handler.");
             }
         }
-        scratch.BeginExecution(device, resourcePool);
+        scratch.BeginExecution(device, bindings, resourcePool);
         try {
             CreateResources(bindings, scratch);
             if (plan.Graph.Passes.Count != 0)

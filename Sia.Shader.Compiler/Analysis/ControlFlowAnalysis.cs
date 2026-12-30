@@ -39,6 +39,9 @@ public static class ControlFlowAnalysis
                 Statement.Declare { Initializer: { } value } => [value],
                 Statement.Store s => [s.Target, s.Value],
                 Statement.Evaluate e => [e.Value],
+                Statement.MeshStore store => [store.Index, store.Value],
+                Statement.MeshSetOutputs counts => [counts.Vertices, counts.Primitives],
+                Statement.TaskDispatch dispatch => [dispatch.Dimensions],
                 Statement.If i => [i.Condition],
                 Statement.Loop { BreakIf: { } value } => [value],
                 Statement.Switch s => [s.Selector],
@@ -60,21 +63,22 @@ public static class ControlFlowAnalysis
     private static IEnumerable<string> Calls(Expression expression)
     {
         if (expression is Expression.Call { Binding: CallBinding.Function } call) yield return call.Function;
-        IEnumerable<Expression> children = expression switch {
-            Expression.Load l => [l.Pointer],
-            Expression.Unary u => [u.Operand],
-            Expression.Binary b => [b.Left, b.Right],
-            Expression.Call c => c.Arguments,
-            Expression.Construct c => c.Components,
-            Expression.Convert c => [c.Operand],
-            Expression.Access a => [a.Base, a.Index],
-            Expression.Member m => [m.Base],
-            Expression.Swizzle s => [s.Vector],
-            Expression.Select s => [s.Condition, s.Accept, s.Reject],
-            _ => []
-        };
-        foreach (var name in children.SelectMany(Calls)) yield return name;
+        foreach (var name in Children(expression).SelectMany(Calls)) yield return name;
     }
+
+    internal static IEnumerable<Expression> Children(Expression expression) => expression switch {
+        Expression.Load l => [l.Pointer],
+        Expression.Unary u => [u.Operand],
+        Expression.Binary b => [b.Left, b.Right],
+        Expression.Call c => c.Arguments,
+        Expression.Construct c => c.Components,
+        Expression.Convert c => [c.Operand],
+        Expression.Access a => [a.Base, a.Index],
+        Expression.Member m => [m.Base],
+        Expression.Swizzle s => [s.Vector],
+        Expression.Select s => [s.Condition, s.Accept, s.Reject],
+        _ => []
+    };
 
     public static HashSet<int> Reachable(ControlFlowFunction function)
     {

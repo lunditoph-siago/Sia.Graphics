@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
+using Sia.Shader.Compiler.Translation;
 using Sia.Shader.Compiler.Translation.IR;
+using Sia.Shader.Compiler.Translation.Legalization;
 
 namespace Sia.Shader.Compiler.Hlsl;
 
@@ -9,8 +11,12 @@ public static class HlslWriter
     public static string Write(Module module, List<IoBinding>? fragmentInputs = null)
     {
         ArgumentNullException.ThrowIfNull(module);
-        return new Writer(module, fragmentInputs).Emit();
+        var canonical = CanonicalShaderPipeline.Prepare(module);
+        return WritePrepared(StructuredModuleLowering.Run(canonical), fragmentInputs);
     }
+
+    internal static string WritePrepared(Module module, List<IoBinding>? fragmentInputs)
+        => new Writer(module, fragmentInputs).Emit();
 
     private static NotSupportedException Unsupported(string detail)
         => new($"HLSL output does not support {detail}.");
@@ -352,6 +358,7 @@ public static class HlslWriter
                 b.Left.Type is ShaderType.Matrix && b.Right.Type is ShaderType.Matrix or ShaderType.Vector
                 || b.Right.Type is ShaderType.Matrix && b.Left.Type is ShaderType.Vector =>
                 $"mul({Expr(b.Right)}, {Expr(b.Left)})",
+            Expression.Binary { Operator: "&&" or "||" } b => Logical(b),
             Expression.Binary b => $"({Expr(b.Left)} {b.Operator} {Expr(b.Right)})",
             Expression.Call c => Call(c),
             Expression.Construct { Components.Count: 0 } c => $"({TypeName(c.Type)})0",
@@ -369,6 +376,20 @@ public static class HlslWriter
             Expression.Select s => $"({Expr(s.Condition)} ? {Expr(s.Accept)} : {Expr(s.Reject)})",
             _ => throw Unsupported($"expression {expression.GetType().Name}")
         };
+
+        private string Logical(Expression.Binary binary)
+        {
+            // Constants and deferred functions can retain logical expressions after graph lowering.
+            var left = Expr(binary.Left);
+            var start = _text.Length;
+            var right = Expr(binary.Right);
+            if (_text.Length != start) {
+                throw new ShaderException(DiagnosticStage.Validation,
+                    $"HLSL cannot move statements outside the right operand of '{binary.Operator}'.",
+                    binary.Right.Span == default ? binary.Span : binary.Right.Span);
+            }
+            return $"({left} {binary.Operator} {right})";
+        }
 
         private static string Bitcast(ShaderType type) => type switch {
             ShaderType.Vector vector => Bitcast(vector.Component),

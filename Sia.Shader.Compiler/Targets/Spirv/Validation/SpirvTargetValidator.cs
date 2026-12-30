@@ -47,7 +47,12 @@ internal sealed class SpirvTargetValidator : ShaderTargetValidator
 
     protected override void ValidateStatement(Statement statement, ShaderTarget target)
     {
-        if (statement is Statement.Barrier { NativeMemory: { } barrier })
+        var barrier = statement switch {
+            Statement.Barrier control => control.NativeMemory,
+            Statement.MemoryBarrier memory => memory.NativeMemory,
+            _ => null
+        };
+        if (barrier is not null)
             target.Spirv.ValidateMemoryOrder(barrier.Semantics, statement.Span);
         if (statement is Statement.Kill)
             target.Spirv.ValidateInvocationFeature("SPV_EXT_demote_to_helper_invocation", true, statement.Span);

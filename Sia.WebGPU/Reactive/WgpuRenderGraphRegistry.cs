@@ -39,7 +39,7 @@ public sealed partial class WgpuRenderGraphRegistry : RenderGraphDeclarations
         WgpuHandle<WGPUDevice> device,
         WgpuHandle<WGPUQueue> queue)
     {
-        ThrowIfDisposed();
+        CheckMutable();
         if (device.IsNull) {
             throw new ArgumentException("The WebGPU device is null.", nameof(device));
         }
@@ -80,7 +80,7 @@ public sealed partial class WgpuRenderGraphRegistry : RenderGraphDeclarations
 
     public void Execute()
     {
-        ThrowIfDisposed();
+        CheckMutable();
         if (!IsConfigured) {
             throw new InvalidOperationException(
                 "Configure the reactive render graph with a WebGPU device and queue before execution.");
@@ -123,6 +123,12 @@ public sealed partial class WgpuRenderGraphRegistry : RenderGraphDeclarations
                 "The current reactive render graph has not been executed.");
         }
         return _exports.GetTexture(GetTextureHandle(key));
+    }
+
+    protected override void CheckMutable()
+    {
+        base.CheckMutable();
+        _bindings?.CheckMutable();
     }
 
     protected override void Invalidate()
